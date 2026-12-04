@@ -1,0 +1,10 @@
+packages:
+  - app
+  - agent
+  - packages/*
+
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
+  esbuild: true
+  secp256k1: false

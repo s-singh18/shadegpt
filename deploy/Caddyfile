@@ -1,0 +1,6 @@
+# HTTPS in front of the app. No access log (Caddy keeps none unless asked), and no response
+# compression.
+{$DOMAIN} {
+	reverse_proxy web:3000
+	header -Server
+}

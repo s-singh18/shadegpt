@@ -1,0 +1,59 @@
+# The app host: web + Caddy (HTTPS). The agent normally runs elsewhere, inside a TEE
+# (agent.dstack.yaml), and calls this host's /api/internal/* over HTTPS with INTERNAL_TOKEN.
+#
+# For a single-host staging setup WITHOUT a TEE, the "local-agent" profile runs the agent here in
+# dev attestation mode. The UI then shows "Dev enclave". Never use that profile for real funds.
+#
+#   cp deploy/env.example deploy/.env   # fill in secrets
+#   DOMAIN=shade.example.com docker compose -f deploy/compose.yaml --profile tls up -d --build
+name: shade
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+      args:
+        NEXT_PUBLIC_ENCLAVE_MEASUREMENTS: ${ENCLAVE_MEASUREMENTS:-}
+        NEXT_PUBLIC_NEAR_NETWORK: ${NEAR_NETWORK:-mainnet}
+        NEXT_PUBLIC_ALLOW_DEV_ENCLAVE: ${ALLOW_DEV_ENCLAVE:-}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - shade_data:/data
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  agent:
+    profiles: ["local-agent"]
+    build: { context: .., dockerfile: deploy/Dockerfile, target: agent }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_INTERNAL_URL: http://web:3000
+      ATTESTATION: dev
+      ALLOW_DEV: "1"
+    depends_on:
+      - web
+
+  caddy:
+    image: caddy:2.10
+    profiles: ["tls"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  shade_data: {}
+  caddy_data: {}
+  caddy_config: {}

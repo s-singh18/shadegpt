@@ -1,0 +1,14 @@
+.DS_Store
+.env*
+!.env.example
+node_modules/
+*.sqlite
+*.sqlite-*
+*.tsbuildinfo
+.next/
+/app/data/
+/app/test-results/
+/app/playwright-report/
+/agent/data/
+/agent/dist/
+/deploy/.env

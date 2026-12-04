@@ -1,0 +1,102 @@
+// SQLite. It holds public account ids, sealed blobs and timestamps. No plaintext strategy,
+// balance, trade or decision is ever written here: they arrive already encrypted to the enclave
+// or to the user. secure_delete overwrites deleted rows.
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import { getConfig } from "./config";
+
+const g = globalThis as unknown as { __shadeDb?: DatabaseSync };
+
+export function getDb(): DatabaseSync {
+  if (g.__shadeDb) return g.__shadeDb;
+  const file = getConfig().dbPath;
+  if (file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA secure_delete = ON;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS auth_nonces (
+      nonce      TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS accounts (
+      account_id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS strategies (
+      id            TEXT PRIMARY KEY,
+      account_id    TEXT NOT NULL REFERENCES accounts(account_id),
+      kid           TEXT NOT NULL,          -- enclave key the envelope is sealed to
+      envelope      TEXT NOT NULL,          -- sealed to the enclave
+      user_envelope TEXT NOT NULL,          -- the same strategy sealed to the user, so they can read it back
+      state         TEXT,                   -- agent state, sealed under the enclave's own key
+      status        TEXT NOT NULL CHECK (status IN ('active','paused')),
+      created_at    INTEGER NOT NULL,
+      updated_at    INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS strategies_account ON strategies(account_id);
+    CREATE TABLE IF NOT EXISTS approvals (
+      id             TEXT PRIMARY KEY,
+      strategy_id    TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+      account_id     TEXT NOT NULL,
+      user_envelope  TEXT NOT NULL,         -- sealed to the user
+      agent_envelope TEXT NOT NULL,         -- sealed to the enclave
+      signed         TEXT,                  -- the user's NEP-413 signature (public data)
+      status         TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','executed','failed','expired')),
+      expires_at     INTEGER NOT NULL,
+      created_at     INTEGER NOT NULL,
+      updated_at     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS approvals_account ON approvals(account_id, status);
+    CREATE TABLE IF NOT EXISTS receipts (
+      id               TEXT PRIMARY KEY,
+      strategy_id      TEXT NOT NULL REFERENCES strategies(id) ON DELETE CASCADE,
+      account_id       TEXT NOT NULL,
+      envelope         TEXT NOT NULL,       -- sealed to the user
+      attestation_hash TEXT NOT NULL,       -- hash of the enclave's attestation quote (public)
+      created_at       INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS receipts_account ON receipts(account_id, created_at);
+    CREATE TABLE IF NOT EXISTS snapshots (
+      account_id TEXT PRIMARY KEY,
+      envelope   TEXT NOT NULL,             -- sealed to the user
+      updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS agent_keys (
+      account_id TEXT PRIMARY KEY,
+      statement  TEXT NOT NULL,             -- enclave-signed: "this is the agent key for account X"
+      updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS enclave (
+      id         INTEGER PRIMARY KEY CHECK (id = 1),
+      report     TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  g.__shadeDb = db;
+  return db;
+}
+
+/** Run fn in one write transaction. node:sqlite is synchronous, so no other request interleaves. */
+export function tx<T>(fn: (db: DatabaseSync) => T): T {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn(db);
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+/** Tests only. */
+export function closeDbForTests(): void {
+  g.__shadeDb?.close();
+  g.__shadeDb = undefined;
+}

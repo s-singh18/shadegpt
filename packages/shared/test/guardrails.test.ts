@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import {
+  AUTOPILOT_HARD_CAP_USD,
+  type AgentDecision,
+  type Amounts,
+  type GuardrailContext,
+  type Levers,
+  defaultLevers,
+  drawdownBreached,
+  portfolioValueUsd,
+  validateDecision,
+} from "../src";
+
+const prices: Amounts = { USDC: 1, NEAR: 3, ETH: 3000, SOL: 150 };
+const balances: Amounts = { USDC: 5000, NEAR: 0, ETH: 0, SOL: 0 };
+const now = 1_000_000;
+
+function levers(over: Partial<Levers> = {}): Levers {
+  return { ...defaultLevers("balanced"), maxTradeUsd: 1000, reserveFloorUsdc: 1000, ...over };
+}
+
+function swap(amountUsd: number, fromAsset: AgentDecision["fromAsset"] = "USDC", toAsset: AgentDecision["toAsset"] = "SOL"): AgentDecision {
+  return { action: "SWAP", fromAsset, toAsset, amountUsd, confidence: 0.8, thesisConditionsMet: [], reasoning: "test" };
+}
+
+function ctx(over: Partial<GuardrailContext> = {}, amountUsd = 200): GuardrailContext {
+  const b = over.balances ?? balances;
+  return {
+    levers: levers(),
+    balances,
+    prices,
+    paused: false,
+    dayStartValueUsd: portfolioValueUsd(b, prices), // flat day unless a test says otherwise
+    quote: { fromAsset: "USDC", toAsset: "SOL", amountInUsd: amountUsd, amountOutUsd: amountUsd * 0.998, expiresAt: now + 60_000 },
+    requireQuote: true,
+    now,
+    ...over,
+  };
+}
+
+const rules = (r: ReturnType<typeof validateDecision>) => r.violations.map((v) => v.rule);
+
+describe("validateDecision", () => {
+  it("passes a trade inside every lever", () => {
+    const r = validateDecision(swap(200), ctx());
+    expect(r.ok).toBe(true);
+    expect(r.trade).toEqual({ fromAsset: "USDC", toAsset: "SOL", amountUsd: 200, amountIn: 200 });
+  });
+
+  it("always allows HOLD unless paused or in drawdown", () => {
+    const hold: AgentDecision = { ...swap(1), action: "HOLD", fromAsset: null, toAsset: null, amountUsd: null };
+    expect(validateDecision(hold, ctx({ quote: null })).ok).toBe(true);
+    expect(rules(validateDecision(hold, ctx({ paused: true })))).toEqual(["paused"]);
+  });
+
+  it("stops on the daily drawdown limit before anything else", () => {
+    const r = validateDecision(swap(200), ctx({ dayStartValueUsd: 6000 })); // 5000 vs 6000 = 16.7% down
+    expect(rules(r)).toEqual(["drawdown"]);
+    expect(drawdownBreached(levers(), 5000, 4650)).toBe(true); // exactly the 7% balanced limit
+    expect(drawdownBreached(levers(), 5000, 4700)).toBe(false);
+  });
+
+  it.each([
+    ["max trade size", swap(1500), ctx({}, 1500), "max_trade"],
+    ["reserve floor", swap(900), ctx({ balances: { ...balances, USDC: 1500 } }, 900), "reserve_floor"],
+    ["insufficient balance", swap(200, "ETH", "SOL"), ctx({ quote: null, requireQuote: false }), "insufficient_balance"],
+    ["same asset", swap(100, "SOL", "SOL"), ctx({ quote: null, requireQuote: false, balances: { ...balances, SOL: 10 } }), "same_asset"],
+    ["disallowed asset", swap(100, "USDC", "ETH"), ctx({ quote: null, requireQuote: false, levers: levers({ allowedAssets: ["USDC", "SOL"] }) }), "asset_not_allowed"],
+    ["missing quote", swap(100), ctx({ quote: null }), "quote_missing"],
+    ["expired quote", swap(200), ctx({ now: now + 120_000 }), "quote_expired"],
+    ["slippage", swap(200), ctx({ quote: { fromAsset: "USDC", toAsset: "SOL", amountInUsd: 200, amountOutUsd: 190, expiresAt: now + 1 } }), "slippage"],
+    ["quote for another pair", swap(200), ctx({ quote: { fromAsset: "USDC", toAsset: "ETH", amountInUsd: 200, amountOutUsd: 200, expiresAt: now + 1 } }), "quote_mismatch"],
+    ["quote for another size", swap(200), ctx({}, 400), "quote_mismatch"],
+  ] as const)("rejects: %s", (_name, decision, c, rule) => {
+    const r = validateDecision(decision, c);
+    expect(r.ok).toBe(false);
+    expect(r.trade).toBeNull();
+    expect(rules(r)).toContain(rule);
+  });
+
+  it("checks allocation after the trade using the quote output", () => {
+    // 1000 USDC → SOL in a 2000 portfolio makes SOL ~50%, over the 40% balanced ceiling.
+    const small = { ...balances, USDC: 2000 };
+    const r = validateDecision(swap(1000), ctx({ balances: small, levers: levers({ reserveFloorUsdc: 0 }) }, 1000));
+    expect(rules(r)).toContain("max_allocation");
+    const ok = validateDecision(swap(700), ctx({ balances: small, levers: levers({ reserveFloorUsdc: 0 }) }, 700));
+    expect(ok.ok).toBe(true);
+  });
+
+  it("caps autopilot at the hard cap even when maxTradeUsd is higher, and rejects rather than clamps", () => {
+    const auto = levers({ autonomy: "autopilot", maxTradeUsd: 1000 });
+    const r = validateDecision(swap(AUTOPILOT_HARD_CAP_USD + 50), ctx({ levers: auto }, AUTOPILOT_HARD_CAP_USD + 50));
+    expect(rules(r)).toEqual(["autopilot_cap"]);
+    expect(r.trade).toBeNull();
+    // The same trade is fine in copilot, where the user approves it.
+    expect(validateDecision(swap(550), ctx({}, 550)).ok).toBe(true);
+  });
+
+  it("reports every violation at once", () => {
+    const r = validateDecision(swap(4500), ctx({}, 4500));
+    expect(rules(r)).toEqual(expect.arrayContaining(["max_trade", "reserve_floor", "max_allocation"]));
+  });
+});

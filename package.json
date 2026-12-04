@@ -1,0 +1,12 @@
+{
+  "name": "shade-vaults",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "dev": "pnpm --parallel --filter ./app --filter ./agent dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "pnpm --filter ./app lint"
+  }
+}

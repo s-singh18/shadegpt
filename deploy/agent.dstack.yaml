@@ -1,0 +1,27 @@
+# The Shade Agent on Phala Cloud / dstack (Intel TDX). Deploy this compose file as a CVM app.
+# Pin the image by digest: the digest is part of what the enclave measures, and users only trust
+# measurements on the allowlist baked into the web build (NEXT_PUBLIC_ENCLAVE_MEASUREMENTS).
+#
+# After the first deploy, read the measurementHash from the agent's attestation report (the
+# Vault's enclave badge shows it, marked "not on the allowlist"), add it to ENCLAVE_MEASUREMENTS,
+# and rebuild the web image. Secrets are set as encrypted environment variables in Phala Cloud.
+services:
+  agent:
+    image: ghcr.io/your-org/shade-agent@sha256:REPLACE_WITH_DIGEST
+    restart: unless-stopped
+    volumes:
+      - /var/run/dstack.sock:/var/run/dstack.sock
+    environment:
+      ATTESTATION: tee
+      APP_INTERNAL_URL: ${APP_INTERNAL_URL}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      ENGINE: nearai
+      NEARAI_API_KEY: ${NEARAI_API_KEY}
+      NEARAI_MODEL: ${NEARAI_MODEL}
+      MARKET: live
+      SIGNALS: live
+      ONECLICK_JWT: ${ONECLICK_JWT}
+      ACCOUNT_KEY_CHECK: rpc
+      EXECUTION_ENABLED: ${EXECUTION_ENABLED:-0}
+      TICK_SECONDS: "60"
+      CODE_VERSION: ${CODE_VERSION}

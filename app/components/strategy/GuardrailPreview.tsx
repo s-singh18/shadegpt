@@ -1,0 +1,54 @@
+"use client";
+// Try a hypothetical trade against the levers. This runs validateDecision, the exact function
+// the enclave runs before signing, on your latest portfolio snapshot (or a $10k USDC example).
+import { ASSETS, type Amounts, type Asset, type Levers, validateDecision } from "@shade/shared";
+import { useState } from "react";
+import { Pill, usd } from "../ui";
+
+export function GuardrailPreview({ levers, balances, prices }: { levers: Levers; balances: Amounts | null; prices: Amounts | null }) {
+  const [to, setTo] = useState<Asset>("SOL");
+  const [amount, setAmount] = useState(200);
+  const b = balances ?? { USDC: 10_000, NEAR: 0, ETH: 0, SOL: 0 };
+  const px = prices ?? { USDC: 1, NEAR: 3.2, ETH: 3400, SOL: 165 };
+  const r = validateDecision(
+    { action: "SWAP", fromAsset: "USDC", toAsset: to, amountUsd: amount, confidence: 1, thesisConditionsMet: [], reasoning: "preview" },
+    { levers, balances: b, prices: px, paused: false, dayStartValueUsd: null, quote: null, requireQuote: false, now: 0 }, // no quote: the clock isn't consulted
+  );
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-dim">If the model proposed</span>
+        <input
+          type="number"
+          aria-label="Preview amount (USD)"
+          className="w-24 rounded-lg border border-line-bright bg-panel-2 px-2 py-1 font-mono"
+          value={amount}
+          min={1}
+          onChange={(e) => setAmount(Math.max(1, Number(e.target.value)))}
+        />
+        <span className="text-dim">USDC →</span>
+        <select aria-label="Preview target asset" className="rounded-lg border border-line-bright bg-panel-2 px-2 py-1" value={to} onChange={(e) => setTo(e.target.value as Asset)}>
+          {ASSETS.filter((a) => a !== "USDC").map((a) => (
+            <option key={a}>{a}</option>
+          ))}
+        </select>
+      </div>
+      {r.ok ? (
+        <Pill tone="good">✓ Allowed: {usd(amount)} would go to the solvers for a quote</Pill>
+      ) : (
+        <ul className="space-y-1" data-testid="guardrail-violations">
+          {r.violations.map((v, i) => (
+            <li key={i} className="flex gap-2 text-bad">
+              <span>✗</span>
+              <span>{v.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-faint">
+        Against {balances ? "your latest portfolio snapshot" : "an example $10,000 USDC portfolio"}. Slippage and quote checks run in the enclave against live
+        solver quotes.
+      </p>
+    </div>
+  );
+}

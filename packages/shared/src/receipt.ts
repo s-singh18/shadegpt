@@ -1,0 +1,147 @@
+// What the enclave writes back. Each record is sealed to the user's receiptPubKey before it leaves
+// the enclave, so our server stores only ciphertext. Only the user's browser can open it.
+import { z } from "zod";
+import { Asset } from "./assets";
+import { AgentDecision } from "./decision";
+import { canonicalJson, sha256Hex } from "./envelope";
+import { GuardrailResult } from "./guardrails";
+
+const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
+
+export const TradeProposal = z.object({
+  fromAsset: Asset,
+  toAsset: Asset,
+  amountUsd: z.number().positive(),
+  /** Amount of fromAsset to sell, human units. */
+  amountIn: z.number().positive(),
+  /** Who proposed it: the LLM, or a deterministic take-profit / stop-loss rule. */
+  source: z.enum(["llm", "take_profit", "stop_loss"]),
+  reasoning: z.string().max(1200),
+});
+export type TradeProposal = z.infer<typeof TradeProposal>;
+
+export const QuoteSummary = z.object({
+  provider: z.enum(["1click", "mock"]),
+  fromAsset: Asset,
+  toAsset: Asset,
+  /** Smallest units, as the solver quoted them. */
+  amountIn: z.string(),
+  amountOut: z.string(),
+  minAmountOut: z.string(),
+  amountInUsd: z.number(),
+  amountOutUsd: z.number(),
+  slippageToleranceBps: z.number(),
+  priceImpactBps: z.number(),
+  expiresAt: z.number(),
+  /** sha256 of the solver's raw quote response, for matching against later execution. */
+  quoteHash: z.string(),
+});
+export type QuoteSummary = z.infer<typeof QuoteSummary>;
+
+export const LlmAttestation = z.object({
+  provider: z.enum(["near-ai", "mock"]),
+  modelId: z.string(),
+  chatId: z.string().nullable(),
+  /** NEAR AI per-response signature over request/response hashes, when the API returned one. */
+  signature: z.string().nullable(),
+  signingAddress: z.string().nullable(),
+  signedText: z.string().nullable(),
+});
+export type LlmAttestation = z.infer<typeof LlmAttestation>;
+
+export const AttestationRef = z.object({
+  mode: z.enum(["tee", "dev"]),
+  /** sha256 over the enclave measurements (or "dev" marker). */
+  measurementHash: z.string(),
+  /** sha256 of the enclave's attestation quote. */
+  quoteHash: z.string(),
+  llm: LlmAttestation.nullable(),
+});
+export type AttestationRef = z.infer<typeof AttestationRef>;
+
+export const ReceiptStatus = z.enum([
+  "hold", // model said HOLD, nothing to do
+  "blocked", // guardrails refused the proposed trade
+  "pending_approval", // copilot: waiting for the user
+  "rejected", // copilot: the user said no
+  "expired", // copilot: nobody approved in time
+  "simulated", // execution disabled (dev): would have traded
+  "submitted", // intent signed and handed to the solver network
+  "failed", // execution was attempted and failed
+  "paused_drawdown", // daily drawdown limit hit: agent paused
+  "llm_invalid", // model output didn't parse: held
+  "error", // something else failed: held
+]);
+export type ReceiptStatus = z.infer<typeof ReceiptStatus>;
+
+export const SignalReading = z.object({
+  source: z.enum(["fearGreed", "funding", "webhook"]),
+  ok: z.boolean(),
+  /** Structured numbers only. Raw remote text never reaches the prompt or the receipt. */
+  values: z.record(z.string(), z.union([z.number(), z.boolean(), z.string().max(40)])),
+});
+export type SignalReading = z.infer<typeof SignalReading>;
+
+export const ExecutionReceipt = z.object({
+  v: z.literal(1),
+  id: z.uuid(),
+  strategyId: z.uuid(),
+  at: z.number(),
+  status: ReceiptStatus,
+  decision: AgentDecision.nullable(),
+  proposal: TradeProposal.nullable(),
+  quote: QuoteSummary.nullable(),
+  guardrail: GuardrailResult.nullable(),
+  /** Hash of the signed intent, once submitted. */
+  intentHash: z.string().nullable(),
+  signals: z.array(SignalReading),
+  portfolioValueUsd: z.number(),
+  note: z.string().max(500).nullable(),
+  attestation: AttestationRef,
+});
+export type ExecutionReceipt = z.infer<typeof ExecutionReceipt>;
+
+export const ApprovalRequest = z.object({
+  v: z.literal(1),
+  id: z.uuid(),
+  strategyId: z.uuid(),
+  accountId: z.string(),
+  proposal: TradeProposal,
+  quote: QuoteSummary,
+  guardrail: GuardrailResult,
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  /** sha256(canonical proposal): what the user signs to approve. */
+  proposalHash: z.string(),
+});
+export type ApprovalRequest = z.infer<typeof ApprovalRequest>;
+
+export function proposalHash(p: TradeProposal, approvalId: string, strategyId: string): string {
+  return sha256Hex(canonicalJson({ approvalId, strategyId, proposal: p }));
+}
+
+/** The NEP-413 message a wallet signs to approve a copilot trade. */
+export function approvalMessage(approvalId: string, hash: string): string {
+  return `Approve Shade trade ${approvalId}\nproposal ${hash}`;
+}
+
+export const StrategyHealth = z.object({
+  id: z.uuid(),
+  paused: z.boolean(),
+  pausedReason: z.string().nullable(),
+  lastEvalAt: z.number().nullable(),
+});
+
+/** Per-account dashboard data, sealed to the user each tick. */
+export const AccountSnapshot = z.object({
+  v: z.literal(1),
+  accountId: z.string(),
+  at: z.number(),
+  balances: Amounts,
+  prices: Amounts,
+  valueUsd: z.number(),
+  dayStartValueUsd: z.number().nullable(),
+  balanceSource: z.enum(["confidential", "intents-public", "mock"]),
+  strategies: z.array(StrategyHealth),
+});
+export type AccountSnapshot = z.infer<typeof AccountSnapshot>;

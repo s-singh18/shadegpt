@@ -1,0 +1,14 @@
+**/node_modules
+**/.next
+**/.git
+**/.DS_Store
+**/test-results
+**/playwright-report
+**/*.sqlite*
+**/.env*
+**/tsconfig.tsbuildinfo
+app/data
+agent/data
+agent/dist
+deploy/secrets
+deploy/.env

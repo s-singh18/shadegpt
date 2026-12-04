@@ -1,0 +1,192 @@
+// The deterministic guardrail layer. The LLM proposes a trade; this decides whether it may be
+// signed. It is pure (no I/O, no clock reads, no randomness) so the enclave, the tests and the
+// browser's lever preview all run exactly the same checks.
+//
+// Over-limit trades are REJECTED, never clamped down: a clamp would let the model anchor high and
+// still get a trade through.
+import { z } from "zod";
+import { ASSETS, Asset, type Amounts, portfolioValueUsd } from "./assets";
+import type { AgentDecision } from "./decision";
+import { AUTOPILOT_HARD_CAP_USD, type Levers } from "./levers";
+
+export const GuardrailRule = z.enum([
+  "paused",
+  "drawdown",
+  "asset_not_allowed",
+  "same_asset",
+  "no_price",
+  "insufficient_balance",
+  "max_trade",
+  "autopilot_cap",
+  "reserve_floor",
+  "max_allocation",
+  "quote_missing",
+  "quote_mismatch",
+  "quote_expired",
+  "slippage",
+]);
+export type GuardrailRule = z.infer<typeof GuardrailRule>;
+
+export const Violation = z.object({ rule: GuardrailRule, message: z.string() });
+export type Violation = z.infer<typeof Violation>;
+
+export const CheckedTrade = z.object({
+  fromAsset: Asset,
+  toAsset: Asset,
+  amountUsd: z.number(),
+  /** Amount of fromAsset to sell, in human units. */
+  amountIn: z.number(),
+});
+export type CheckedTrade = z.infer<typeof CheckedTrade>;
+
+export const GuardrailResult = z.object({
+  ok: z.boolean(),
+  violations: z.array(Violation),
+  trade: CheckedTrade.nullable(),
+});
+export type GuardrailResult = z.infer<typeof GuardrailResult>;
+
+/** What the guardrails need to know about a solver quote. */
+export interface QuoteFacts {
+  fromAsset: Asset;
+  toAsset: Asset;
+  amountInUsd: number;
+  amountOutUsd: number;
+  /** ms since epoch after which the quote can't be used. */
+  expiresAt: number;
+}
+
+export interface GuardrailContext {
+  levers: Levers;
+  /** Confidential balances, human units. */
+  balances: Amounts;
+  /** USD per unit. */
+  prices: Amounts;
+  /** Agent paused (by the user or by an earlier drawdown breach). */
+  paused: boolean;
+  /** Portfolio value at the start of the UTC day; null on the first evaluation. */
+  dayStartValueUsd: number | null;
+  quote: QuoteFacts | null;
+  /** Without a quote the slippage/expiry checks can't run: the agent always requires one. */
+  requireQuote: boolean;
+  now: number;
+}
+
+const EPS = 1e-9;
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+export function drawdownPct(dayStartValueUsd: number | null, valueUsd: number): number {
+  if (!dayStartValueUsd || dayStartValueUsd <= 0) return 0;
+  return Math.max(0, ((dayStartValueUsd - valueUsd) / dayStartValueUsd) * 100);
+}
+
+export function drawdownBreached(levers: Pick<Levers, "maxDailyDrawdownPct">, dayStartValueUsd: number | null, valueUsd: number): boolean {
+  return drawdownPct(dayStartValueUsd, valueUsd) >= levers.maxDailyDrawdownPct;
+}
+
+/** Price impact of a quote in basis points (what you lose between USD in and USD out). */
+export function priceImpactBps(amountInUsd: number, amountOutUsd: number): number {
+  if (amountInUsd <= 0) return 0;
+  return Math.max(0, ((amountInUsd - amountOutUsd) / amountInUsd) * 10_000);
+}
+
+export function validateDecision(decision: AgentDecision, ctx: GuardrailContext): GuardrailResult {
+  const { levers, balances, prices } = ctx;
+  const value = portfolioValueUsd(balances, prices);
+
+  // 1. Pause and drawdown stop everything, HOLD included (the caller pauses on a breach).
+  if (ctx.paused) return fail([{ rule: "paused", message: "Agent is paused." }]);
+  if (drawdownBreached(levers, ctx.dayStartValueUsd, value)) {
+    const dd = drawdownPct(ctx.dayStartValueUsd, value);
+    return fail([{ rule: "drawdown", message: `Daily drawdown ${dd.toFixed(2)}% reached the ${levers.maxDailyDrawdownPct}% limit.` }]);
+  }
+
+  // 2. Holding is always allowed.
+  if (decision.action === "HOLD") return { ok: true, violations: [], trade: null };
+
+  const from = decision.fromAsset;
+  const to = decision.toAsset;
+  const amountUsd = decision.amountUsd;
+  if (from === null || to === null || amountUsd === null) {
+    return fail([{ rule: "asset_not_allowed", message: "SWAP is missing fromAsset, toAsset or amountUsd." }]);
+  }
+
+  const v: Violation[] = [];
+
+  // 3. Assets.
+  for (const a of [from, to]) {
+    if (!levers.allowedAssets.includes(a)) v.push({ rule: "asset_not_allowed", message: `${a} is not in the allowed assets.` });
+  }
+  if (from === to) v.push({ rule: "same_asset", message: "fromAsset and toAsset are the same." });
+  if (!(prices[from] > 0) || !(prices[to] > 0)) {
+    v.push({ rule: "no_price", message: `No USD price for ${prices[from] > 0 ? to : from}.` });
+    return fail(v);
+  }
+  const amountIn = amountUsd / prices[from];
+  if (amountIn > balances[from] + EPS) {
+    v.push({
+      rule: "insufficient_balance",
+      message: `Needs ${amountIn.toPrecision(6)} ${from}, balance is ${balances[from].toPrecision(6)}.`,
+    });
+  }
+
+  // 4. Size. Over the limit is rejected, not clamped.
+  if (amountUsd > levers.maxTradeUsd + EPS) {
+    v.push({ rule: "max_trade", message: `${usd(amountUsd)} is over the ${usd(levers.maxTradeUsd)} max trade size.` });
+  }
+  if (levers.autonomy === "autopilot" && amountUsd > AUTOPILOT_HARD_CAP_USD + EPS) {
+    v.push({ rule: "autopilot_cap", message: `Autopilot trades are capped at ${usd(AUTOPILOT_HARD_CAP_USD)}.` });
+  }
+
+  // 5. Reserve floor: USDC that may never be spent.
+  if (from === "USDC" && balances.USDC - amountUsd < levers.reserveFloorUsdc - EPS) {
+    v.push({
+      rule: "reserve_floor",
+      message: `Would leave ${usd(balances.USDC - amountUsd)} USDC, under the ${usd(levers.reserveFloorUsdc)} reserve floor.`,
+    });
+  }
+
+  // 6/7. Quote: present, for this trade, unexpired, within slippage.
+  const q = ctx.quote;
+  if (!q) {
+    if (ctx.requireQuote) v.push({ rule: "quote_missing", message: "No solver quote for this trade." });
+  } else {
+    if (q.fromAsset !== from || q.toAsset !== to) v.push({ rule: "quote_mismatch", message: "Quote is for a different pair." });
+    if (Math.abs(q.amountInUsd - amountUsd) > Math.max(1, amountUsd * 0.02)) {
+      v.push({ rule: "quote_mismatch", message: `Quote input ${usd(q.amountInUsd)} doesn't match the trade's ${usd(amountUsd)}.` });
+    }
+    if (q.expiresAt <= ctx.now) v.push({ rule: "quote_expired", message: "Quote has expired." });
+    const impact = priceImpactBps(q.amountInUsd, q.amountOutUsd);
+    if (impact > levers.maxSlippageBps + EPS) {
+      v.push({ rule: "slippage", message: `Price impact ${impact.toFixed(0)} bps is over the ${levers.maxSlippageBps} bps limit.` });
+    }
+  }
+
+  // 6. Allocation after the trade, from the quote's numbers when there is one.
+  const inUsd = q?.amountInUsd ?? amountUsd;
+  const outUsd = q?.amountOutUsd ?? amountUsd;
+  const totalAfter = value - inUsd + outUsd;
+  const toAfter = balances[to] * prices[to] + outUsd;
+  const toPct = totalAfter > 0 ? (toAfter / totalAfter) * 100 : 100;
+  if (toPct > levers.maxAllocationPct[to] + EPS) {
+    v.push({
+      rule: "max_allocation",
+      message: `${to} would be ${toPct.toFixed(1)}% of the portfolio, over its ${levers.maxAllocationPct[to]}% limit.`,
+    });
+  }
+
+  if (v.length) return fail(v);
+  return { ok: true, violations: [], trade: { fromAsset: from, toAsset: to, amountUsd, amountIn } };
+}
+
+function fail(violations: Violation[]): GuardrailResult {
+  return { ok: false, violations, trade: null };
+}
+
+/** Current allocation of each asset, in percent of portfolio value. */
+export function allocationPct(balances: Amounts, prices: Amounts): Amounts {
+  const total = portfolioValueUsd(balances, prices);
+  const out = { USDC: 0, NEAR: 0, ETH: 0, SOL: 0 } as Amounts;
+  for (const a of ASSETS) out[a] = total > 0 ? ((balances[a] * prices[a]) / total) * 100 : 0;
+  return out;
+}

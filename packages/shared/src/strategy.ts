@@ -1,0 +1,27 @@
+// The strategy as the user writes it. This plaintext exists only in the user's browser and inside
+// the enclave. Everywhere in between it is a SealedEnvelope (aad = strategy:<id>:<account>).
+import { z } from "zod";
+import { Levers } from "./levers";
+
+/** Named NEAR account (alice.near, bob.tg) or a 64-hex implicit account. */
+export const NearAccountId = z
+  .string()
+  .min(2)
+  .max(64)
+  .regex(/^(?:[0-9a-f]{64}|(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+)$/, "not a NEAR account id");
+
+export const StrategyPayload = z.object({
+  v: z.literal(1),
+  strategyId: z.uuid(),
+  accountId: NearAccountId,
+  name: z.string().min(1).max(80),
+  thesis: z.string().min(10).max(2000),
+  levers: Levers,
+  /** The user's X25519 public key (base64). Receipts, approvals and snapshots are sealed to it. */
+  receiptPubKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "32-byte base64 key"),
+  createdAt: z.number().int().positive(),
+});
+export type StrategyPayload = z.infer<typeof StrategyPayload>;
+
+export const StrategyStatus = z.enum(["active", "paused"]);
+export type StrategyStatus = z.infer<typeof StrategyStatus>;

@@ -1,0 +1,182 @@
+// Enclave attestation: what the browser checks before it encrypts anything to the agent.
+//
+// The enclave has two keys, both derived inside the TEE and never exported:
+//   - an X25519 key that strategies are encrypted to
+//   - an ed25519 identity key that signs statements (e.g. "this is the agent key for alice.near")
+// The TEE's attestation quote commits to both through its 64-byte report_data:
+//   report_data = sha256("shade-report-v1" ‖ x25519Pub ‖ identityPub) ‖ 32 zero bytes
+// So a valid quote with an allowlisted measurement proves these keys live in that exact code.
+//
+// What this file checks: the binding of keys to report_data, and that report_data and the
+// measurements really are in the quote. It does NOT check Intel's signature chain over the
+// quote (DCAP collateral). Do that with a DCAP verifier. The UI offers the raw quote for this.
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { base58 } from "@scure/base";
+import { z } from "zod";
+import { fromB64, keyId, sha256Hex, toB64 } from "./envelope";
+
+const hex = z.string().regex(/^[0-9a-f]*$/);
+
+export const TdxMeasurements = z.object({
+  mrtd: hex,
+  rtmr0: hex,
+  rtmr1: hex,
+  rtmr2: hex,
+  rtmr3: hex,
+});
+export type TdxMeasurements = z.infer<typeof TdxMeasurements>;
+
+export const AttestationReport = z.object({
+  v: z.literal(1),
+  /** "dev" reports are self-made and prove nothing. The UI says so. */
+  mode: z.enum(["tee", "dev"]),
+  enclavePubKey: z.string(),
+  identityPubKey: z.string(),
+  kid: z.string(),
+  reportData: hex,
+  /** Hex TDX quote (tee mode). */
+  quote: hex.nullable(),
+  measurements: TdxMeasurements.nullable(),
+  measurementHash: hex,
+  quoteHash: hex,
+  codeVersion: z.string(),
+  issuedAt: z.number(),
+});
+export type AttestationReport = z.infer<typeof AttestationReport>;
+
+export const DEV_MEASUREMENT_HASH = sha256Hex("shade-dev-enclave-NOT-ATTESTED");
+
+export function expectedReportData(enclavePub: Uint8Array, identityPub: Uint8Array): string {
+  const digest = sha256(concatBytes(utf8ToBytes("shade-report-v1"), enclavePub, identityPub));
+  return bytesToHex(concatBytes(digest, new Uint8Array(32)));
+}
+
+export function measurementHash(m: TdxMeasurements): string {
+  return sha256Hex(m.mrtd + m.rtmr0 + m.rtmr1 + m.rtmr2 + m.rtmr3);
+}
+
+/**
+ * Pull measurements and report_data out of a TDX v4 quote. Layout: 48-byte header, then the TD
+ * report body: tee_tcb_svn(16) mrseam(48) mrsignerseam(48) seam_attributes(8) td_attributes(8)
+ * xfam(8) mrtd(48) mrconfigid(48) mrowner(48) mrownerconfig(48) rtmr0..3(4×48) report_data(64).
+ */
+export function parseTdxQuote(quoteHex: string): { measurements: TdxMeasurements; reportData: string } | null {
+  if (!/^[0-9a-f]+$/.test(quoteHex) || quoteHex.length < 632 * 2) return null;
+  const q = hexToBytes(quoteHex);
+  const version = q[0]! | (q[1]! << 8);
+  if (version !== 4) return null;
+  const at = (offset: number, len: number) => bytesToHex(q.subarray(offset, offset + len));
+  const MRTD = 48 + 16 + 48 + 48 + 8 + 8 + 8; // 184
+  const RTMR0 = MRTD + 48 * 4; // after mrtd, mrconfigid, mrowner, mrownerconfig
+  return {
+    measurements: {
+      mrtd: at(MRTD, 48),
+      rtmr0: at(RTMR0, 48),
+      rtmr1: at(RTMR0 + 48, 48),
+      rtmr2: at(RTMR0 + 96, 48),
+      rtmr3: at(RTMR0 + 144, 48),
+    },
+    reportData: at(RTMR0 + 192, 64),
+  };
+}
+
+export interface AttestationCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface AttestationVerdict {
+  ok: boolean;
+  mode: "tee" | "dev";
+  checks: AttestationCheck[];
+}
+
+export interface VerifyOptions {
+  /** measurementHash values of builds we trust. */
+  allowedMeasurementHashes: string[];
+  /** Development only: accept a self-made "dev" report. */
+  allowDev: boolean;
+}
+
+export function verifyAttestationReport(report: AttestationReport, opts: VerifyOptions): AttestationVerdict {
+  const checks: AttestationCheck[] = [];
+  const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+
+  let enclavePub: Uint8Array | null = null;
+  let identityPub: Uint8Array | null = null;
+  try {
+    enclavePub = fromB64(report.enclavePubKey);
+    identityPub = fromB64(report.identityPubKey);
+  } catch {
+    // reported below
+  }
+  const keysOk = enclavePub?.length === 32 && identityPub?.length === 32;
+  add("keys", keysOk, keysOk ? "X25519 + ed25519 public keys present" : "malformed enclave keys");
+  if (!keysOk || !enclavePub || !identityPub) return { ok: false, mode: report.mode, checks };
+
+  add("kid", report.kid === keyId(enclavePub), "key id matches the encryption key");
+  const expected = expectedReportData(enclavePub, identityPub);
+  add("report_data", report.reportData === expected, "report_data commits to both enclave keys");
+
+  if (report.mode === "dev") {
+    add("dev_allowed", opts.allowDev, opts.allowDev ? "development build: NOT a TEE" : "dev reports are refused in this build");
+    add("measurement", report.measurementHash === DEV_MEASUREMENT_HASH, "dev marker");
+  } else {
+    const parsed = report.quote ? parseTdxQuote(report.quote) : null;
+    add("quote_format", parsed !== null, parsed ? "TDX v4 quote" : "missing or unreadable TDX quote");
+    if (parsed) {
+      add("quote_report_data", parsed.reportData === expected, "quote's report_data matches the enclave keys");
+      const mh = measurementHash(parsed.measurements);
+      add("quote_measurements", mh === report.measurementHash, "measurements read from the quote match the report");
+      add("quote_hash", sha256Hex(hexToBytes(report.quote!)) === report.quoteHash, "quote hash matches");
+    }
+    const allowed = opts.allowedMeasurementHashes.includes(report.measurementHash);
+    add("measurement_allowlisted", allowed, allowed ? "this build is on the allowlist" : "unknown build: measurement not on the allowlist");
+  }
+  return { ok: checks.every((c) => c.ok), mode: report.mode, checks };
+}
+
+// ---- NEAR keys and agent-key statements ------------------------------------------------------
+
+export function nearPublicKey(ed25519Pub: Uint8Array): string {
+  return `ed25519:${base58.encode(ed25519Pub)}`;
+}
+
+export function parseNearPublicKey(s: string): Uint8Array {
+  if (!s.startsWith("ed25519:")) throw new Error("only ed25519 NEAR keys are supported");
+  const k = base58.decode(s.slice(8));
+  if (k.length !== 32) throw new Error("ed25519 key must be 32 bytes");
+  return k;
+}
+
+/**
+ * The enclave's signed statement that `publicKey` is the agent key it derived for `accountId`.
+ * The user registers that key on intents.near only after checking this against the attested
+ * identity key. So our server can't swap in a key of its own.
+ */
+export const AgentKeyStatement = z.object({
+  accountId: z.string(),
+  publicKey: z.string().startsWith("ed25519:"),
+  signature: z.string(),
+});
+export type AgentKeyStatement = z.infer<typeof AgentKeyStatement>;
+
+export function agentKeyMessage(accountId: string, publicKey: string): Uint8Array {
+  return utf8ToBytes(`shade-agent-key:v1:${accountId}:${publicKey}`);
+}
+
+export function signAgentKeyStatement(identitySecret: Uint8Array, accountId: string, publicKey: string): AgentKeyStatement {
+  return { accountId, publicKey, signature: toB64(ed25519.sign(agentKeyMessage(accountId, publicKey), identitySecret)) };
+}
+
+export function verifyAgentKeyStatement(stmt: AgentKeyStatement, identityPubB64: string, accountId: string): boolean {
+  if (stmt.accountId !== accountId) return false;
+  try {
+    return ed25519.verify(fromB64(stmt.signature), agentKeyMessage(stmt.accountId, stmt.publicKey), fromB64(identityPubB64));
+  } catch {
+    return false;
+  }
+}
