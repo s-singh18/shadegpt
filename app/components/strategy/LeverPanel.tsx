@@ -5,7 +5,7 @@ import { ASSETS, AUTOPILOT_HARD_CAP_USD, type Asset, type Levers, RISK_PRESETS, 
 import type { ReactNode } from "react";
 import { Pill, cx, usd } from "../ui";
 
-function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="grid gap-2 py-3 sm:grid-cols-[13rem_1fr] sm:items-center">
       <div>
@@ -26,7 +26,7 @@ function Slider({ value, min, max, step, onChange, format, label }: { value: num
   );
 }
 
-function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex rounded-sm border border-line-bright p-0.5">
       {options.map((o) => (
@@ -44,7 +44,7 @@ function Segmented<T extends string>({ value, options, onChange, label }: { valu
   );
 }
 
-const NumberInput = ({ value, onChange, min = 0, step = 1, label, suffix }: { value: number; onChange: (v: number) => void; min?: number; step?: number; label: string; suffix?: string }) => (
+export const NumberInput = ({ value, onChange, min = 0, step = 1, label, suffix }: { value: number; onChange: (v: number) => void; min?: number; step?: number; label: string; suffix?: string }) => (
   <label className="inline-flex items-center gap-2">
     <input
       type="number"

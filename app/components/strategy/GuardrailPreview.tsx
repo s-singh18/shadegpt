@@ -3,7 +3,7 @@
 // the enclave runs before signing, on your latest portfolio snapshot (or a $10k USDC example).
 import { ASSETS, type Amounts, type Asset, type Levers, validateDecision } from "@shade/shared";
 import { useState } from "react";
-import { Pill, usd } from "../ui";
+import { usd } from "../ui";
 
 export function GuardrailPreview({ levers, balances, prices }: { levers: Levers; balances: Amounts | null; prices: Amounts | null }) {
   const [to, setTo] = useState<Asset>("SOL");
@@ -34,7 +34,7 @@ export function GuardrailPreview({ levers, balances, prices }: { levers: Levers;
         </select>
       </div>
       {r.ok ? (
-        <Pill tone="good">✓ Allowed: {usd(amount)} would go to the solvers for a quote</Pill>
+        <p className="rounded-sm border border-good/40 bg-good/5 px-2 py-1 font-mono text-xs uppercase text-good">✓ Allowed: {usd(amount)} would go to the solvers for a quote</p>
       ) : (
         <ul className="space-y-1" data-testid="guardrail-violations">
           {r.violations.map((v, i) => (

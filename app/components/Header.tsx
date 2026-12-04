@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 import { useApp } from "./Providers";
 import { EnclaveBadge } from "./EnclaveBadge";
 import { Button, cx } from "./ui";
@@ -9,7 +10,6 @@ import { Button, cx } from "./ui";
 const NAV = [
   { href: "/agents", label: "Agents", isNew: true, open: true },
   { href: "/vault", label: "Vaults", isNew: true, open: true },
-  { href: "/strategy", label: "Strategy", isNew: false, open: false },
   { href: "/approvals", label: "Approvals", isNew: false, open: false },
 ] as const;
 
@@ -36,9 +36,49 @@ function LogoMark() {
   );
 }
 
+// usePathname is request-time data on dynamic routes (/agents/[id]), so it reads inside Suspense.
+function ActiveNav({ accountId, mobile }: { accountId: string | null; mobile?: boolean }) {
+  return <NavLinks path={usePathname()} accountId={accountId} mobile={mobile} />;
+}
+
+function NavLinks({ path, accountId, mobile }: { path: string; accountId: string | null; mobile?: boolean }) {
+  const items = NAV.filter((n) => n.open || accountId);
+  const active = (href: string) => path.startsWith(href);
+  if (mobile)
+    return (
+      <nav className="flex gap-1 overflow-x-auto border-t border-line px-4 py-1.5 sm:hidden">
+        {items.map((n) => (
+          <Link
+            key={n.href}
+            href={n.href}
+            className={cx("border-b-2 px-3 py-1 font-pixel text-[9px] uppercase", active(n.href) ? "border-accent text-accent" : "border-transparent text-dim")}
+          >
+            {n.label}
+          </Link>
+        ))}
+      </nav>
+    );
+  return (
+    <nav className="hidden items-center gap-1 sm:flex">
+      {items.map((n) => (
+        <Link
+          key={n.href}
+          href={n.href}
+          className={cx(
+            "flex items-center border-b-2 px-3 py-1.5 font-pixel text-[10px] uppercase transition",
+            active(n.href) ? "border-accent text-accent neon-text" : "border-transparent text-dim hover:text-text",
+          )}
+        >
+          {n.label}
+          {n.isNew && <NewTag />}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export function Header() {
   const { accountId, connect, disconnect, connecting, ready } = useApp();
-  const path = usePathname();
   return (
     <header className="sticky top-0 z-30 border-b border-accent/30 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(34_228_255/0.45)] backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-4 sm:px-6">
@@ -48,21 +88,9 @@ export function Header() {
           <span className="rounded-sm border border-coin/60 bg-coin/10 px-1 py-0.5 font-pixel text-[9px] leading-none coin-text">AI</span>
         </Link>
         {ready && (
-          <nav className="hidden items-center gap-1 sm:flex">
-            {NAV.filter((n) => n.open || accountId).map((n) => (
-              <Link
-                key={n.href}
-                href={n.href}
-                className={cx(
-                  "flex items-center border-b-2 px-3 py-1.5 font-pixel text-[10px] uppercase transition",
-                  path.startsWith(n.href) ? "border-accent text-accent neon-text" : "border-transparent text-dim hover:text-text",
-                )}
-              >
-                {n.label}
-                {n.isNew && <NewTag />}
-              </Link>
-            ))}
-          </nav>
+          <Suspense fallback={<NavLinks path="" accountId={accountId} />}>
+            <ActiveNav accountId={accountId} />
+          </Suspense>
         )}
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <EnclaveBadge />
@@ -87,17 +115,9 @@ export function Header() {
         </div>
       </div>
       {ready && (
-        <nav className="flex gap-1 overflow-x-auto border-t border-line px-4 py-1.5 sm:hidden">
-          {NAV.filter((n) => n.open || accountId).map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              className={cx("border-b-2 px-3 py-1 font-pixel text-[9px] uppercase", path.startsWith(n.href) ? "border-accent text-accent" : "border-transparent text-dim")}
-            >
-              {n.label}
-            </Link>
-          ))}
-        </nav>
+        <Suspense fallback={<NavLinks path="" accountId={accountId} mobile />}>
+          <ActiveNav accountId={accountId} mobile />
+        </Suspense>
       )}
     </header>
   );

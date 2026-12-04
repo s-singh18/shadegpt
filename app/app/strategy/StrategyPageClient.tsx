@@ -1,8 +1,12 @@
 "use client";
-import { useSearchParams } from "next/navigation";
-import { StrategyBuilder } from "@/components/strategy/StrategyBuilder";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 
-export function StrategyPageClient() {
+export function StrategyRedirect() {
   const edit = useSearchParams().get("edit");
-  return <StrategyBuilder key={edit ?? "new"} editId={edit} />;
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(edit ? `/agents/${encodeURIComponent(edit)}` : "/agents/new?type=financial");
+  }, [edit, router]);
+  return <p className="text-dim">Moving you to Agents…</p>;
 }

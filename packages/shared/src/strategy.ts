@@ -10,12 +10,21 @@ export const NearAccountId = z
   .max(64)
   .regex(/^(?:[0-9a-f]{64}|(?:(?:[a-z\d]+[-_])*[a-z\d]+\.)*(?:[a-z\d]+[-_])*[a-z\d]+)$/, "not a NEAR account id");
 
+/** The job an agent does. Only financial agents run in the enclave today. */
+export const AgentType = z.enum(["financial", "security", "content"]);
+export type AgentType = z.infer<typeof AgentType>;
+
 export const StrategyPayload = z.object({
   v: z.literal(1),
   strategyId: z.uuid(),
   accountId: NearAccountId,
   name: z.string().min(1).max(80),
+  /** The user's brief: the prompt the agent works from. */
   thesis: z.string().min(10).max(2000),
+  /** Optional so strategies sealed before agent types existed still open. Missing means financial. */
+  agentType: AgentType.optional(),
+  /** The marketplace listing this agent was hired from, if any. */
+  templateId: z.string().regex(/^[a-z0-9-]{1,64}$/).optional(),
   levers: Levers,
   /** The user's X25519 public key (base64). Receipts, approvals and snapshots are sealed to it. */
   receiptPubKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "32-byte base64 key"),

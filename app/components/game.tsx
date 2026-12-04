@@ -156,13 +156,28 @@ export function SubTabs({ tabs }: { tabs: { href: string; label: string }[] }) {
   );
 }
 
-export function PageTitle({ kicker, title, children }: { kicker: string; title: string; children?: React.ReactNode }) {
+export function PageTitle({ kicker, title, action, children }: { kicker: string; title: string; action?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="mb-5">
-      <p className="mb-2 font-pixel text-[9px] uppercase tracking-widest text-accent">{kicker}</p>
-      <h1 className="font-pixel text-lg leading-relaxed coin-text sm:text-xl">{title}</h1>
-      {children && <p className="mt-2 max-w-3xl text-dim">{children}</p>}
+    <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="mb-2 font-pixel text-[9px] uppercase tracking-widest text-accent">{kicker}</p>
+        <h1 className="font-pixel text-lg leading-relaxed coin-text sm:text-xl">{title}</h1>
+        {children && <p className="mt-2 max-w-3xl text-dim">{children}</p>}
+      </div>
+      {action}
     </div>
+  );
+}
+
+/** The big gold call to action in the top right of the Agents tab. */
+export function CreateAgentButton() {
+  return (
+    <Link
+      href="/agents/new"
+      className="inline-flex items-center gap-2 rounded-sm bg-coin px-5 py-3 font-pixel text-[11px] uppercase text-ink shadow-[4px_4px_0_0_rgb(31_107_255)] transition hover:brightness-110 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+    >
+      <span aria-hidden className="text-base leading-none">+</span> Create agent
+    </Link>
   );
 }
 

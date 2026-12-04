@@ -27,9 +27,9 @@ export function StrategyList() {
 
   return (
     <Card
-      title="Strategies"
+      title="Agents"
       action={
-        <Link href="/strategy" className="text-sm text-accent hover:underline">
+        <Link href="/agents/new" className="text-sm text-accent hover:underline">
           + New
         </Link>
       }
@@ -40,8 +40,8 @@ export function StrategyList() {
       ) : data.length === 0 ? (
         <div className="space-y-3 text-sm text-dim">
           <p>No strategies yet.</p>
-          <Link href="/strategy">
-            <Button>Build your first strategy</Button>
+          <Link href="/agents/new">
+            <Button>Create your first agent</Button>
           </Link>
         </div>
       ) : (
@@ -70,8 +70,8 @@ export function StrategyList() {
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <Link href={`/strategy?edit=${s.id}`}>
-                    <Button variant="ghost">Edit</Button>
+                  <Link href={`/agents/${s.id}`}>
+                    <Button variant="ghost">Open</Button>
                   </Link>
                   {s.status === "active" ? (
                     <Button variant="ghost" onClick={() => void act(() => api.setStrategyStatus(s.id, "paused"))}>

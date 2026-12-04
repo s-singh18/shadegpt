@@ -1,42 +1,96 @@
 "use client";
-// Write a thesis, set levers, seal. The strategy is encrypted twice in this browser: once to the
-// attested enclave key (so the agent can run it) and once to your own receipt key (so you can read
-// and edit it later). Our server only ever receives the two ciphertexts.
+// An agent's strategy: a brief (the prompt it works from) plus the levers for its type.
+// Financial strategies are encrypted twice in this browser: once to the attested enclave key (so the
+// agent can run them) and once to your own receipt key (so you can read and edit them later). Our
+// server only ever receives the two ciphertexts.
 import { type Levers, Levers as LeversSchema, type SealedEnvelope, StrategyPayload, aad, defaultLevers, fromB64, seal } from "@shade/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
+import type { AgentListing } from "@/lib/catalog";
 import { api } from "@/lib/client/api";
-import { type OpenedStrategy, useSnapshot, useStrategies } from "@/lib/client/hooks";
+import { type OpenedStrategy, useSnapshot } from "@/lib/client/hooks";
 import { useApp } from "../Providers";
+import { PreviewLevers } from "../agents/levers/PreviewLevers";
 import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
 import { GuardrailPreview } from "./GuardrailPreview";
 import { LeverPanel } from "./LeverPanel";
 
-const EXAMPLES = [
+const FINANCIAL_EXAMPLES = [
   "Accumulate SOL on dips when market sentiment turns fearful (Fear & Greed under 30). Take profit at 15%.",
   "Buy ETH when perp funding turns negative while sentiment is neutral or better; otherwise hold USDC.",
   "Keep most capital in USDC. Rotate a small slice into NEAR only when sentiment is improving day over day.",
 ];
 
-export function StrategyBuilder({ editId }: { editId: string | null }) {
-  const { accountId } = useApp();
-  const { data: strategies } = useStrategies();
-  if (!accountId) return <p className="text-dim">Connect your wallet to build a strategy.</p>;
-  if (!editId) return <BuilderForm existing={null} />;
-  if (!strategies) return <p className="text-dim">Loading…</p>;
-  const existing = strategies.find((s) => s.id === editId);
-  if (!existing) return <p className="text-dim">Strategy not found.</p>;
-  if (!existing.payload) return <p className="text-dim">This strategy was sealed in another browser and can&apos;t be opened here.</p>;
-  return <BuilderForm existing={existing} />;
+function BriefCard({
+  type,
+  name,
+  setName,
+  brief,
+  setBrief,
+  examples,
+}: {
+  type: AgentType;
+  name: string;
+  setName: (s: string) => void;
+  brief: string;
+  setBrief: (s: string) => void;
+  examples: string[];
+}) {
+  const t = AGENT_TYPES[type];
+  return (
+    <Card title="Brief your agent">
+      <input
+        aria-label="Strategy name"
+        className="mb-3 w-full rounded-sm border border-line-bright bg-panel-2 px-3 py-2"
+        placeholder="Agent name"
+        value={name}
+        maxLength={80}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <textarea
+        aria-label="Trading thesis"
+        className="h-40 w-full resize-y rounded-sm border border-line-bright bg-panel-2 px-3 py-2 leading-relaxed"
+        placeholder={`Tell your ${t.label.toLowerCase()} agent its job in plain English: what to do, when, and when to stop.`}
+        value={brief}
+        maxLength={2000}
+        onChange={(e) => setBrief(e.target.value)}
+      />
+      {examples.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {examples.map((ex) => (
+            <button key={ex} onClick={() => setBrief(ex)} className="rounded-sm border border-line px-3 py-1 text-left text-xs text-dim hover:border-accent hover:text-text">
+              {ex.length > 64 ? `${ex.slice(0, 64)}…` : ex}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-3 text-xs text-faint">
+        {type === "financial"
+          ? "The model reads this brief as your strategy. It can only propose trades. The levers below are enforced in code inside the enclave, and the model cannot override them."
+          : "The agent works from this brief. The levers below are hard limits it cannot go past."}
+      </p>
+    </Card>
+  );
 }
 
-function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
+/** Hire a financial agent from a template, create a custom one, or re-brief one you own. */
+export function FinancialStrategyForm({
+  existing,
+  template,
+  linkTemplate = true,
+}: {
+  existing: OpenedStrategy | null;
+  template: AgentListing | null;
+  /** False when the template only pre-fills the form (it isn't runnable yet): the agent is saved as custom. */
+  linkTemplate?: boolean;
+}) {
   const { accountId, receiptKey, enclaveOk, enclavePubKey, enclave } = useApp();
   const router = useRouter();
   const { data: snap } = useSnapshot();
 
-  const [name, setName] = useState(existing?.payload?.name ?? "My strategy");
-  const [thesis, setThesis] = useState(existing?.payload?.thesis ?? "");
+  const [name, setName] = useState(existing?.payload?.name ?? template?.name ?? "My agent");
+  const [thesis, setThesis] = useState(existing?.payload?.thesis ?? template?.examplePrompt ?? "");
   const [levers, setLevers] = useState<Levers>(existing?.payload?.levers ?? defaultLevers("conservative"));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,9 +98,11 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
 
   const leverCheck = LeversSchema.safeParse(levers);
   const problems = [
-    ...(thesis.trim().length < 10 ? ["Write a thesis of at least 10 characters."] : []),
+    ...(thesis.trim().length < 10 ? ["Write a brief of at least 10 characters."] : []),
     ...(leverCheck.success ? [] : leverCheck.error.issues.map((i) => i.message)),
   ];
+  const templateId = existing?.payload?.templateId ?? (linkTemplate ? template?.id : undefined);
+  const examples = template ? [template.examplePrompt, ...FINANCIAL_EXAMPLES] : FINANCIAL_EXAMPLES;
 
   async function save() {
     if (!accountId || !receiptKey || !enclavePubKey) return;
@@ -58,8 +114,10 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
         v: 1,
         strategyId: id,
         accountId,
-        name: name.trim() || "Strategy",
+        name: name.trim() || "Agent",
         thesis: thesis.trim(),
+        agentType: "financial",
+        ...(templateId ? { templateId } : {}),
         levers,
         receiptPubKey: receiptKey.publicKeyB64,
         createdAt: existing?.payload?.createdAt ?? Date.now(),
@@ -69,7 +127,8 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
       const userEnvelope = seal(fromB64(receiptKey.publicKeyB64), a, payload);
       setSealedPreview(envelope);
       await api.saveStrategy({ id, envelope, userEnvelope });
-      router.push("/vault");
+      if (existing) router.refresh();
+      else router.push(`/agents/${id}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -80,34 +139,7 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
       <div className="space-y-6">
-        <Card title="Thesis">
-          <input
-            aria-label="Strategy name"
-            className="mb-3 w-full rounded-sm border border-line-bright bg-panel-2 px-3 py-2"
-            value={name}
-            maxLength={80}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <textarea
-            aria-label="Trading thesis"
-            className="h-36 w-full resize-y rounded-sm border border-line-bright bg-panel-2 px-3 py-2 leading-relaxed"
-            placeholder="Describe when to buy, what, and when to take profit, in plain English."
-            value={thesis}
-            maxLength={2000}
-            onChange={(e) => setThesis(e.target.value)}
-          />
-          <div className="mt-2 flex flex-wrap gap-2">
-            {EXAMPLES.map((ex) => (
-              <button key={ex} onClick={() => setThesis(ex)} className="rounded-sm border border-line px-3 py-1 text-left text-xs text-dim hover:border-accent hover:text-text">
-                {ex.slice(0, 60)}…
-              </button>
-            ))}
-          </div>
-          <p className="mt-3 text-xs text-faint">
-            The model reads this as your strategy. It can only propose trades. The levers below are enforced in code inside the enclave, and the model cannot override
-            them.
-          </p>
-        </Card>
+        <BriefCard type="financial" name={name} setName={setName} brief={thesis} setBrief={setThesis} examples={examples} />
         <Card title="Levers (hard limits)">
           <LeverPanel levers={levers} onChange={setLevers} />
         </Card>
@@ -117,7 +149,7 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
         <Card title="Guardrail preview">
           <GuardrailPreview levers={levers} balances={snap?.snapshot?.balances ?? null} prices={snap?.snapshot?.prices ?? null} />
         </Card>
-        <Card title="Seal & activate">
+        <Card title={existing ? "Re-brief" : templateId ? "Hire" : "Seal & activate"}>
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-2">
               {enclaveOk ? (
@@ -135,7 +167,7 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
             )}
             <ErrorNote error={error} />
             <Button className="w-full" disabled={!enclaveOk || !receiptKey || problems.length > 0 || saving} onClick={() => void save()}>
-              {saving ? "Sealing…" : existing ? "Re-seal & save" : "Seal & activate"}
+              {saving ? "Sealing…" : existing ? "Re-seal & save" : templateId ? "Hire & activate" : "Seal & activate"}
             </Button>
             <p className="text-xs text-faint">
               Encrypted in this browser with X25519 + AES-256-GCM. Our server stores the ciphertext and your account id, nothing else.
@@ -152,3 +184,32 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
     </div>
   );
 }
+
+/** Security and content agents: brief and levers are shown, but they can't be deployed yet. */
+export function PreviewStrategyForm({ type, template }: { type: Exclude<AgentType, "financial">; template: AgentListing | null }) {
+  const [name, setName] = useState(template?.name ?? `My ${AGENT_TYPES[type].label.toLowerCase()} agent`);
+  const [brief, setBrief] = useState(template?.examplePrompt ?? "");
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+      <div className="space-y-6">
+        <BriefCard type={type} name={name} setName={setName} brief={brief} setBrief={setBrief} examples={template ? [template.examplePrompt] : []} />
+        <Card title="Levers (hard limits)">
+          <PreviewLevers type={type} />
+        </Card>
+      </div>
+      <aside className="space-y-6 lg:sticky lg:top-20 lg:self-start">
+        <Card title="Deploy">
+          <div className="space-y-3 text-sm">
+            <Button className="w-full" disabled>
+              Coming soon
+            </Button>
+            <p className="text-xs text-faint">
+              {AGENT_TYPES[type].label} agents can&apos;t run in the enclave yet. You can shape the brief and levers now; nothing is saved or sent.
+            </p>
+          </div>
+        </Card>
+      </aside>
+    </div>
+  );
+}
+

@@ -1,17 +1,11 @@
-import type { Metadata } from "next";
 import { Suspense } from "react";
-import { Gate } from "@/components/Gate";
-import { StrategyPageClient } from "./StrategyPageClient";
+import { StrategyRedirect } from "./StrategyPageClient";
 
-export const metadata: Metadata = { title: "Strategy builder" };
-
+// Strategy now lives on each agent's page. Old links land in the right place.
 export default function StrategyPage() {
   return (
-    <Gate>
-      <h1 className="mb-6 text-2xl font-semibold">Strategy builder</h1>
-      <Suspense fallback={<p className="text-dim">Loading…</p>}>
-        <StrategyPageClient />
-      </Suspense>
-    </Gate>
+    <Suspense fallback={<p className="text-dim">Loading…</p>}>
+      <StrategyRedirect />
+    </Suspense>
   );
 }

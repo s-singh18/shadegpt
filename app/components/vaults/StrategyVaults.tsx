@@ -1,6 +1,7 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
-import { RISK_TONE, STATUS_LABEL, VAULTS, type VaultKind, agentById } from "@/lib/catalog";
+import { RISK_TONE, STATUS_LABEL, VAULTS, type VaultKind, agentById, agentHue } from "@/lib/catalog";
 import { AgentPortrait, Chest, PreviewNote, Stars, rarityLabel } from "../game";
 import { Button, Pill, cx } from "../ui";
 
@@ -55,17 +56,17 @@ export function StrategyVaults() {
                 <dd>{v.rails.join(" · ")}</dd>
               </dl>
               {v.crew.length > 0 && (
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-mono text-xs text-faint">Crew</span>
                   {v.crew.map((id) => {
                     const a = agentById(id);
                     return a ? (
-                      <span key={id} title={a.codename} className="flex items-center gap-1">
-                        <AgentPortrait hue={a.hue} size={22} />
-                        <span className="font-pixel text-[8px]" style={{ color: a.hue }}>
-                          {a.codename}
+                      <Link key={id} href={`/agents/${a.id}`} title={a.name} className="flex items-center gap-1 hover:brightness-125">
+                        <AgentPortrait hue={agentHue(a)} size={22} />
+                        <span className="font-mono text-[11px]" style={{ color: agentHue(a) }}>
+                          {a.name}
                         </span>
-                      </span>
+                      </Link>
                     ) : null;
                   })}
                 </div>

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
+import { MyAgents } from "@/components/agents/MyAgents";
 import { Gate } from "@/components/Gate";
-import { PageTitle, SubTabs } from "@/components/game";
-import { StrategyList } from "@/components/vault/StrategyList";
+import { CreateAgentButton, PageTitle, SubTabs } from "@/components/game";
 import { AGENT_TABS } from "@/lib/tabs";
 
 export const metadata: Metadata = { title: "My agents" };
@@ -9,12 +9,12 @@ export const metadata: Metadata = { title: "My agents" };
 export default function MyAgentsPage() {
   return (
     <>
-      <PageTitle kicker="▶ Your squad" title="Agents">
-        Each sealed strategy is a briefing for your agent. Pause, resume or re-brief it here.
+      <PageTitle kicker="▶ Your crew" title="Agents" action={<CreateAgentButton />}>
+        The agents working for you. Open one to see how it&apos;s doing and change its job.
       </PageTitle>
       <SubTabs tabs={AGENT_TABS} />
       <Gate>
-        <StrategyList />
+        <MyAgents />
       </Gate>
     </>
   );

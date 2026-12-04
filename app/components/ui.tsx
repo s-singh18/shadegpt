@@ -55,13 +55,14 @@ export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAt
   );
 }
 
-export function Pill({ tone = "dim", children }: { tone?: "dim" | "good" | "bad" | "warn" | "accent"; children: ReactNode }) {
+export function Pill({ tone = "dim", children }: { tone?: "dim" | "good" | "bad" | "warn" | "accent" | "coin"; children: ReactNode }) {
   const tones = {
     dim: "border-line-bright text-dim",
     good: "border-good/40 text-good bg-good/5",
     bad: "border-bad/40 text-bad bg-bad/5",
     warn: "border-warn/40 text-warn bg-warn/5",
     accent: "border-accent/40 text-accent bg-accent/5",
+    coin: "border-coin/40 text-coin bg-coin/5",
   };
   return <span className={cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm border px-2 py-0.5 font-mono text-xs font-medium uppercase tracking-wide", tones[tone])}>{children}</span>;
 }

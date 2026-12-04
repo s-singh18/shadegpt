@@ -15,8 +15,8 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   await page.getByRole("button", { name: "Connect wallet" }).first().click();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 
-  // Build and seal a strategy.
-  await page.goto("/strategy");
+  // Create a financial agent: brief it, set its levers, seal it.
+  await page.goto("/agents/new?type=financial");
   await page.getByLabel("Strategy name").fill(`${CANARY} name`);
   await page.getByLabel("Trading thesis").fill(`${CANARY}: accumulate SOL when sentiment is fearful, take profit at 15%.`);
   await page.getByLabel("USDC reserve floor").fill("1000");
@@ -24,7 +24,9 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   await page.getByLabel("Preview amount (USD)").fill("5000");
   await expect(page.getByTestId("guardrail-violations")).toContainText("max trade size");
   await page.getByRole("button", { name: "Seal & activate" }).click();
-  await expect(page).toHaveURL(/\/vault/);
+  await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("agent-metrics")).toBeVisible();
+  await page.goto("/agents/mine");
   await expect(page.getByTestId("strategy-list")).toContainText(`${CANARY} name`);
 
   // The agent proposes on its next tick.
