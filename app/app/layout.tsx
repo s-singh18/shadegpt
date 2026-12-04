@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   referrer: "no-referrer",
 };
 
-export const viewport: Viewport = { themeColor: "#05070f" };
+export const viewport: Viewport = { themeColor: "#0d0626" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

@@ -20,7 +20,7 @@ function NewTag() {
 /** 8-bit mark: a pixel visor ("shade") with a scanning eye. */
 function LogoMark() {
   return (
-    <svg aria-hidden viewBox="0 0 12 12" className="h-7 w-7 drop-shadow-[0_0_6px_rgb(34_228_255/0.6)]" shapeRendering="crispEdges">
+    <svg aria-hidden viewBox="0 0 12 12" className="h-7 w-7 drop-shadow-[0_0_6px_rgb(255_138_61/0.6)]" shapeRendering="crispEdges">
       <rect x="2" y="1" width="8" height="1" fill="var(--color-accent-2)" />
       <rect x="1" y="2" width="10" height="1" fill="var(--color-accent-2)" />
       <rect x="0" y="3" width="12" height="4" fill="var(--color-accent)" />
@@ -80,11 +80,11 @@ function NavLinks({ path, accountId, mobile }: { path: string; accountId: string
 export function Header() {
   const { accountId, connect, disconnect, connecting, ready } = useApp();
   return (
-    <header className="sticky top-0 z-30 border-b border-accent/30 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(34_228_255/0.45)] backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-cyan/25 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(139_108_240/0.45)] backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-4 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-1.5 sm:gap-2.5" aria-label="ShadeNet AI home">
           <LogoMark />
-          <span className="hidden font-pixel text-xs tracking-tight text-accent neon-text min-[400px]:inline">SHADENET</span>
+          <span className="hidden font-pixel text-xs tracking-tight fire-text min-[400px]:inline">SHADENET</span>
           <span className="rounded-sm border border-coin/60 bg-coin/10 px-1 py-0.5 font-pixel text-[9px] leading-none coin-text">AI</span>
         </Link>
         {ready && (

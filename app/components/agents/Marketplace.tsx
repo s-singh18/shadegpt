@@ -55,7 +55,7 @@ export function Marketplace() {
           <li key={a.id}>
             <Link
               href={`/agents/${a.id}`}
-              className="group flex h-full w-full flex-col rounded-md border border-line-bright/70 bg-panel/85 p-4 text-left backdrop-blur transition hover:-translate-y-0.5 hover:border-accent/60 hover:neon-border"
+              className="group flex h-full w-full flex-col rounded-md border border-line-bright/70 bg-panel/85 p-4 text-left backdrop-blur transition hover:-translate-y-0.5 hover:border-glow/60 hover:neon-border"
             >
               <div className="flex items-start gap-3">
                 <AgentPortrait hue={agentHue(a)} size={56} className="rounded-sm" />

@@ -19,9 +19,8 @@ export function Landing() {
       </p>
       <h1 className="font-pixel text-xl leading-[1.6] sm:text-3xl sm:leading-[1.5]">
         <span className="coin-text">ShadeNet AI</span>
-        <span className="mt-4 block text-base leading-[1.8] text-text sm:text-xl sm:leading-[1.7]">
-          An AI trading agent that <span className="text-accent neon-text">can&apos;t leak</span> your strategy, and{" "}
-          <span className="text-accent neon-text">can&apos;t break</span> your rules.
+        <span className="mt-4 block text-base leading-[1.8] sm:text-xl sm:leading-[1.7] fire-text">
+          The hub for agentic private cross-chain DeFi
         </span>
       </h1>
       <p className="mt-6 max-w-3xl text-lg text-dim">
@@ -46,7 +45,7 @@ export function Landing() {
         {STEPS.map(([title, body], i) => (
           <li
             key={title}
-            className="group relative rounded-md border border-line-bright/70 bg-panel/80 p-5 backdrop-blur transition hover:border-accent/60 hover:neon-border"
+            className="group relative rounded-md border border-line-bright/70 bg-panel/80 p-5 backdrop-blur transition hover:border-glow/60 hover:neon-border"
           >
             <div className="mb-3 flex items-center justify-between">
               <span className="font-pixel text-[10px] coin-text">LVL 0{i + 1}</span>

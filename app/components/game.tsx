@@ -27,7 +27,7 @@ export function Stars({ value, size = 16, className }: { value: number; size?: n
                 <rect x="0" y="0" width={24 * fill} height="24" />
               </clipPath>
             </defs>
-            <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z" fill="#1c2a4a" stroke="#2c4270" strokeWidth="1" />
+            <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z" fill="#36207f" stroke="#5634b8" strokeWidth="1" />
             <path
               d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6z"
               fill={`url(#${gid})`}
@@ -45,8 +45,8 @@ export function Stars({ value, size = 16, className }: { value: number; size?: n
 /** 16×16 pixel secret-agent portrait: hood, visor in the agent's color, earpiece. */
 export function AgentPortrait({ hue, size = 64, className }: { hue: string; size?: number; className?: string }) {
   const px = (x: number, y: number, w: number, h: number, fill: string) => <rect key={`${x}-${y}-${w}-${h}-${fill}`} x={x} y={y} width={w} height={h} fill={fill} />;
-  const coat = "#111a30";
-  const skin = "#2c4270";
+  const coat = "#22114f";
+  const skin = "#5634b8";
   return (
     <svg
       viewBox="0 0 16 16"
@@ -57,7 +57,7 @@ export function AgentPortrait({ hue, size = 64, className }: { hue: string; size
       style={{ filter: `drop-shadow(0 0 6px ${hue}88)` }}
       aria-hidden
     >
-      {px(0, 0, 16, 16, "#0a0f1f")}
+      {px(0, 0, 16, 16, "#170b3a")}
       {/* hood */}
       {px(4, 1, 8, 1, coat)}
       {px(3, 2, 10, 2, coat)}
@@ -66,25 +66,25 @@ export function AgentPortrait({ hue, size = 64, className }: { hue: string; size
       {px(4, 4, 8, 6, skin)}
       {/* visor */}
       {px(3, 5, 10, 2, hue)}
-      {px(4, 5, 1, 1, "#e6f1ff")}
+      {px(4, 5, 1, 1, "#f2ecff")}
       {/* mouth line */}
-      {px(7, 8, 2, 1, "#1c2a4a")}
+      {px(7, 8, 2, 1, "#36207f")}
       {/* earpiece */}
       {px(13, 6, 1, 3, "#ffd23f")}
       {/* collar + shoulders */}
       {px(5, 10, 6, 1, coat)}
       {px(2, 11, 12, 5, coat)}
       {px(7, 11, 2, 5, hue)}
-      {px(3, 12, 1, 1, "#1c2a4a")}
-      {px(12, 12, 1, 1, "#1c2a4a")}
+      {px(3, 12, 1, 1, "#36207f")}
+      {px(12, 12, 1, 1, "#36207f")}
     </svg>
   );
 }
 
 const RARITY: Record<Rarity, { glow: string; trim: string; label: string; text: string }> = {
-  common: { glow: "#8fa3c7", trim: "#5c6f94", label: "Common", text: "text-dim" },
-  rare: { glow: "#22e4ff", trim: "#22e4ff", label: "Rare", text: "text-accent" },
-  epic: { glow: "#1f6bff", trim: "#4d8bff", label: "Epic", text: "text-[#4d8bff]" },
+  common: { glow: "#b3a3e0", trim: "#7e6cb0", label: "Common", text: "text-dim" },
+  rare: { glow: "#3ee6ff", trim: "#3ee6ff", label: "Rare", text: "text-cyan" },
+  epic: { glow: "#a855f7", trim: "#c084fc", label: "Epic", text: "text-[#c084fc]" },
   legendary: { glow: "#ffd23f", trim: "#ffd23f", label: "Legendary", text: "coin-text" },
 };
 
@@ -106,23 +106,23 @@ export function Chest({ rarity, size = 72, className }: { rarity: Rarity; size?:
     >
       {/* lid */}
       {px(3, 2, 14, 1, trim)}
-      {px(2, 3, 16, 4, "#111a30")}
+      {px(2, 3, 16, 4, "#22114f")}
       {px(2, 3, 1, 4, trim)}
       {px(17, 3, 1, 4, trim)}
-      {px(5, 4, 3, 1, "#1c2a4a")}
-      {px(12, 4, 3, 1, "#1c2a4a")}
+      {px(5, 4, 3, 1, "#36207f")}
+      {px(12, 4, 3, 1, "#36207f")}
       {/* energy seam */}
       {px(1, 7, 18, 1, glow, "seam")}
       {/* body */}
-      {px(2, 8, 16, 6, "#0a0f1f")}
+      {px(2, 8, 16, 6, "#170b3a")}
       {px(2, 8, 1, 6, trim)}
       {px(17, 8, 1, 6, trim)}
       {px(2, 13, 16, 1, trim)}
-      {px(5, 10, 2, 2, "#1c2a4a")}
-      {px(13, 10, 2, 2, "#1c2a4a")}
+      {px(5, 10, 2, 2, "#36207f")}
+      {px(13, 10, 2, 2, "#36207f")}
       {/* lock */}
       {px(8, 6, 4, 4, "#ffd23f")}
-      {px(9, 7, 2, 2, "#05070f")}
+      {px(9, 7, 2, 2, "#0d0626")}
       {px(9, 8, 2, 1, glow, "keyhole")}
       {/* feet */}
       {px(3, 14, 2, 1, trim)}
@@ -174,7 +174,7 @@ export function CreateAgentButton() {
   return (
     <Link
       href="/agents/new"
-      className="inline-flex items-center gap-2 rounded-sm bg-coin px-5 py-3 font-pixel text-[11px] uppercase text-ink shadow-[4px_4px_0_0_rgb(31_107_255)] transition hover:brightness-110 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
+      className="inline-flex items-center gap-2 rounded-sm bg-coin px-5 py-3 font-pixel text-[11px] uppercase text-ink shadow-[4px_4px_0_0_rgb(168_85_247)] transition hover:brightness-110 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none"
     >
       <span aria-hidden className="text-base leading-none">+</span> Create agent
     </Link>

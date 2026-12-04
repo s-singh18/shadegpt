@@ -39,7 +39,7 @@ export function StrategyVaults() {
         {list.map((v) => {
           const r = rarityLabel(v.rarity);
           return (
-            <li key={v.id} className={cx("flex flex-col rounded-md bg-panel/85 p-5 backdrop-blur", v.rarity === "legendary" ? "holo-border" : "border border-line-bright/70 transition hover:border-accent/50 hover:neon-border")}>
+            <li key={v.id} className={cx("flex flex-col rounded-md bg-panel/85 p-5 backdrop-blur", v.rarity === "legendary" ? "holo-border" : "border border-line-bright/70 transition hover:border-glow/50 hover:neon-border")}>
               <div className="flex items-start gap-4">
                 <Chest rarity={v.rarity} size={76} />
                 <div className="min-w-0 flex-1">

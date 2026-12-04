@@ -20,13 +20,13 @@ export function Card({ title, action, children, className }: { title?: ReactNode
   return (
     <section
       className={cx(
-        "rounded-md border border-line-bright/70 bg-panel/85 p-5 backdrop-blur transition hover:border-accent/50 hover:neon-border",
+        "rounded-md border border-line-bright/70 bg-panel/85 p-5 backdrop-blur transition hover:border-glow/50 hover:neon-border",
         className,
       )}
     >
       {(title || action) && (
         <header className="mb-4 flex items-center justify-between gap-3 border-b border-dashed border-line pb-3">
-          {title && <h2 className="font-pixel text-[10px] uppercase leading-relaxed text-accent">{title}</h2>}
+          {title && <h2 className="font-pixel text-[10px] uppercase leading-relaxed fire-text">{title}</h2>}
           {action}
         </header>
       )}
@@ -38,10 +38,10 @@ export function Card({ title, action, children, className }: { title?: ReactNode
 type Variant = "primary" | "ghost" | "danger" | "good";
 export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
   const styles: Record<Variant, string> = {
-    primary: "bg-accent text-ink pixel-shadow hover:bg-accent/90 hover:brightness-110",
+    primary: "bg-linear-to-b from-[#ffb347] to-accent text-ink pixel-shadow hover:brightness-110",
     ghost: "border border-line-bright text-text hover:border-accent/60 hover:bg-panel-2 hover:text-accent",
     danger: "border border-bad/60 text-bad hover:bg-bad/10",
-    good: "bg-good text-ink shadow-[3px_3px_0_0_rgb(31_107_255)] hover:bg-good/90",
+    good: "bg-good text-ink shadow-[3px_3px_0_0_rgb(168_85_247)] hover:bg-good/90",
   };
   return (
     <button
@@ -83,10 +83,10 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
     <dialog
       ref={ref}
       onClose={onClose}
-      className="m-auto w-[min(92vw,44rem)] rounded-md border border-accent/50 bg-panel p-0 text-text neon-border backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+      className="m-auto w-[min(92vw,44rem)] rounded-md border border-glow/50 bg-panel p-0 text-text neon-border backdrop:bg-black/75 backdrop:backdrop-blur-sm"
     >
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <h2 className="font-pixel text-xs uppercase leading-relaxed text-accent neon-text">{title}</h2>
+        <h2 className="font-pixel text-xs uppercase leading-relaxed fire-text">{title}</h2>
         <button onClick={onClose} className="rounded px-2 text-dim hover:text-text" aria-label="Close">
           ✕
         </button>
