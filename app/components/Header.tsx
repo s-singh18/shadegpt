@@ -19,7 +19,7 @@ export function Header() {
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
         <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
           <span aria-hidden className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-accent to-accent-2 text-[11px] text-ink">◐</span>
-          Shade Vaults
+          Shadenet
         </Link>
         {accountId && (
           <nav className="hidden items-center gap-1 sm:flex">

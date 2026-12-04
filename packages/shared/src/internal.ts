@@ -64,4 +64,4 @@ export function emptyResults(): ResultsBatch {
 }
 
 /** NEP-413 recipient for every signature this app asks for. */
-export const NEP413_RECIPIENT = "shade-vaults";
+export const NEP413_RECIPIENT = "shadenet";

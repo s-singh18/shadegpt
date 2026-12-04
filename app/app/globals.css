@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Shade: a dark pool. Ink background, quiet panels, one violet accent, mint for "verified". */
+/* Shadenet: a dark pool. Ink background, quiet panels, one violet accent, mint for "verified". */
 @theme {
   --color-ink: #07080c;
   --color-panel: #0d0f16;

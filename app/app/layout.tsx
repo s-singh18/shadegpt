@@ -10,7 +10,7 @@ const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 
 export const metadata: Metadata = {
-  title: { default: "Shade Vaults · private AI trading on NEAR", template: "%s · Shade Vaults" },
+  title: { default: "Shadenet · private AI trading on NEAR", template: "%s · Shadenet" },
   description: "Encrypted strategy vaults: a TEE agent trades your confidential NEAR Intents balance within hard limits you set.",
   referrer: "no-referrer",
 };

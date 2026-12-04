@@ -19,7 +19,7 @@ export function Landing() {
         An AI trading agent that can&apos;t leak your strategy, and can&apos;t break your rules.
       </h1>
       <p className="mt-5 text-lg text-dim">
-        Shade runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and executes cross-chain through NEAR
+        Shadenet runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and executes cross-chain through NEAR
         Intents. Nobody can read your strategy or your balances, including us.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">

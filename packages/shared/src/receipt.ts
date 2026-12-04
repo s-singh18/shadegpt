@@ -122,7 +122,7 @@ export function proposalHash(p: TradeProposal, approvalId: string, strategyId: s
 
 /** The NEP-413 message a wallet signs to approve a copilot trade. */
 export function approvalMessage(approvalId: string, hash: string): string {
-  return `Approve Shade trade ${approvalId}\nproposal ${hash}`;
+  return `Approve Shadenet trade ${approvalId}\nproposal ${hash}`;
 }
 
 export const StrategyHealth = z.object({

@@ -1,5 +1,5 @@
 {
-  "name": "shade-vaults",
+  "name": "shadenet",
   "private": true,
   "packageManager": "pnpm@12.25.1",
   "scripts": {
