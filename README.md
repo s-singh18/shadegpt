@@ -1,4 +1,4 @@
-# Shadenet
+# ShadeNet AI
 
 A private, agentic, cross-chain trading platform on NEAR. Each strategy is an **Encrypted Strategy Vault**. You write a plain-English thesis and set hard limits ("levers"), and both are encrypted in your browser to an agent running inside a TEE. The agent (a **Shade Agent**) evaluates the strategy against live signals with a NEAR AI model. A deterministic guardrail layer, not the model, decides whether a trade may be signed. Trades go through **NEAR Intents** solvers, not a public mempool.
 

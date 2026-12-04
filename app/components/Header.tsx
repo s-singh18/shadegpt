@@ -5,36 +5,66 @@ import { useApp } from "./Providers";
 import { EnclaveBadge } from "./EnclaveBadge";
 import { Button, cx } from "./ui";
 
+// Agents and Vaults are browsable signed out; the rest need a wallet.
 const NAV = [
-  { href: "/vault", label: "Vault" },
-  { href: "/strategy", label: "Strategy" },
-  { href: "/approvals", label: "Approvals" },
+  { href: "/agents", label: "Agents", isNew: true, open: true },
+  { href: "/vault", label: "Vaults", isNew: true, open: true },
+  { href: "/strategy", label: "Strategy", isNew: false, open: false },
+  { href: "/approvals", label: "Approvals", isNew: false, open: false },
 ] as const;
+
+function NewTag() {
+  return <span className="ml-1.5 rounded-sm bg-good/15 px-1 py-0.5 font-mono text-[9px] normal-case leading-none text-good">New</span>;
+}
+
+/** 8-bit mark: a pixel visor ("shade") with a scanning eye. */
+function LogoMark() {
+  return (
+    <svg aria-hidden viewBox="0 0 12 12" className="h-7 w-7 drop-shadow-[0_0_6px_rgb(34_228_255/0.6)]" shapeRendering="crispEdges">
+      <rect x="2" y="1" width="8" height="1" fill="var(--color-accent-2)" />
+      <rect x="1" y="2" width="10" height="1" fill="var(--color-accent-2)" />
+      <rect x="0" y="3" width="12" height="4" fill="var(--color-accent)" />
+      <rect x="2" y="4" width="3" height="2" fill="var(--color-ink)" />
+      <rect x="7" y="4" width="3" height="2" fill="var(--color-ink)" />
+      <rect x="3" y="4" width="1" height="1" fill="var(--color-coin)" />
+      <rect x="8" y="4" width="1" height="1" fill="var(--color-coin)" />
+      <rect x="1" y="7" width="10" height="1" fill="var(--color-accent-2)" />
+      <rect x="2" y="8" width="2" height="2" fill="var(--color-accent-2)" />
+      <rect x="5" y="8" width="2" height="2" fill="var(--color-accent-2)" />
+      <rect x="8" y="8" width="2" height="2" fill="var(--color-accent-2)" />
+    </svg>
+  );
+}
 
 export function Header() {
   const { accountId, connect, disconnect, connecting, ready } = useApp();
   const path = usePathname();
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-ink/80 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-6">
-        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-          <span aria-hidden className="grid h-6 w-6 place-items-center rounded-md bg-gradient-to-br from-accent to-accent-2 text-[11px] text-ink">◐</span>
-          Shadenet
+    <header className="sticky top-0 z-30 border-b border-accent/30 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(34_228_255/0.45)] backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-4 sm:px-6">
+        <Link href="/" className="flex shrink-0 items-center gap-1.5 sm:gap-2.5" aria-label="ShadeNet AI home">
+          <LogoMark />
+          <span className="hidden font-pixel text-xs tracking-tight text-accent neon-text min-[400px]:inline">SHADENET</span>
+          <span className="rounded-sm border border-coin/60 bg-coin/10 px-1 py-0.5 font-pixel text-[9px] leading-none coin-text">AI</span>
         </Link>
-        {accountId && (
+        {ready && (
           <nav className="hidden items-center gap-1 sm:flex">
-            {NAV.map((n) => (
+            {NAV.filter((n) => n.open || accountId).map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
-                className={cx("rounded-md px-3 py-1.5 text-sm", path.startsWith(n.href) ? "bg-panel-2 text-text" : "text-dim hover:text-text")}
+                className={cx(
+                  "flex items-center border-b-2 px-3 py-1.5 font-pixel text-[10px] uppercase transition",
+                  path.startsWith(n.href) ? "border-accent text-accent neon-text" : "border-transparent text-dim hover:text-text",
+                )}
               >
                 {n.label}
+                {n.isNew && <NewTag />}
               </Link>
             ))}
           </nav>
         )}
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <EnclaveBadge />
           {!ready ? null : accountId ? (
             <div className="flex items-center gap-2">
@@ -46,16 +76,24 @@ export function Header() {
               </Button>
             </div>
           ) : (
-            <Button onClick={() => void connect()} disabled={connecting}>
-              {connecting ? "Connecting…" : "Connect wallet"}
+            <Button onClick={() => void connect()} disabled={connecting} aria-label={connecting ? "Connecting…" : "Connect wallet"} className="max-sm:px-2.5">
+              {connecting ? "…" : (
+                <>
+                  Connect<span className="hidden sm:inline"> wallet</span>
+                </>
+              )}
             </Button>
           )}
         </div>
       </div>
-      {accountId && (
-        <nav className="flex gap-1 border-t border-line px-4 py-1.5 sm:hidden">
-          {NAV.map((n) => (
-            <Link key={n.href} href={n.href} className={cx("rounded-md px-3 py-1 text-sm", path.startsWith(n.href) ? "bg-panel-2" : "text-dim")}>
+      {ready && (
+        <nav className="flex gap-1 overflow-x-auto border-t border-line px-4 py-1.5 sm:hidden">
+          {NAV.filter((n) => n.open || accountId).map((n) => (
+            <Link
+              key={n.href}
+              href={n.href}
+              className={cx("border-b-2 px-3 py-1 font-pixel text-[9px] uppercase", path.startsWith(n.href) ? "border-accent text-accent" : "border-transparent text-dim")}
+            >
               {n.label}
             </Link>
           ))}

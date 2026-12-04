@@ -28,7 +28,7 @@ function Slider({ value, min, max, step, onChange, format, label }: { value: num
 
 function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-line-bright p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-sm border border-line-bright p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -49,7 +49,7 @@ const NumberInput = ({ value, onChange, min = 0, step = 1, label, suffix }: { va
     <input
       type="number"
       aria-label={label}
-      className="w-28 rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+      className="w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
       value={Number.isFinite(value) ? value : ""}
       min={min}
       step={step}
@@ -184,7 +184,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
             <div className="ml-6 grid gap-2">
               <input
                 aria-label="Webhook URL"
-                className="rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+                className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
                 value={levers.signals.webhook.url}
                 onChange={(e) => set("signals", { ...levers.signals, webhook: { ...levers.signals.webhook!, url: e.target.value } })}
                 placeholder="https://example.com/signal.json"
@@ -192,7 +192,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
               <div className="flex gap-2">
                 <input
                   aria-label="Webhook header name"
-                  className="w-40 rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+                  className="w-40 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
                   value={levers.signals.webhook.headerName ?? ""}
                   onChange={(e) => set("signals", { ...levers.signals, webhook: { ...levers.signals.webhook!, headerName: e.target.value || undefined } })}
                   placeholder="Header (optional)"
@@ -200,7 +200,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
                 <input
                   aria-label="Webhook header value"
                   type="password"
-                  className="flex-1 rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+                  className="flex-1 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
                   value={levers.signals.webhook.headerValue ?? ""}
                   onChange={(e) => set("signals", { ...levers.signals, webhook: { ...levers.signals.webhook!, headerValue: e.target.value || undefined } })}
                   placeholder="Secret value: sealed with the strategy"
@@ -215,7 +215,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
       <Row label="Evaluate every" hint="Strategies are evaluated on a shared schedule, so timing reveals nothing about you.">
         <select
           aria-label="Evaluation interval"
-          className="rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 text-sm"
+          className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 text-sm"
           value={levers.evalIntervalMin}
           onChange={(e) => set("evalIntervalMin", Number(e.target.value))}
         >

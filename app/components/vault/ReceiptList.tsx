@@ -48,7 +48,7 @@ export function ReceiptList() {
                   <span className="text-faint">· {names.get(r.strategyId) ?? "strategy"}</span>
                   <span className="ml-auto text-xs text-faint">{ago(r.at)}</span>
                 </summary>
-                <div className="mt-3 space-y-2 rounded-lg border border-line bg-panel-2/50 p-3">
+                <div className="mt-3 space-y-2 rounded-sm border border-line bg-panel-2/50 p-3">
                   {r.decision?.reasoning && <p className="text-dim">“{r.decision.reasoning}”</p>}
                   {r.decision && r.decision.thesisConditionsMet.length > 0 && <p className="text-xs text-faint">Conditions met: {r.decision.thesisConditionsMet.join("; ")}</p>}
                   {r.note && <p className="text-xs">{r.note}</p>}

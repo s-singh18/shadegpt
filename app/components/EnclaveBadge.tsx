@@ -14,7 +14,7 @@ export function EnclaveBadge() {
   const label = !enclave ? "Enclave offline" : !enclave.verdict.ok ? "Enclave unverified" : enclave.report.mode === "dev" ? "Dev enclave" : "Enclave verified";
   return (
     <>
-      <button onClick={() => setOpen(true)} className="rounded-full" aria-label={`${label}: view attestation`} data-testid="enclave-badge">
+      <button onClick={() => setOpen(true)} className="rounded-sm" aria-label={`${label}: view attestation`} data-testid="enclave-badge">
         <Pill tone={tone}>
           <span aria-hidden>{tone === "good" ? "●" : "◌"}</span> {label}
         </Pill>
@@ -34,7 +34,7 @@ export function AttestationModal({ open, onClose }: { open: boolean; onClose: ()
       ) : (
         <div className="space-y-5 text-sm">
           {enclave.report.mode === "dev" && (
-            <p className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-warn">
+            <p className="rounded-sm border border-warn/40 bg-warn/5 px-3 py-2 text-warn">
               DEVELOPMENT ENCLAVE: NOT ATTESTED. This agent is not running in a TEE. Its keys and report are self-made and prove nothing. Use it for testing only.
             </p>
           )}

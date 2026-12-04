@@ -21,13 +21,13 @@ export function GuardrailPreview({ levers, balances, prices }: { levers: Levers;
         <input
           type="number"
           aria-label="Preview amount (USD)"
-          className="w-24 rounded-lg border border-line-bright bg-panel-2 px-2 py-1 font-mono"
+          className="w-24 rounded-sm border border-line-bright bg-panel-2 px-2 py-1 font-mono"
           value={amount}
           min={1}
           onChange={(e) => setAmount(Math.max(1, Number(e.target.value)))}
         />
         <span className="text-dim">USDC →</span>
-        <select aria-label="Preview target asset" className="rounded-lg border border-line-bright bg-panel-2 px-2 py-1" value={to} onChange={(e) => setTo(e.target.value as Asset)}>
+        <select aria-label="Preview target asset" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1" value={to} onChange={(e) => setTo(e.target.value as Asset)}>
           {ASSETS.filter((a) => a !== "USDC").map((a) => (
             <option key={a}>{a}</option>
           ))}

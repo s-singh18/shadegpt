@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import { JetBrains_Mono, Press_Start_2P, Space_Grotesk } from "next/font/google";
 import "@near-wallet-selector/modal-ui/styles.css";
 import { Header } from "@/components/Header";
 import { Providers } from "@/components/Providers";
@@ -8,18 +8,20 @@ import "./globals.css";
 // Fonts are downloaded at build time and served from this origin (no third-party requests).
 const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space-grotesk" });
 const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
+// Arcade pixel face for the wordmark, headings and labels only; body text stays readable.
+const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start" });
 
 export const metadata: Metadata = {
-  title: { default: "Shadenet · private AI trading on NEAR", template: "%s · Shadenet" },
+  title: { default: "ShadeNet AI · private AI trading on NEAR", template: "%s · ShadeNet AI" },
   description: "Encrypted strategy vaults: a TEE agent trades your confidential NEAR Intents balance within hard limits you set.",
   referrer: "no-referrer",
 };
 
-export const viewport: Viewport = { themeColor: "#07080c" };
+export const viewport: Viewport = { themeColor: "#05070f" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${spaceGrotesk.variable} ${jetbrains.variable} h-full antialiased`}>
+    <html lang="en" className={`${spaceGrotesk.variable} ${jetbrains.variable} ${pressStart.variable} h-full antialiased`}>
       <body className="min-h-dvh">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:bg-panel focus:px-3 focus:py-2">
           Skip to content

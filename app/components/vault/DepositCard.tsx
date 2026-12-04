@@ -25,18 +25,18 @@ export function DepositCard() {
     <Card title="Fund via NEAR Intents">
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
-          <select aria-label="Deposit asset" className="rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5" value={asset} onChange={(e) => setAsset(e.target.value as Asset)}>
+          <select aria-label="Deposit asset" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5" value={asset} onChange={(e) => setAsset(e.target.value as Asset)}>
             {ASSETS.map((a) => (
               <option key={a} value={a}>
                 {a} ({ASSET_INFO[a].chain})
               </option>
             ))}
           </select>
-          <input aria-label="Deposit amount" type="number" min={0} className="w-28 rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono" value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
+          <input aria-label="Deposit amount" type="number" min={0} className="w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono" value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
         </div>
         <input
           aria-label="Refund address"
-          className="w-full rounded-lg border border-line-bright bg-panel-2 px-2 py-1.5 font-mono"
+          className="w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono"
           placeholder={`Your ${ASSET_INFO[asset].chain.toUpperCase()} address for refunds`}
           value={refund}
           onChange={(e) => setRefund(e.target.value)}
@@ -59,7 +59,7 @@ export function DepositCard() {
         </Button>
         <ErrorNote error={error} />
         {result?.mode === "live" && (
-          <div className="rounded-lg border border-line p-3">
+          <div className="rounded-sm border border-line p-3">
             <div className="text-xs text-dim">Send {result.amountIn ?? amount} {asset} on {result.chain.toUpperCase()} to</div>
             <Mono className="mt-1 block">{result.depositAddress}</Mono>
             {result.deadline && <div className="mt-1 text-xs text-faint">before {new Date(result.deadline).toLocaleString()}</div>}

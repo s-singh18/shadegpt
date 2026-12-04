@@ -83,14 +83,14 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
         <Card title="Thesis">
           <input
             aria-label="Strategy name"
-            className="mb-3 w-full rounded-lg border border-line-bright bg-panel-2 px-3 py-2"
+            className="mb-3 w-full rounded-sm border border-line-bright bg-panel-2 px-3 py-2"
             value={name}
             maxLength={80}
             onChange={(e) => setName(e.target.value)}
           />
           <textarea
             aria-label="Trading thesis"
-            className="h-36 w-full resize-y rounded-lg border border-line-bright bg-panel-2 px-3 py-2 leading-relaxed"
+            className="h-36 w-full resize-y rounded-sm border border-line-bright bg-panel-2 px-3 py-2 leading-relaxed"
             placeholder="Describe when to buy, what, and when to take profit, in plain English."
             value={thesis}
             maxLength={2000}
@@ -98,7 +98,7 @@ function BuilderForm({ existing }: { existing: OpenedStrategy | null }) {
           />
           <div className="mt-2 flex flex-wrap gap-2">
             {EXAMPLES.map((ex) => (
-              <button key={ex} onClick={() => setThesis(ex)} className="rounded-full border border-line px-3 py-1 text-left text-xs text-dim hover:border-accent hover:text-text">
+              <button key={ex} onClick={() => setThesis(ex)} className="rounded-sm border border-line px-3 py-1 text-left text-xs text-dim hover:border-accent hover:text-text">
                 {ex.slice(0, 60)}…
               </button>
             ))}
