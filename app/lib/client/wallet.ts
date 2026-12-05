@@ -6,6 +6,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { Buffer } from "buffer";
 import { nearPublicKey, signNep413 } from "@shade/shared";
+import type { SetupTransaction } from "./testnetSetup";
 
 export interface SignedMsg {
   accountId: string;
@@ -19,6 +20,11 @@ export interface Wallet {
   signMessage(p: { message: string; recipient: string; nonce: Uint8Array }): Promise<SignedMsg>;
   /** Call a contract method with 1 yoctoNEAR attached (as intents.near key management requires). */
   callMethod(contractId: string, methodName: string, args: object): Promise<void>;
+  /**
+   * Run the testnet setup plan: scoped AddKey actions on your own account, plus a
+   * storage_deposit per token. Separate transactions because each has a different receiver_id.
+   */
+  runSetup(plan: SetupTransaction[]): Promise<void>;
   signOut(): Promise<void>;
 }
 
@@ -47,6 +53,9 @@ export function devWallet(): Wallet {
     },
     async callMethod() {
       // Nothing on-chain for a dev account: the mock market doesn't need the key registered.
+    },
+    async runSetup() {
+      throw new Error("The dev wallet has no real testnet account. Connect MyNearWallet or Meteor to set up testnet trading.");
     },
     async signOut() {
       localStorage.removeItem(DEV_KEY);
@@ -120,6 +129,24 @@ async function selectorWallet(s: Selector): Promise<Wallet> {
         receiverId: contractId,
         actions: [actionCreators.functionCall(methodName, args, 30_000_000_000_000n, 1n)],
       });
+    },
+    async runSetup(plan) {
+      if (!plan.length) return;
+      const [{ actionCreators }, { PublicKey }] = await Promise.all([import("@near-wallet-selector/core"), import("@near-js/crypto")]);
+      const transactions = plan.map((t) => ({
+        receiverId: t.receiverId,
+        actions: t.actions.map((a) =>
+          a.type === "AddKey"
+            ? actionCreators.addKey(
+                PublicKey.fromString(a.publicKey),
+                // allowance undefined = null on chain: the key can never spend NEAR, only call
+                // the listed methods on the one contract it is scoped to.
+                actionCreators.functionCallAccessKey(a.allowedReceiverId, a.methodNames, undefined),
+              )
+            : actionCreators.functionCall(a.methodName, a.args, 30_000_000_000_000n, BigInt(a.deposit)),
+        ),
+      }));
+      await w.signAndSendTransactions({ transactions });
     },
     async signOut() {
       await w.signOut();

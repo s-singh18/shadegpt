@@ -1,5 +1,12 @@
 // Thin typed fetch wrappers for our own API. Same-origin only.
-import type { AgentKeyStatement, ApprovalSignature, AttestationReport, SealedEnvelope, StrategyStatus } from "@shade/shared";
+import type {
+  AgentFunctionKeyStatement,
+  AgentKeyStatement,
+  ApprovalSignature,
+  AttestationReport,
+  SealedEnvelope,
+  StrategyStatus,
+} from "@shade/shared";
 
 export class ApiError extends Error {
   constructor(
@@ -26,7 +33,8 @@ export const api = {
   challenge: () => post<{ nonce: string; message: string; recipient: string }>("/api/auth/challenge", {}),
   verify: (b: { accountId: string; publicKey: string; signature: string; nonce: string }) => post<{ accountId: string }>("/api/auth/verify", b),
   logout: () => post<{ ok: true }>("/api/auth/logout", {}),
-  enclave: () => call<{ report: AttestationReport | null; updatedAt: number | null; agentKey: AgentKeyStatement | null }>("/api/enclave"),
+  enclave: () =>
+    call<{ report: AttestationReport | null; updatedAt: number | null; agentKey: AgentKeyStatement | null; agentFunctionKeys: AgentFunctionKeyStatement[] }>("/api/enclave"),
   strategies: () =>
     call<{ strategies: { id: string; kid: string; status: StrategyStatus; userEnvelope: SealedEnvelope; createdAt: number; updatedAt: number }[] }>("/api/strategies"),
   saveStrategy: (b: { id: string; envelope: SealedEnvelope; userEnvelope: SealedEnvelope }) => post<{ id: string }>("/api/strategies", b),

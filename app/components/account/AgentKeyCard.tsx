@@ -7,7 +7,7 @@ import { INTENTS_CONTRACT } from "@/lib/client/wallet";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
 
-export function AgentKeyCard() {
+export function AgentKeyCard({ flat }: { flat?: boolean }) {
   const { enclave, enclaveOk, requireWallet } = useApp();
   const [busy, setBusy] = useState<"add" | "remove" | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function AgentKeyCard() {
   }
 
   return (
-    <Card title="Agent signing key">
+    <Card title={flat ? undefined : "Agent signing key"} flat={flat}>
       {!key ? (
         <p className="text-sm text-dim">The enclave derives a signing key for your account on its next run after your first strategy.</p>
       ) : !enclaveOk || !enclave?.agentKeyValid ? (

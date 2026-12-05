@@ -1,5 +1,5 @@
 "use client";
-// Copilot queue. Approving signs the proposal hash with your wallet (NEP-413). The enclave checks
+// One agent's Copilot queue. Approving signs the proposal hash with your wallet (NEP-413). The enclave checks
 // that signature, re-quotes and re-runs every guardrail before it signs the intent.
 import { NEP413_RECIPIENT, approvalMessage, toB64 } from "@shade/shared";
 import { useState } from "react";
@@ -81,19 +81,22 @@ function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDo
   );
 }
 
-export function ApprovalList() {
-  const { data, reload } = useApprovals();
+/** Hidden for an Autopilot agent that has never asked for approval. */
+export function AgentApprovals({ strategyId, copilot }: { strategyId: string; copilot: boolean }) {
+  const { data: all, reload } = useApprovals();
+  const data = all?.filter((a) => a.strategyId === strategyId);
   const now = useNow();
   const isPending = (a: OpenedApproval) => a.status === "pending" && a.expiresAt > now;
   const pending = data?.filter(isPending) ?? [];
   const history = data?.filter((a) => !isPending(a)) ?? [];
+  if (!copilot && data?.length === 0) return null;
   return (
     <div className="space-y-6">
       <Card title={`Awaiting approval (${pending.length})`}>
         {!data ? (
           <p className="text-sm text-dim">Loading…</p>
         ) : pending.length === 0 ? (
-          <p className="text-sm text-dim">Nothing to approve. Copilot strategies put their proposals here.</p>
+          <p className="text-sm text-dim">Nothing to approve. In Copilot mode this agent puts its proposals here for you to sign.</p>
         ) : (
           <ul className="divide-y divide-line">
             {pending.map((a) => (
@@ -103,7 +106,7 @@ export function ApprovalList() {
         )}
       </Card>
       {history.length > 0 && (
-        <Card title="History">
+        <Card title="Approval history">
           <ul className="divide-y divide-line">
             {history.map((a) => (
               <ApprovalCard key={a.id} a={a} now={now} onDone={() => void reload()} />

@@ -94,7 +94,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
       </Row>
 
       <Row label="USDC reserve floor" hint="USDC the agent may never spend.">
-        <NumberInput label="USDC reserve floor" value={levers.reserveFloorUsdc} step={50} onChange={(v) => set("reserveFloorUsdc", Math.max(0, v))} suffix="USDC" />
+        <NumberInput label="USDC reserve floor" value={levers.reserveFloorUsdc} step={1} onChange={(v) => set("reserveFloorUsdc", Math.max(0, v))} suffix="USDC" />
       </Row>
 
       <Row label="Max daily drawdown" hint="Portfolio down this much since the start of the UTC day: the agent pauses itself.">

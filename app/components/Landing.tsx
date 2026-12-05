@@ -20,7 +20,7 @@ export function Landing() {
       <h1 className="font-pixel text-xl leading-[1.6] sm:text-3xl sm:leading-[1.5]">
         <span className="coin-text">ShadeNet AI</span>
         <span className="mt-4 block text-base leading-[1.8] sm:text-xl sm:leading-[1.7] fire-text">
-          The hub for agentic private cross-chain DeFi
+          The Hub for Agentic Private Cross-Chain DeFi on NEAR
         </span>
       </h1>
       <p className="mt-6 max-w-3xl text-lg text-dim">
@@ -29,8 +29,8 @@ export function Landing() {
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         {accountId ? (
-          <Link href="/vault">
-            <Button>Press start: open vault →</Button>
+          <Link href="/agents/mine">
+            <Button>Press start: my agents →</Button>
           </Link>
         ) : (
           <Button onClick={() => void connect()} disabled={connecting}>

@@ -1,5 +1,5 @@
 "use client";
-// One page per agent: profile, metrics (if you own it) and its strategy, together.
+// One page per agent: profile, metrics, Copilot approvals and activity log (if you own it) and its strategy, together.
 // `id` is a marketplace listing id (hire it) or one of your agents' ids (manage it).
 import Link from "next/link";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
@@ -10,6 +10,9 @@ import { useApp } from "../Providers";
 import { AgentPortrait, PreviewNote, Stars } from "../game";
 import { FinancialStrategyForm, PreviewStrategyForm } from "../strategy/StrategyBuilder";
 import { Pill } from "../ui";
+import { TradingAccessLine } from "../account/TradingAccessLine";
+import { ActivityLog } from "./ActivityLog";
+import { AgentApprovals } from "./AgentApprovals";
 import { AgentMetrics } from "./AgentMetrics";
 import { TypeBadge } from "./TypeBadge";
 
@@ -165,6 +168,15 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
         <Pill tone="accent">Yours</Pill>
       </Profile>
       <AgentMetrics agent={agent} />
+      {type === "financial" && (
+        <>
+          <TradingAccessLine />
+          <section id="approvals" className="scroll-mt-20">
+            <AgentApprovals strategyId={agent.id} copilot={p?.levers.autonomy !== "autopilot"} />
+          </section>
+          <ActivityLog strategyId={agent.id} />
+        </>
+      )}
       <div>
         <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
         {p ? <FinancialStrategyForm key={agent.updatedAt} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}

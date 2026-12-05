@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "My agents" };
 export default function MyAgentsPage() {
   return (
     <>
-      <PageTitle kicker="▶ Your crew" title="Agents" action={<CreateAgentButton />}>
+      <PageTitle kicker="▶ Your team" title="Agents" action={<CreateAgentButton />}>
         The agents working for you. Open one to see how it&apos;s doing and change its job.
       </PageTitle>
       <SubTabs tabs={AGENT_TABS} />

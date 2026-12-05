@@ -4,6 +4,7 @@ import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, ty
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
+import { readSetupStatus } from "./testnetSetup";
 
 function usePolling<T>(load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; reload: () => Promise<void> } {
   const [data, setData] = useState<T | null>(null);
@@ -27,6 +28,24 @@ function usePolling<T>(load: (() => Promise<T>) | null, intervalMs: number): { d
     };
   }, [load, reload, intervalMs]);
   return { data, error, reload };
+}
+
+/**
+ * Testnet mode: whether the agent's scoped keys and storage registrations are in place.
+ * Reads the chain directly (not our own API), so it reflects reality rather than our records.
+ * Only the keys whose enclave signature verified are checked.
+ */
+export function useTestnetSetup(rpcUrl: string) {
+  const { accountId, enclave } = useApp();
+  const keys = enclave?.agentFunctionKeys ?? [];
+  const keyIds = keys.map((k) => k.publicKey).join(",");
+  const load = useCallback(
+    () => readSetupStatus(rpcUrl, accountId!, keys),
+    // keys is rebuilt each render; key identity is what matters, not the array's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rpcUrl, accountId, keyIds],
+  );
+  return usePolling(accountId && keys.length ? load : null, 15_000);
 }
 
 export interface OpenedStrategy {
@@ -86,6 +105,7 @@ export function useReceipts() {
 
 export interface OpenedApproval {
   id: string;
+  strategyId: string;
   status: ApprovalStatus;
   expiresAt: number;
   createdAt: number;
@@ -103,7 +123,7 @@ export function useApprovals() {
       } catch {
         // not readable in this browser
       }
-      return { id: a.id, status: a.status, expiresAt: a.expiresAt, createdAt: a.createdAt, request };
+      return { id: a.id, strategyId: a.strategyId, status: a.status, expiresAt: a.expiresAt, createdAt: a.createdAt, request };
     });
   }, [receiptKey]);
   return usePolling(accountId && receiptKey ? load : null, 5_000);

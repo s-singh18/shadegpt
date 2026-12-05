@@ -2,15 +2,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense } from "react";
+import { useAccountDrawer } from "./account/AccountDrawer";
 import { useApp } from "./Providers";
 import { EnclaveBadge } from "./EnclaveBadge";
 import { Button, cx } from "./ui";
 
-// Agents and Vaults are browsable signed out; the rest need a wallet.
+// Every tab is browsable signed out; pages that need a wallet gate themselves.
 const NAV = [
   { href: "/agents", label: "Agents", isNew: true, open: true },
-  { href: "/vault", label: "Vaults", isNew: true, open: true },
-  { href: "/approvals", label: "Approvals", isNew: false, open: false },
+  { href: "/vaults", label: "Vaults", isNew: true, open: true },
+  { href: "/earn", label: "Earn", isNew: true, open: true },
 ] as const;
 
 function NewTag() {
@@ -78,7 +79,8 @@ function NavLinks({ path, accountId, mobile }: { path: string; accountId: string
 }
 
 export function Header() {
-  const { accountId, connect, disconnect, connecting, ready } = useApp();
+  const { accountId, connect, connecting, ready } = useApp();
+  const { openAccount } = useAccountDrawer();
   return (
     <header className="sticky top-0 z-30 border-b border-cyan/25 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(139_108_240/0.45)] backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-4 sm:px-6">
@@ -95,14 +97,18 @@ export function Header() {
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <EnclaveBadge />
           {!ready ? null : accountId ? (
-            <div className="flex items-center gap-2">
-              <span className="hidden max-w-[14rem] truncate font-mono text-xs text-dim md:inline" title={accountId}>
-                {accountId}
-              </span>
-              <Button variant="ghost" onClick={() => void disconnect()}>
-                Sign out
-              </Button>
-            </div>
+            <button
+              type="button"
+              onClick={() => openAccount()}
+              aria-label="Open account"
+              title={accountId}
+              data-testid="account-button"
+              className="flex max-w-[9rem] items-center gap-2 rounded-sm border border-line-bright px-2.5 py-1.5 font-mono text-xs text-text transition hover:border-accent/60 hover:text-accent sm:max-w-[14rem]"
+            >
+              <span aria-hidden className="size-2 shrink-0 rounded-full bg-good shadow-[0_0_6px] shadow-good" />
+              <span className="truncate">{accountId}</span>
+              <span aria-hidden className="text-dim">▾</span>
+            </button>
           ) : (
             <Button onClick={() => void connect()} disabled={connecting} aria-label={connecting ? "Connecting…" : "Connect wallet"} className="max-sm:px-2.5">
               {connecting ? "…" : (

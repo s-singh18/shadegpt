@@ -1,7 +1,6 @@
 "use client";
 // What an owner sees about their agent. Financial numbers are computed in this browser from the
 // agent's own sealed receipts; nothing here comes from our server in plaintext.
-import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
@@ -78,9 +77,9 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
           {status === "active" ? <Pill tone="good">active</Pill> : <Pill tone="warn">paused</Pill>}
           {agent.payload && <Pill tone="accent">{agent.payload.levers.autonomy}</Pill>}
           {pending > 0 && (
-            <Link href="/approvals">
-              <Pill tone="accent">{pending} awaiting you →</Pill>
-            </Link>
+            <a href="#approvals">
+              <Pill tone="accent">{pending} awaiting you ↓</Pill>
+            </a>
           )}
         </div>
       }

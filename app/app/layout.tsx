@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Press_Start_2P, Space_Grotesk } from "next/font/google";
 import "@near-wallet-selector/modal-ui/styles.css";
+import { AccountDrawerProvider } from "@/components/account/AccountDrawer";
 import { Header } from "@/components/Header";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
@@ -27,10 +28,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <Providers>
-          <Header />
-          <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6">
-            {children}
-          </main>
+          <AccountDrawerProvider>
+            <Header />
+            <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6">
+              {children}
+            </main>
+          </AccountDrawerProvider>
         </Providers>
       </body>
     </html>

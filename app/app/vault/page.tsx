@@ -1,35 +1,7 @@
-import type { Metadata } from "next";
-import { Gate } from "@/components/Gate";
-import { PageTitle, SubTabs } from "@/components/game";
-import { VAULT_TABS } from "@/lib/tabs";
-import { AgentKeyCard } from "@/components/vault/AgentKeyCard";
-import { BalanceCard } from "@/components/vault/BalanceCard";
-import { DepositCard } from "@/components/vault/DepositCard";
-import { ReceiptList } from "@/components/vault/ReceiptList";
-import { StrategyList } from "@/components/vault/StrategyList";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "My vaults" };
-
-export default function VaultPage() {
-  return (
-    <>
-      <PageTitle kicker="▶ Your stash" title="Vaults">
-        Your private, encrypted vault: balance, sealed strategies and receipts only you can read.
-      </PageTitle>
-      <SubTabs tabs={VAULT_TABS} />
-      <Gate>
-      <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
-        <div className="space-y-6">
-          <BalanceCard />
-          <StrategyList />
-          <ReceiptList />
-        </div>
-        <aside className="space-y-6">
-          <AgentKeyCard />
-          <DepositCard />
-        </aside>
-      </div>
-      </Gate>
-    </>
-  );
+// The old private-vault page. Your balance and keys now live in the account sidebar, and each
+// agent's activity is on its own page.
+export default function VaultRedirect() {
+  redirect("/agents/mine");
 }

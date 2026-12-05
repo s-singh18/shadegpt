@@ -1,7 +1,7 @@
 "use client";
 // App-wide state: the wallet and session, the user's receipt key, and the enclave's verified
 // attestation. Every screen that seals or opens data gets its keys from here.
-import { type AgentKeyStatement, type AttestationReport, type AttestationVerdict, fromB64, verifyAgentKeyStatement } from "@shade/shared";
+import { type AgentFunctionKeyStatement, type AgentKeyStatement, type AttestationReport, type AttestationVerdict, fromB64, verifyAgentFunctionKeyStatement, verifyAgentKeyStatement } from "@shade/shared";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client/api";
 import { verifyEnclave } from "@/lib/client/enclave";
@@ -15,6 +15,12 @@ export interface EnclaveState {
   /** The enclave-signed agent key for this account, verified against the attested identity. */
   agentKey: AgentKeyStatement | null;
   agentKeyValid: boolean;
+  /**
+   * Testnet mode: the enclave's scoped per-contract keys, filtered to those whose enclave
+   * signature verifies over (account, receiver, key). An unverified one is dropped rather than
+   * shown, so our own server cannot slip in a key of its own for the user to register.
+   */
+  agentFunctionKeys: AgentFunctionKeyStatement[];
 }
 
 interface AppState {
@@ -64,7 +70,10 @@ export function Providers({ children }: { children: ReactNode }) {
       }
       const verdict = verifyEnclave(e.report);
       const agentKeyValid = !!(e.agentKey && accountId && verifyAgentKeyStatement(e.agentKey, e.report.identityPubKey, accountId));
-      setEnclave({ report: e.report, verdict, updatedAt: e.updatedAt, agentKey: e.agentKey, agentKeyValid });
+      const agentFunctionKeys = accountId
+        ? (e.agentFunctionKeys ?? []).filter((k) => verifyAgentFunctionKeyStatement(k, e.report!.identityPubKey, accountId))
+        : [];
+      setEnclave({ report: e.report, verdict, updatedAt: e.updatedAt, agentKey: e.agentKey, agentKeyValid, agentFunctionKeys });
     } catch {
       // keep the last verdict; the badge shows its age
     }

@@ -1,8 +1,8 @@
 "use client";
-// The private trade log: every evaluation, decrypted here. Each receipt carries the enclave
+// One agent's private trade log: every evaluation, decrypted here. Each receipt carries the enclave
 // measurement, the quote hash, and the model's signature when NEAR AI returned one.
 import type { ReceiptStatus } from "@shade/shared";
-import { useReceipts, useStrategies } from "@/lib/client/hooks";
+import { useReceipts } from "@/lib/client/hooks";
 import { Card, Mono, Pill, ago, fmtUnits, usd } from "../ui";
 
 const TONE: Record<ReceiptStatus, "good" | "bad" | "warn" | "dim" | "accent"> = {
@@ -19,17 +19,16 @@ const TONE: Record<ReceiptStatus, "good" | "bad" | "warn" | "dim" | "accent"> = 
   error: "warn",
 };
 
-export function ReceiptList() {
-  const { data } = useReceipts();
-  const { data: strategies } = useStrategies();
-  const names = new Map(strategies?.map((s) => [s.id, s.payload?.name ?? "strategy"]) ?? []);
+export function ActivityLog({ strategyId }: { strategyId: string }) {
+  const { data: all } = useReceipts();
+  const data = all?.filter((r) => r.strategyId === strategyId);
 
   return (
     <Card title="Encrypted activity log">
       {!data ? (
         <p className="text-sm text-dim">Loading…</p>
       ) : data.length === 0 ? (
-        <p className="text-sm text-dim">No activity yet. The agent evaluates strategies on a shared schedule.</p>
+        <p className="text-sm text-dim">No activity yet. The agent evaluates on a shared schedule.</p>
       ) : (
         <ul className="divide-y divide-line" data-testid="receipt-list">
           {data.map((r) => (
@@ -45,7 +44,6 @@ export function ReceiptList() {
                   ) : r.decision ? (
                     <span className="text-dim">{r.decision.action === "HOLD" ? "Hold" : `${r.decision.fromAsset} → ${r.decision.toAsset}`}</span>
                   ) : null}
-                  <span className="text-faint">· {names.get(r.strategyId) ?? "strategy"}</span>
                   <span className="ml-auto text-xs text-faint">{ago(r.at)}</span>
                 </summary>
                 <div className="mt-3 space-y-2 rounded-sm border border-line bg-panel-2/50 p-3">

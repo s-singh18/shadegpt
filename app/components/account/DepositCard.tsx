@@ -5,7 +5,7 @@ import { api } from "@/lib/client/api";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Mono } from "../ui";
 
-export function DepositCard() {
+export function DepositCard({ flat }: { flat?: boolean }) {
   const { deposits } = useApp();
   const [asset, setAsset] = useState<Asset>("USDC");
   const [amount, setAmount] = useState(100);
@@ -16,13 +16,13 @@ export function DepositCard() {
 
   if (deposits === "mock") {
     return (
-      <Card title="Fund">
+      <Card title={flat ? undefined : "Fund"} flat={flat}>
         <p className="text-sm text-dim">Mock market: every new account starts with 10,000 USDC in the agent&apos;s ledger, so no deposit is needed.</p>
       </Card>
     );
   }
   return (
-    <Card title="Fund via NEAR Intents">
+    <Card title={flat ? undefined : "Fund via NEAR Intents"} flat={flat}>
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <select aria-label="Deposit asset" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5" value={asset} onChange={(e) => setAsset(e.target.value as Asset)}>

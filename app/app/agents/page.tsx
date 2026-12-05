@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Agents" };
 export default function AgentsPage() {
   return (
     <>
-      <PageTitle kicker="▶ Hire your crew" title="Agents" action={<CreateAgentButton />}>
+      <PageTitle kicker="▶ Hire your team" title="Agents" action={<CreateAgentButton />}>
         Agents are workers with a job. Pick one, brief it in plain English, and set the limits it works within.
       </PageTitle>
       <SubTabs tabs={AGENT_TABS} />

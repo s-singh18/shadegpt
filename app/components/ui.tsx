@@ -16,11 +16,11 @@ export function cx(...c: (string | false | null | undefined)[]): string {
   return c.filter(Boolean).join(" ");
 }
 
-export function Card({ title, action, children, className }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, action, children, className, flat }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; flat?: boolean }) {
   return (
     <section
       className={cx(
-        "rounded-md border border-line-bright/70 bg-panel/85 p-5 backdrop-blur transition hover:border-glow/50 hover:neon-border",
+        !flat && "rounded-md border border-line-bright/70 bg-panel/85 p-5 backdrop-blur transition hover:border-glow/50 hover:neon-border",
         className,
       )}
     >
@@ -92,6 +92,57 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
         </button>
       </div>
       <div className="max-h-[75vh] overflow-y-auto p-5">{children}</div>
+    </dialog>
+  );
+}
+
+/** A panel that slides in from the right (full width on phones). Esc or the backdrop closes it. */
+/** Matches the .drawer-panel exit animation duration in app/globals.css. */
+const DRAWER_EXIT_MS = 220;
+
+/**
+ * A right-side sheet. It slides in when opened and slides back out when closed (by the X, the
+ * backdrop, Escape or a parent setting open=false). The dialog stays mounted until the exit
+ * animation has finished, so the close is never cut off.
+ */
+export function Drawer({ open, onClose, label, children }: { open: boolean; onClose: () => void; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [closing, setClosing] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    clearTimeout(timer.current);
+    if (open) {
+      setClosing(false);
+      if (!d.open) d.showModal();
+      return;
+    }
+    if (!d.open) return;
+    setClosing(true);
+    timer.current = setTimeout(() => {
+      d.close();
+      setClosing(false);
+    }, DRAWER_EXIT_MS);
+  }, [open]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={label}
+      data-closing={closing || undefined}
+      onClose={onClose}
+      onCancel={(e) => {
+        // Escape would close instantly; route it through onClose so the exit animation plays.
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="drawer-panel m-0 ml-auto h-dvh max-h-dvh w-full max-w-md border-l border-glow/50 bg-panel p-0 text-text neon-border backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:w-[28rem]"
+    >
+      <div className="flex h-full flex-col overflow-y-auto">{children}</div>
     </dialog>
   );
 }
