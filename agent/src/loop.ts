@@ -51,7 +51,7 @@ import type { Market, Quote } from "./adapters/market";
 import type { Signals } from "./adapters/signals";
 import type { EnclaveKeys } from "./enclave/keys";
 import type { DecisionModel } from "./llm/nearai";
-import { StrategyState, freshState, utcDay } from "./state";
+import { StrategyState, TRADE_HISTORY_LIMIT, type Trade, freshState, utcDay } from "./state";
 
 export interface Deps {
   keys: EnclaveKeys;
@@ -174,6 +174,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     const result = await d.executor.execute({ accountId: o.work.accountId, agentKey: d.keys.agentKeyFor(o.work.accountId), proposal, quote });
     if (result.settled || result.status === "submitted") {
       applyFill(o.state, quote);
+      recordTrade(o.state, { at: d.now(), fromAsset: proposal.fromAsset, toAsset: proposal.toAsset, amountUsd: quote.amountInUsd });
       o.dirty = true;
       balanceCache.delete(o.work.accountId);
     }
@@ -457,6 +458,11 @@ export function exitRule(state: StrategyState, levers: StrategyPayload["levers"]
     return { action: "SWAP", fromAsset: a, toAsset: "USDC", amountUsd, confidence: 1, thesisConditionsMet: [label], reasoning: `Deterministic ${label}.` };
   }
   return null;
+}
+
+/** Remember an executed trade for the model's context, keeping the newest TRADE_HISTORY_LIMIT. */
+export function recordTrade(state: StrategyState, t: Trade): void {
+  state.trades = [...state.trades, t].slice(-TRADE_HISTORY_LIMIT);
 }
 
 /** Track cost basis for take-profit / stop-loss. */

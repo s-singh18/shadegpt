@@ -15,6 +15,8 @@ import {
   type WorkStrategy,
   aad,
   approvalMessage,
+  openSym,
+  sealSym,
   defaultLevers,
   generateX25519,
   nearPublicKey,
@@ -34,6 +36,8 @@ import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
 import { type DecisionModel, MockModel } from "../src/llm/nearai";
 import { type Deps, tick } from "../src/loop";
+import { buildMessages } from "../src/llm/prompt";
+import { StrategyState } from "../src/state";
 
 const ACCOUNT = "alice.near";
 
@@ -221,4 +225,43 @@ describe("tick", () => {
     expect(app.last.receipts).toHaveLength(0);
   });
 
+  it("remembers executed trades and shows them to the model, newest first", async () => {
+    const id = addStrategy({ autonomy: "autopilot" });
+    await tick(deps(fixed({ fromAsset: "USDC", toAsset: "SOL", amountUsd: 100 })));
+    clock += 90_000;
+    let seen: StrategyState | null = null;
+    const spy: DecisionModel = {
+      decide: async (input) => {
+        seen = structuredClone(input.state);
+        return fixed({ fromAsset: "SOL", toAsset: "USDC", amountUsd: 50 }).decide(input);
+      },
+    };
+    await tick(deps(spy));
+    expect(seen!.trades).toMatchObject([{ fromAsset: "USDC", toAsset: "SOL" }]);
+
+    const ws = app.strategies.find((s) => s.id === id)!;
+    const state = openSym(keys.stateKey, ws.stateEnvelope!, aad.state(id), StrategyState);
+    expect(state.trades.map((t) => `${t.fromAsset}->${t.toAsset}`)).toEqual(["USDC->SOL", "SOL->USDC"]);
+
+    const [, user] = buildMessages({ thesis: "x", levers: defaultLevers(), balances: { USDC: 1, NEAR: 1, ETH: 0, SOL: 0 }, prices: { USDC: 1, NEAR: 2, ETH: 0, SOL: 0 }, signals: [], state, now: clock + 30_000 });
+    const ctx = JSON.parse(user!.content.split("<market_context>\n")[1]!.split("\n</market_context>")[0]!);
+    expect(ctx.recent_trades.map((t: { from: string; to: string }) => `${t.from}->${t.to}`)).toEqual(["SOL->USDC", "USDC->SOL"]);
+    expect(ctx.recent_trades[0].seconds_ago).toBe(30);
+  });
+
+  it("does not record a trade that was proposed but not executed", async () => {
+    const id = addStrategy(); // copilot: proposes only
+    await tick(deps());
+    const ws = app.strategies.find((s) => s.id === id)!;
+    expect(openSym(keys.stateKey, ws.stateEnvelope!, aad.state(id), StrategyState).trades).toEqual([]);
+  });
+
+  it("opens state sealed before trade history existed", async () => {
+    const id = addStrategy({ autonomy: "autopilot" });
+    const legacy = { v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {} };
+    app.strategies.find((s) => s.id === id)!.stateEnvelope = sealSym(keys.stateKey, aad.state(id), legacy);
+    const s = await tick(deps());
+    expect(s.unreadable).toBe(0);
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
+  });
 });
