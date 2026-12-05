@@ -2,7 +2,7 @@
 // them in code before anything is signed. A risk preset sets ceilings: the user may tighten any
 // lever below its preset ceiling, never loosen it past one.
 import { z } from "zod";
-import { ASSETS, Asset } from "./assets";
+import { ASSETS, Asset, TESTNET_ASSETS } from "./assets";
 
 /** Autopilot can never move more than this in one trade, whatever the levers say. */
 export const AUTOPILOT_HARD_CAP_USD = 500;
@@ -24,7 +24,7 @@ export interface PresetCeilings {
 }
 
 export const RISK_PRESETS: Record<RiskPreset, PresetCeilings> = {
-  conservative: { maxTradeUsd: 250, maxAllocationPct: 25, maxDailyDrawdownPct: 3, maxSlippageBps: 50, stopLossPct: 5, takeProfitPct: 10 },
+  conservative: { maxTradeUsd: 5, maxAllocationPct: 25, maxDailyDrawdownPct: 3, maxSlippageBps: 50, stopLossPct: 5, takeProfitPct: 10 },
   balanced: { maxTradeUsd: 1000, maxAllocationPct: 40, maxDailyDrawdownPct: 7, maxSlippageBps: 100, stopLossPct: 10, takeProfitPct: 15 },
   aggressive: { maxTradeUsd: 5000, maxAllocationPct: 70, maxDailyDrawdownPct: 15, maxSlippageBps: 300, stopLossPct: 20, takeProfitPct: 30 },
 };
@@ -93,14 +93,14 @@ export function defaultLevers(preset: RiskPreset = "conservative"): Levers {
     autonomy: "copilot",
     riskPreset: preset,
     maxAllocationPct: { USDC: 100, NEAR: c.maxAllocationPct, ETH: c.maxAllocationPct, SOL: c.maxAllocationPct },
-    reserveFloorUsdc: 100,
+    reserveFloorUsdc: 0.1,
     maxTradeUsd: Math.min(c.maxTradeUsd, AUTOPILOT_HARD_CAP_USD),
     maxDailyDrawdownPct: c.maxDailyDrawdownPct,
     stopLossPct: c.stopLossPct,
     takeProfitPct: c.takeProfitPct,
     maxSlippageBps: c.maxSlippageBps,
     execution: "best_price",
-    allowedAssets: [...ASSETS],
+    allowedAssets: [...TESTNET_ASSETS],
     signals: { fearGreed: true, funding: false },
     evalIntervalMin: 15,
   };

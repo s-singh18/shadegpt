@@ -71,6 +71,13 @@ export function getDb(): DatabaseSync {
       statement  TEXT NOT NULL,             -- enclave-signed: "this is the agent key for account X"
       updated_at INTEGER NOT NULL
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS agent_function_keys (
+      account_id  TEXT NOT NULL,            -- testnet mode: one scoped key per contract, since a
+      receiver_id TEXT NOT NULL,            -- NEAR FunctionCall key permits exactly one receiver
+      statement   TEXT NOT NULL,            -- enclave-signed over (account, receiver, public key)
+      updated_at  INTEGER NOT NULL,
+      PRIMARY KEY (account_id, receiver_id)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS enclave (
       id         INTEGER PRIMARY KEY CHECK (id = 1),
       report     TEXT NOT NULL,

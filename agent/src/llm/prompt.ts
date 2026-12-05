@@ -30,8 +30,13 @@ const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 export function buildMessages(p: PromptInput): { role: "system" | "user"; content: string }[] {
   const value = portfolioValueUsd(p.balances, p.prices);
   const alloc = allocationPct(p.balances, p.prices);
+  // Show only the assets this strategy may trade. Listing the rest is noise at best, and on
+  // testnet it is actively misleading: ETH and SOL have no pools, so they report a zero balance
+  // at a zero price, which invites a proposal the guardrails would only then reject.
+  // allowedAssets is validated to contain USDC, so the reserve asset is always present.
+  const assets = ASSETS.filter((a) => p.levers.allowedAssets.includes(a));
   const positions = Object.fromEntries(
-    ASSETS.filter((a) => a !== "USDC" && p.balances[a] > 0).map((a) => {
+    assets.filter((a) => a !== "USDC" && p.balances[a] > 0).map((a) => {
       const pos = p.state.positions[a];
       const mark = p.balances[a] * p.prices[a];
       return [a, { units: p.balances[a], value_usd: round(mark), cost_basis_usd: pos ? round(pos.costUsd) : null, pnl_pct: pos && pos.costUsd > 0 ? round(((mark - pos.costUsd) / pos.costUsd) * 100) : null }];
@@ -42,9 +47,9 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
     portfolio: {
       value_usd: round(value),
       day_start_value_usd: p.state.dayStartValueUsd === null ? null : round(p.state.dayStartValueUsd),
-      balances: Object.fromEntries(ASSETS.map((a) => [a, p.balances[a]])),
-      prices_usd: Object.fromEntries(ASSETS.map((a) => [a, round(p.prices[a], 4)])),
-      allocation_pct: Object.fromEntries(ASSETS.map((a) => [a, round(alloc[a], 1)])),
+      balances: Object.fromEntries(assets.map((a) => [a, p.balances[a]])),
+      prices_usd: Object.fromEntries(assets.map((a) => [a, round(p.prices[a], 4)])),
+      allocation_pct: Object.fromEntries(assets.map((a) => [a, round(alloc[a], 1)])),
       positions,
     },
     limits: {

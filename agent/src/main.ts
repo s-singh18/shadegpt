@@ -2,10 +2,11 @@
 // The only listening port is a health check. All other traffic is outbound.
 import http from "node:http";
 import path from "node:path";
-import type { AttestationReport } from "@shade/shared";
+import { type AttestationReport, testnetReceivers } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
 import { LiveExecutor, MockExecutor, type Executor } from "./adapters/execution";
 import { LiveMarket, type Market, MockMarket } from "./adapters/market";
+import { RefTestnetExecutor, RefTestnetMarket } from "./adapters/refTestnet";
 import { hasAccessKey } from "./adapters/near";
 import { LiveSignals, MockSignals } from "./adapters/signals";
 import { readConfig } from "./config";
@@ -29,6 +30,12 @@ async function main(): Promise<void> {
     const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger.json"));
     market = m;
     executor = new MockExecutor(m);
+  } else if (cfg.market === "testnet") {
+    // NEAR Intents is not on testnet, so trade Rhea Finance directly with per-contract
+    // function-call keys the user registered on their own account.
+    market = new RefTestnetMarket(cfg);
+    executor = new RefTestnetExecutor(cfg, market, (a, r) => keys.agentKeyForReceiver(a, r));
+    log(`testnet: rhea=${cfg.refContract} pool=${cfg.refPoolId} rpc=${cfg.nearRpcUrl}`);
   } else {
     market = new LiveMarket(cfg);
     executor = new LiveExecutor(cfg, market);
@@ -45,6 +52,7 @@ async function main(): Promise<void> {
     now: Date.now,
     evalOverrideMs: cfg.evalOverrideMs,
     hasAccessKey: cfg.accountKeyCheck === "rpc" ? (a: string, k: string) => hasAccessKey(cfg.nearRpcUrl, a, k) : null,
+    testnetReceivers: cfg.market === "testnet" ? testnetReceivers(cfg.refContract) : null,
     log,
   };
 
@@ -80,6 +88,11 @@ async function main(): Promise<void> {
     }
     res.writeHead(404).end();
   });
+  // Without this the listen error is an uncaught 'error' event, which kills the process
+  // as silently as a bad config did.
+  server.on("error", (e) => {
+    fatal(`health port ${cfg.healthPort} unavailable: ${(e as Error).message}`);
+  });
   server.listen(cfg.healthPort, () => log(`health on :${cfg.healthPort}`));
 
   const shutdown = () => {
@@ -93,7 +106,17 @@ async function main(): Promise<void> {
   void run();
 }
 
-main().catch((e) => {
-  console.error(`[agent] fatal: ${(e as Error).message}`);
+/**
+ * The agent dies before its first tick on any bad setting, and `tsx watch` keeps a
+ * childless wrapper alive afterwards, so `pnpm dev` still looks healthy. A single line
+ * scrolls past in parallel dev output; a banner does not.
+ */
+function fatal(message: string): never {
+  const bar = "=".repeat(72);
+  console.error(`\n${bar}\n[agent] FATAL: ${message}\n`);
+  console.error("The agent did NOT start: no strategy will be evaluated and no proposal");
+  console.error("will appear until this is fixed and `pnpm dev` is restarted.\n" + bar + "\n");
   process.exit(1);
-});
+}
+
+main().catch((e) => fatal((e as Error).message));

@@ -64,10 +64,11 @@ beforeEach(async () => {
     now: Date.now,
     evalOverrideMs: 0,
     hasAccessKey: null,
+    testnetReceivers: null,
     log: () => {},
   };
   // The agent's first push registers the enclave, as on a real boot.
-  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [] });
+  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [] });
 });
 
 afterEach(() => closeDbForTests());
@@ -109,7 +110,8 @@ describe("store", () => {
     const [ap] = listApprovals(ACCOUNT);
     expect(ap?.status).toBe("pending");
     const req = open(user.secretKey, ap!.envelope, aad.approval(ap!.id), ApprovalRequest);
-    expect(req.proposal).toMatchObject({ fromAsset: "USDC", toAsset: "SOL" });
+    // Default levers now only allow USDC/NEAR (testnet-friendly), so the mock model picks NEAR.
+    expect(req.proposal).toMatchObject({ fromAsset: "USDC", toAsset: "NEAR" });
     const snap = getSnapshot(ACCOUNT)!;
     expect(open(user.secretKey, snap.envelope, aad.snapshot(ACCOUNT), AccountSnapshot).valueUsd).toBeCloseTo(5000);
 

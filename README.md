@@ -14,8 +14,8 @@ A private, agentic, cross-chain trading platform on NEAR. Each strategy is an **
 | Path | What |
 |---|---|
 | `packages/shared` | Schemas (levers, strategy, LLM decision, receipts), the sealed-envelope crypto, **`validateDecision` (the guardrails)**, attestation and NEP-413 verification. Pure TypeScript, shared by browser, server and enclave. |
-| `agent` | The Shade Agent: the tick loop, enclave keys and attestation (dstack), and adapters for market (1Click + intents.near), signals, execution and NEAR AI. Each adapter has a mock. |
-| `app` | Next.js 16 UI and API: wallet sign-in, Strategy Builder, levers, vault dashboard, copilot approvals, attestation modal. The SQLite store holds public account ids and ciphertext. |
+| `agent` | The Shade Agent: the tick loop, enclave keys and attestation (dstack), and adapters for market (1Click + intents.near on mainnet, Rhea Finance on testnet), signals, execution and NEAR AI. Each adapter has a mock. `adapters/nearTx.ts` builds, signs and broadcasts real NEAR transactions (Borsh written out by hand, so the enclave image pulls in no chain SDK). |
+| `app` | Next.js 16 UI and API: wallet sign-in, Strategy Builder, levers, per-agent pages (metrics, Copilot approvals, activity log), the account sidebar (balance, trading keys, funding), attestation modal. The SQLite store holds public account ids and ciphertext. |
 | `deploy` | `Dockerfile` (targets `web`, `agent`), `compose.yaml` (app host), `agent.dstack.yaml` (agent in a TEE). |
 
 ## Run it locally (everything on mocks)
@@ -27,7 +27,7 @@ cp agent/.env.example agent/.env
 pnpm dev            # web on :3000, agent ticking every 20s
 ```
 
-Open http://localhost:3000 and click **Connect wallet**. The dev wallet makes a throwaway `dev-xxxx.testnet` account. The badge shows **Dev enclave**: the agent isn't in a TEE, and the UI says so everywhere. Build a strategy, and within a tick or two a Copilot proposal appears under **Approvals**. Approve it, and the mock market fills it. The vault then shows the new balance and a decrypted receipt.
+Open http://localhost:3000 and click **Connect wallet**. The dev wallet makes a throwaway `dev-xxxx.testnet` account. The badge shows **Dev enclave**: the agent isn't in a TEE, and the UI says so everywhere. Build a strategy, and within a tick or two a Copilot proposal appears on that agent's page. Approve it, and the mock market fills it. The agent's activity log then shows a decrypted receipt, and the account sidebar (click your account name, top right) shows the new balance.
 
 ## Tests
 
@@ -45,6 +45,51 @@ pnpm --filter ./app test:e2e   # builds, starts app + agent, drives the browser 
 - **Signing key.** The agent derives one ed25519 key per account inside the TEE and signs a statement binding it to the account with its attested identity key. The UI verifies that statement before offering to register the key on `intents.near` (`add_public_key`). Revoking is `remove_public_key`. No private key ever leaves the browser or the enclave.
 - **Metadata.** The agent pulls work and pushes results on a fixed, jittered schedule for all users. Deposit quotes go out from the server, not the browser. Signals are fetched inside the enclave and reduced to numbers. Logs carry counts only. The e2e test greps the database and both logs for a canary thesis.
 - **What the server stores:** account ids, sealed blobs, timestamps, statuses (active/paused, pending/approved…), the public attestation report, and the agent-key statements.
+
+## Trading on NEAR testnet (`MARKET=testnet`)
+
+The mainnet path (NEAR Intents + 1Click) cannot run on testnet: `intents.testnet` is an empty
+account with no contract, and the 1Click API is mainnet-only. So testnet mode talks directly to
+**Rhea Finance** (ex-Ref), whose testnet exchange is `ref-finance-101.testnet`, swapping
+`wrap.testnet` ↔ `usdc.itachicara.testnet` through pool `1103`. It implements the same `Market`
+and `Executor` interfaces, so the loop, guardrails, approvals and receipts are untouched.
+
+Balances in this mode are **public**. Testnet mode exists to prove the decision → approval →
+signed execution path end to end, not to demonstrate privacy.
+
+Two differences worth knowing:
+
+- **One access key per contract.** A NEAR FunctionCall access key permits exactly one
+  `receiver_id`, and a public key can appear only once on an account, so the agent derives a
+  separate key per contract (`agentKeyForReceiver`). Each is registered on the user's own
+  account with no allowance and an explicit method list, so the agent can swap and can never
+  move NEAR out, add keys or delete the account. The user's full-access key is untouched.
+- **Setup is on-chain and one-time.** The "Trading access" section of the account sidebar (click your account name, top right) registers
+  those keys and the two NEP-145 `storage_deposit`s. It reads chain state first and asks only
+  for what is missing, so re-running it after a partial failure is safe. It needs more than one
+  wallet confirmation: a NEAR transaction has a single receiver, and these target different
+  contracts.
+
+```
+# agent/.env
+ENGINE=nearai
+NEARAI_MODEL=z-ai/glm-5.3-flash   # first-party Private TEE
+NEARAI_REASONING_EFFORT=low       # see below
+MARKET=testnet
+NEAR_RPC_URL=https://rpc.testnet.fastnear.com   # any host with a test/testnet label
+EXECUTION_ENABLED=0               # flip to 1 only after a dry run
+
+# app/.env.local
+NEXT_PUBLIC_NEAR_NETWORK=testnet
+NEXT_PUBLIC_DEV_WALLET=0          # the dev wallet has no real testnet account
+ACCOUNT_KEY_CHECK=rpc
+```
+
+`NEARAI_REASONING_EFFORT` is not an optimization. The Private TEE models are reasoning models,
+and unbounded they spend the entire `max_tokens` budget thinking and return truncated JSON that
+`parseDecision` then rejects. Measured on `z-ai/glm-5.3-flash`: ~1500 reasoning tokens
+unbounded versus ~20 at `low`, same decision. Note `none` is **not** honoured (~1000 reasoning
+tokens), so `low` is the floor.
 
 ## Configuration
 
@@ -64,15 +109,18 @@ Web (`app/.env.example`, `deploy/env.example`):
 
 Working and tested on mocks: the full loop, from sealing through guardrails and approvals to execution, receipts, the dashboard and attestation checks.
 
+**Earn** (`/earn`, private lending and borrowing) is a UI preview on sample data (`app/lib/earn.ts`): NEAR and USDC pools, with APYs derived from a kinked utilization rate model. Nothing executes yet. Roadmap: positions sealed to the enclave, with pool ledger, interest accrual and liquidation in the agent → cross-chain pools (ETH, SOL) for deeper liquidity → loops (multiply) → agent-run boosted yields that move capital between yield markets.
+
 Written against public API shapes but **not yet exercised against the live services**. Each sits behind its adapter, so a correction stays in one file:
 
 | Integration | File | Notes |
 |---|---|---|
 | **Confidential balances** | `agent/src/adapters/market.ts` | Live mode reads the public `intents.near` balance (`mt_batch_balance_of`) and labels it "intents balance (public)". Confidential Mode's private-shard balance API slots in here. |
-| **Execution** | `agent/src/adapters/execution.ts` | Builds and signs a NEP-413 `transfer` intent to the 1Click deposit address. Publishing it to the solver relay is behind `EXECUTION_ENABLED=1`. Test it with a small amount first. |
-| **NEAR AI** | `agent/src/llm/nearai.ts` | Chat completions plus the per-response signature endpoint. Confirm the model name and both endpoints for your account. |
+| **Execution (mainnet)** | `agent/src/adapters/execution.ts` | Builds and signs a NEP-413 `transfer` intent to the 1Click deposit address. Publishing it to the solver relay is behind `EXECUTION_ENABLED=1`. Test it with a small amount first. |
+| **Execution (testnet)** | `agent/src/adapters/refTestnet.ts` | Direct `ft_transfer_call` into Rhea pool 1103. Quotes, prices and the Borsh transaction layout are verified against testnet; the broadcast path is behind `EXECUTION_ENABLED=1`. |
+| **NEAR AI** | `agent/src/llm/nearai.ts` | **Verified working.** Chat completions and the per-response signature endpoint (`GET /signature/{chat_id}`) both return 200 against `cloud-api.near.ai`. Use a NEAR AI first-party Private TEE model: the `anthropic/*`, `openai/*`, `google/*` and `x-ai/*` ids on the gateway route to third parties and leave the enclave. |
 | **dstack** | `agent/src/enclave/dstack.ts` | The `GetKey` / `GetQuote` socket calls. In `packages/shared/src/attestation.ts`, the browser checks key binding and measurements, but not Intel's DCAP signature chain. Use a DCAP verifier for that; the modal offers the raw quote. |
-| **Asset ids** | `packages/shared/src/assets.ts` | Check the four ids against `GET /v0/tokens`. |
+| **Asset ids** | `packages/shared/src/assets.ts` | Check the four mainnet intents ids against `GET /v0/tokens`. The testnet registry below them is verified on chain. |
 
 Known limits:
 - Receipts are readable only in the browser that created the receipt key.

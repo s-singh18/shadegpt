@@ -4,6 +4,7 @@ import {
   type AgentDecision,
   AccountSnapshot,
   ApprovalRequest,
+  ASSETS,
   ExecutionReceipt,
   type Levers,
   NEP413_RECIPIENT,
@@ -76,6 +77,7 @@ function deps(model: DecisionModel = new MockModel("swap")): Deps {
     app,
     market,
     executor: new MockExecutor(market),
+    testnetReceivers: null,
     model,
     signals: new MockSignals(() => clock),
     now: () => clock,
@@ -94,7 +96,8 @@ function addStrategy(levers: Partial<Levers> = {}, accountId = ACCOUNT): string 
     accountId: ACCOUNT,
     name: "dip buyer",
     thesis: "Buy SOL dips when sentiment is fearful; take profit at 15%.",
-    levers: { ...defaultLevers("balanced"), reserveFloorUsdc: 1000, ...levers },
+    // These tests exercise SOL specifically, unlike the real default which is testnet-only (USDC/NEAR).
+    levers: { ...defaultLevers("balanced"), reserveFloorUsdc: 1000, allowedAssets: [...ASSETS], ...levers },
     receiptPubKey: toB64(user.publicKey),
     createdAt: clock,
   };
@@ -217,4 +220,5 @@ describe("tick", () => {
     expect(s.unreadable).toBe(1);
     expect(app.last.receipts).toHaveLength(0);
   });
+
 });

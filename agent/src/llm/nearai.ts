@@ -34,7 +34,16 @@ export class NearAiModel implements DecisionModel {
 
   async decide(input: PromptInput): Promise<LlmResult> {
     const messages = buildMessages(input);
-    const base = { model: this.cfg.nearAi.model, messages, temperature: 0, max_tokens: 800 };
+    // reasoning_effort matters a lot here: the Private TEE models are reasoning models, and
+    // left unbounded they spend the whole max_tokens budget thinking and return a truncated
+    // object, which parseDecision then rejects as invalid. "low" keeps reasoning to ~20 tokens.
+    const base = {
+      model: this.cfg.nearAi.model,
+      messages,
+      temperature: 0,
+      max_tokens: this.cfg.nearAi.maxTokens,
+      ...(this.cfg.nearAi.reasoningEffort ? { reasoning_effort: this.cfg.nearAi.reasoningEffort } : {}),
+    } satisfies Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, "response_format">;
     let completion: OpenAI.Chat.Completions.ChatCompletion;
     try {
       completion = await this.client.chat.completions.create({

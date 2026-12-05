@@ -24,6 +24,15 @@ export interface EnclaveKeys {
   stateKey: Uint8Array;
   /** Per-account ed25519 key the user registers on intents.near. */
   agentKeyFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account, per-receiver ed25519 key for direct NEAR function calls (testnet mode).
+   *
+   * A NEAR FunctionCall access key permits exactly one receiver_id, and a public key can appear
+   * only once on an account, so one key cannot cover the three contracts a swap touches. Each
+   * receiver therefore gets its own derived key, each added to the user's account with its
+   * permission locked to that one contract and zero allowance.
+   */
+  agentKeyForReceiver(accountId: string, receiverId: string): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -36,6 +45,15 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
   const encPublic = x25519.getPublicKey(encSecret);
   const identitySecret = derive(root, "identity-ed25519");
   const cache = new Map<string, { secretKey: Uint8Array; publicKey: string }>();
+  const cached = (label: string) => {
+    let k = cache.get(label);
+    if (!k) {
+      const secretKey = derive(root, label);
+      k = { secretKey, publicKey: nearPublicKey(ed25519.getPublicKey(secretKey)) };
+      cache.set(label, k);
+    }
+    return k;
+  };
   return {
     encSecret,
     encPublic,
@@ -44,13 +62,12 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
     identityPublic: ed25519.getPublicKey(identitySecret),
     stateKey: derive(root, "state-aes256"),
     agentKeyFor(accountId) {
-      let k = cache.get(accountId);
-      if (!k) {
-        const secretKey = derive(root, `agent-ed25519:${accountId}`);
-        k = { secretKey, publicKey: nearPublicKey(ed25519.getPublicKey(secretKey)) };
-        cache.set(accountId, k);
-      }
-      return k;
+      return cached(`agent-ed25519:${accountId}`);
+    },
+    agentKeyForReceiver(accountId, receiverId) {
+      // Distinct label namespace from agentKeyFor, so the intents key and the per-contract
+      // function-call keys can never collide or be substituted for one another.
+      return cached(`agent-ed25519:${accountId}:${receiverId}`);
     },
   };
 }

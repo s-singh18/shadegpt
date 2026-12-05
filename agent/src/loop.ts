@@ -39,6 +39,7 @@ import {
   proposalHash,
   seal,
   sealSym,
+  signAgentFunctionKeyStatement,
   signAgentKeyStatement,
   validateDecision,
   verifyNep413,
@@ -65,6 +66,8 @@ export interface Deps {
   evalOverrideMs: number | null;
   /** On-chain check that an approval's signing key belongs to the account. null = skip (dev). */
   hasAccessKey: ((accountId: string, publicKey: string) => Promise<boolean>) | null;
+  /** Contracts needing a scoped agent key (testnet mode); null in mock/live mode. */
+  testnetReceivers: string[] | null;
   log: (msg: string) => void;
 }
 
@@ -410,6 +413,13 @@ export async function tick(d: Deps): Promise<TickSummary> {
       // market down: the dashboard keeps the last snapshot
     }
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
+    // Testnet mode: also publish the scoped key for each contract the agent must call, so the
+    // user can register them. One key per contract: a FunctionCall key permits one receiver_id.
+    for (const receiverId of d.testnetReceivers ?? []) {
+      out.agentFunctionKeys.push(
+        signAgentFunctionKeyStatement(d.keys.identitySecret, accountId, receiverId, d.keys.agentKeyForReceiver(accountId, receiverId).publicKey),
+      );
+    }
   }
   for (const o of opened.values()) {
     if (o.dirty) out.states.push({ strategyId: o.work.id, envelope: sealSym(d.keys.stateKey, aad.state(o.work.id), o.state) });

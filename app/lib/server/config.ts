@@ -20,7 +20,10 @@ function readConfig(): ServerConfig {
   const env = process.env;
   const cfg: ServerConfig = {
     production,
-    dbPath: env.DB_PATH || "./data/shade.sqlite",
+    // Outside the Next project root on purpose: SQLite's -wal/-shm files change on every
+    // request, and the dev server watches everything under app/, so a db inside it makes the
+    // page recompile and reload in a loop.
+    dbPath: env.DB_PATH || "../.data/shade.sqlite",
     internalToken: env.INTERNAL_TOKEN || (production ? "" : "dev-internal-token"),
     sessionSecret: env.SESSION_SECRET || (production ? "" : "dev-session-secret-not-for-production"),
     secureCookies: production && env.INSECURE_COOKIES !== "1",

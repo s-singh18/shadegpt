@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ASSETS,
   AUTOPILOT_HARD_CAP_USD,
   type AgentDecision,
   type Amounts,
@@ -15,8 +16,9 @@ const prices: Amounts = { USDC: 1, NEAR: 3, ETH: 3000, SOL: 150 };
 const balances: Amounts = { USDC: 5000, NEAR: 0, ETH: 0, SOL: 0 };
 const now = 1_000_000;
 
+// These tests exercise every asset (including SOL/ETH), unlike the real default which is testnet-only.
 function levers(over: Partial<Levers> = {}): Levers {
-  return { ...defaultLevers("balanced"), maxTradeUsd: 1000, reserveFloorUsdc: 1000, ...over };
+  return { ...defaultLevers("balanced"), maxTradeUsd: 1000, reserveFloorUsdc: 1000, allowedAssets: [...ASSETS], ...over };
 }
 
 function swap(amountUsd: number, fromAsset: AgentDecision["fromAsset"] = "USDC", toAsset: AgentDecision["toAsset"] = "SOL"): AgentDecision {

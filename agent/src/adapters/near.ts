@@ -3,7 +3,19 @@ import { fetchJson } from "./http";
 
 interface RpcResponse<T> {
   result?: T;
-  error?: { message?: string; cause?: { name?: string } };
+  error?: { message?: string; cause?: { name?: string }; data?: unknown };
+}
+
+/**
+ * NEAR puts the useful part of a rejection in `data` and a generic label in `cause.name`, so
+ * reporting only the label turns every bad transaction into "INVALID_TRANSACTION". Include the
+ * detail, capped: these strings come from our own calls and from contract panics, not user data.
+ */
+function rpcErrorMessage(error: NonNullable<RpcResponse<unknown>["error"]>): string {
+  const label = error.cause?.name ?? error.message ?? "no result";
+  if (error.data === undefined || error.data === null) return label;
+  const detail = typeof error.data === "string" ? error.data : JSON.stringify(error.data);
+  return detail && detail !== "{}" ? `${label}: ${detail.slice(0, 300)}` : label;
 }
 
 export async function nearRpc<T>(rpcUrl: string, method: string, params: unknown): Promise<T> {
@@ -12,7 +24,7 @@ export async function nearRpc<T>(rpcUrl: string, method: string, params: unknown
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: "shade", method, params }),
   });
-  if (r.error || r.result === undefined) throw new Error(`NEAR RPC ${method}: ${r.error?.cause?.name ?? r.error?.message ?? "no result"}`);
+  if (r.error || r.result === undefined) throw new Error(`NEAR RPC ${method}: ${r.error ? rpcErrorMessage(r.error) : "no result"}`);
   return r.result;
 }
 

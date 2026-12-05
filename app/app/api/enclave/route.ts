@@ -4,7 +4,7 @@
 import { connection } from "next/server";
 import { handle, json } from "@/lib/server/http";
 import { currentAccount } from "@/lib/server/session";
-import { getAgentKey, getEnclaveReport } from "@/lib/server/store";
+import { getAgentFunctionKeys, getAgentKey, getEnclaveReport } from "@/lib/server/store";
 
 export const GET = handle(async () => {
   await connection();
@@ -14,5 +14,7 @@ export const GET = handle(async () => {
     report: enclave?.report ?? null,
     updatedAt: enclave?.updatedAt ?? null,
     agentKey: accountId ? getAgentKey(accountId) : null,
+    // Testnet mode: scoped per-contract keys, for the setup step that registers them.
+    agentFunctionKeys: accountId ? getAgentFunctionKeys(accountId) : [],
   });
 });

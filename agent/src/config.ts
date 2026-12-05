@@ -1,5 +1,11 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
+import { TESTNET_REF_POOL_ID } from "@shade/shared";
+
+/** The subset of OpenAI-compatible reasoning_effort values NEAR AI accepts. */
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | null;
+const REASONING_EFFORTS = ["minimal", "low", "medium", "high"] as const;
+
 export interface AgentConfig {
   production: boolean;
   appUrl: string;
@@ -12,13 +18,16 @@ export interface AgentConfig {
   dataDir: string;
   rootKeyHex: string | null;
   engine: "mock" | "nearai";
-  nearAi: { baseUrl: string; apiKey: string; model: string };
+  nearAi: { baseUrl: string; apiKey: string; model: string; reasoningEffort: ReasoningEffort; maxTokens: number };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
-  market: "mock" | "live";
+  market: "mock" | "live" | "testnet";
   oneClick: { baseUrl: string; jwt: string | null };
   nearRpcUrl: string;
   intentsContract: string;
   solverRelayUrl: string;
+  /** Rhea Finance (ex-Ref) exchange contract, used only when market === "testnet". */
+  refContract: string;
+  refPoolId: number;
   signals: "mock" | "live";
   executionEnabled: boolean;
   accountKeyCheck: "rpc" | "off";
@@ -40,6 +49,32 @@ function oneOf<T extends string>(env: NodeJS.ProcessEnv, name: string, allowed: 
   return v as T;
 }
 
+function reasoningEffort(env: NodeJS.ProcessEnv): ReasoningEffort {
+  const raw = env.NEARAI_REASONING_EFFORT;
+  if (raw === undefined) return "low";
+  if (raw === "") return null; // explicitly omit the parameter
+  if (!(REASONING_EFFORTS as readonly string[]).includes(raw)) {
+    throw new Error(`NEARAI_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")} or empty (got "${raw}")`);
+  }
+  return raw as ReasoningEffort;
+}
+
+/**
+ * A testnet RPC host: a `test` or `testnet` label in the hostname, or loopback (a local
+ * neard sandbox). Matching on labels rather than a bare substring keeps FastNEAR's
+ * `test.rpc.fastnear.com` working while still rejecting any mainnet endpoint.
+ */
+function isTestnetRpc(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+  return /(^|[.-])test(net)?([.-]|$)/.test(host);
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   const production = env.NODE_ENV === "production";
   const cfg: AgentConfig = {
@@ -57,14 +92,25 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     nearAi: {
       baseUrl: env.NEARAI_BASE_URL || "https://cloud-api.near.ai/v1",
       apiKey: env.NEARAI_API_KEY || "",
-      model: env.NEARAI_MODEL || "deepseek-ai/DeepSeek-V3.1",
+      // Must be a NEAR AI first-party Private TEE model: third-party ids on the gateway
+      // (anthropic/*, openai/*, google/*, x-ai/*) route outside the enclave and would break
+      // the privacy guarantee the product rests on.
+      model: env.NEARAI_MODEL || "z-ai/glm-5.3-flash",
+      // The TEE models are reasoning models and will spend an entire token budget thinking.
+      // Measured on z-ai/glm-5.3-flash: 1500 reasoning tokens unbounded vs 18 at "low", with
+      // identical decisions. Note "none" is NOT honoured (~1000 reasoning tokens), so "low"
+      // is the floor. Set NEARAI_REASONING_EFFORT="" to omit the parameter entirely.
+      reasoningEffort: reasoningEffort(env),
+      maxTokens: num(env, "NEARAI_MAX_TOKENS", 1500),
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
-    market: oneOf(env, "MARKET", ["mock", "live"] as const, "mock"),
+    market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
     nearRpcUrl: env.NEAR_RPC_URL || "https://rpc.mainnet.near.org",
     intentsContract: env.INTENTS_CONTRACT || "intents.near",
     solverRelayUrl: env.SOLVER_RELAY_URL || "https://solver-relay-v2.chaindefuser.com/rpc",
+    refContract: env.REF_CONTRACT || "ref-finance-101.testnet",
+    refPoolId: num(env, "REF_POOL_ID", TESTNET_REF_POOL_ID),
     signals: oneOf(env, "SIGNALS", ["mock", "live"] as const, "mock"),
     executionEnabled: env.EXECUTION_ENABLED === "1",
     accountKeyCheck: oneOf(env, "ACCOUNT_KEY_CHECK", ["rpc", "off"] as const, production ? "rpc" : "off"),
@@ -84,6 +130,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   if (!cfg.internalToken) throw new Error("INTERNAL_TOKEN is required");
   if (cfg.engine === "nearai" && !cfg.nearAi.apiKey) throw new Error("ENGINE=nearai needs NEARAI_API_KEY");
-  if (cfg.executionEnabled && cfg.market !== "live") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live");
+  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live or MARKET=testnet");
+  if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
+    throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
+  }
   return cfg;
 }

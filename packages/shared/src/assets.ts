@@ -61,3 +61,56 @@ export function assetByAssetId(assetId: string): Asset | undefined {
 export function portfolioValueUsd(balances: Amounts, prices: Amounts): number {
   return ASSETS.reduce((sum, a) => sum + balances[a] * prices[a], 0);
 }
+
+// ---- NEAR testnet registry -----------------------------------------------------------------
+// NEAR Intents is not deployed on testnet (intents.testnet is an empty account), so testnet
+// trading goes direct to Rhea Finance's testnet exchange (ref-finance-101.testnet) instead of
+// through 1Click. These are NEP-141 token contract ids, NOT intents multi-token asset ids, and
+// the decimals differ from mainnet: testnet USDC is 24 decimals, mainnet USDC is 6.
+
+/** The only assets with usable testnet liquidity. ETH/SOL have no testnet pools. */
+export const TESTNET_ASSETS = ["USDC", "NEAR"] as const;
+export type TestnetAsset = (typeof TESTNET_ASSETS)[number];
+
+export interface TestnetToken {
+  /** NEP-141 contract account id. */
+  tokenId: string;
+  decimals: number;
+}
+
+export const TESTNET_TOKENS: Record<TestnetAsset, TestnetToken> = {
+  // NEAR trades as wNEAR; the executor wraps native NEAR first.
+  NEAR: { tokenId: "wrap.testnet", decimals: 24 },
+  USDC: { tokenId: "usdc.itachicara.testnet", decimals: 24 },
+};
+
+/** Rhea testnet V1 AMM pool holding usdc.itachicara.testnet / wrap.testnet. */
+export const TESTNET_REF_POOL_ID = 1103;
+
+export function isTestnetAsset(a: Asset): a is TestnetAsset {
+  return (TESTNET_ASSETS as readonly Asset[]).includes(a);
+}
+
+/** Every contract the agent needs a scoped access key for, in a stable order. */
+export function testnetReceivers(refContract: string): string[] {
+  return [TESTNET_TOKENS.NEAR.tokenId, TESTNET_TOKENS.USDC.tokenId, refContract];
+}
+
+// Decimals-aware unit conversion. The mainnet helpers above read ASSET_INFO, which carries the
+// wrong decimals for testnet USDC, so testnet code must pass decimals explicitly.
+
+/** Human units → smallest units, as a decimal string. */
+export function toUnits(amount: number, decimals: number): string {
+  if (!Number.isFinite(amount) || amount < 0) throw new Error("amount must be a non-negative number");
+  const [whole = "0", frac = ""] = amount.toFixed(Math.min(decimals, 15)).split(".");
+  const padded = (frac + "0".repeat(decimals)).slice(0, decimals);
+  const s = (whole + padded).replace(/^0+(?=\d)/, "");
+  return s === "" ? "0" : s;
+}
+
+/** Smallest units (decimal string) → human units. */
+export function fromUnits(base: string, decimals: number): number {
+  if (!/^\d+$/.test(base)) throw new Error("base units must be a non-negative integer string");
+  const padded = base.padStart(decimals + 1, "0");
+  return Number(`${padded.slice(0, -decimals)}.${padded.slice(-decimals)}`);
+}

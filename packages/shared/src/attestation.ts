@@ -172,6 +172,43 @@ export function signAgentKeyStatement(identitySecret: Uint8Array, accountId: str
   return { accountId, publicKey, signature: toB64(ed25519.sign(agentKeyMessage(accountId, publicKey), identitySecret)) };
 }
 
+/**
+ * An enclave-signed claim that `publicKey` is the agent's key for one specific contract on one
+ * account, used in testnet mode. Separate from AgentKeyStatement because a NEAR FunctionCall
+ * access key is scoped to a single receiver_id, so there is one key per contract and the
+ * receiver is part of what the enclave attests to. Signing the receiver in means a key scoped
+ * to a harmless contract cannot be presented as the key for a dangerous one.
+ */
+export const AgentFunctionKeyStatement = z.object({
+  accountId: z.string(),
+  receiverId: z.string(),
+  publicKey: z.string().startsWith("ed25519:"),
+  signature: z.string(),
+});
+export type AgentFunctionKeyStatement = z.infer<typeof AgentFunctionKeyStatement>;
+
+export function agentFunctionKeyMessage(accountId: string, receiverId: string, publicKey: string): Uint8Array {
+  return utf8ToBytes(`shade-agent-fnkey:v1:${accountId}:${receiverId}:${publicKey}`);
+}
+
+export function signAgentFunctionKeyStatement(
+  identitySecret: Uint8Array,
+  accountId: string,
+  receiverId: string,
+  publicKey: string,
+): AgentFunctionKeyStatement {
+  return { accountId, receiverId, publicKey, signature: toB64(ed25519.sign(agentFunctionKeyMessage(accountId, receiverId, publicKey), identitySecret)) };
+}
+
+export function verifyAgentFunctionKeyStatement(stmt: AgentFunctionKeyStatement, identityPubB64: string, accountId: string): boolean {
+  if (stmt.accountId !== accountId) return false;
+  try {
+    return ed25519.verify(fromB64(stmt.signature), agentFunctionKeyMessage(stmt.accountId, stmt.receiverId, stmt.publicKey), fromB64(identityPubB64));
+  } catch {
+    return false;
+  }
+}
+
 export function verifyAgentKeyStatement(stmt: AgentKeyStatement, identityPubB64: string, accountId: string): boolean {
   if (stmt.accountId !== accountId) return false;
   try {

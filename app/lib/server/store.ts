@@ -1,5 +1,6 @@
 // Every read and write of user data. Each user-facing query is scoped to the signed-in account.
 import {
+  AgentFunctionKeyStatement,
   AgentKeyStatement,
   ApprovalSignature,
   AttestationReport,
@@ -27,6 +28,14 @@ export function getEnclaveReport(): { report: AttestationReport; updatedAt: numb
 export function getAgentKey(accountId: string): AgentKeyStatement | null {
   const r = getDb().prepare("SELECT statement FROM agent_keys WHERE account_id = ?").get(accountId) as Row | undefined;
   return r ? AgentKeyStatement.parse(p(r.statement)) : null;
+}
+
+/** Testnet mode: the agent's scoped function-call keys for this account, by contract. */
+export function getAgentFunctionKeys(accountId: string): AgentFunctionKeyStatement[] {
+  const rows = getDb()
+    .prepare("SELECT statement FROM agent_function_keys WHERE account_id = ? ORDER BY receiver_id")
+    .all(accountId) as Row[];
+  return rows.map((r) => AgentFunctionKeyStatement.parse(p(r.statement)));
 }
 
 // ---- strategies --------------------------------------------------------------------------------
@@ -221,6 +230,11 @@ export function applyResults(b: ResultsBatch): void {
       db.prepare(
         "INSERT INTO agent_keys (account_id, statement, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET statement = excluded.statement, updated_at = excluded.updated_at",
       ).run(k.accountId, j(k), now);
+    }
+    for (const k of b.agentFunctionKeys) {
+      db.prepare(
+        "INSERT INTO agent_function_keys (account_id, receiver_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, receiver_id) DO UPDATE SET statement = excluded.statement, updated_at = excluded.updated_at",
+      ).run(k.accountId, k.receiverId, j(k), now);
     }
   });
 }

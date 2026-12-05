@@ -2,7 +2,7 @@
 // (GET /api/internal/work) and pushes all results in one batch (POST /api/internal/results).
 // The app never calls into the enclave. Everything user-specific in here is sealed.
 import { z } from "zod";
-import { AgentKeyStatement, AttestationReport } from "./attestation";
+import { AgentFunctionKeyStatement, AgentKeyStatement, AttestationReport } from "./attestation";
 import { SealedEnvelope, SymEnvelope } from "./envelope";
 import { StrategyStatus } from "./strategy";
 
@@ -56,11 +56,13 @@ export const ResultsBatch = z.object({
   strategyStatus: z.array(z.object({ id: z.uuid(), status: StrategyStatus })),
   snapshots: z.array(z.object({ accountId: z.string(), envelope: SealedEnvelope })),
   agentKeys: z.array(AgentKeyStatement),
+  /** Testnet mode: one scoped function-call key per contract the agent must call. */
+  agentFunctionKeys: z.array(AgentFunctionKeyStatement),
 });
 export type ResultsBatch = z.infer<typeof ResultsBatch>;
 
 export function emptyResults(): ResultsBatch {
-  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [] };
+  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [] };
 }
 
 /** NEP-413 recipient for every signature this app asks for. */
