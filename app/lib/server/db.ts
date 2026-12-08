@@ -8,11 +8,27 @@ import { getConfig } from "./config";
 
 const g = globalThis as unknown as { __shadeDb?: DatabaseSync };
 
+// Reset when a hot reload re-evaluates this module. The connection survives the reload on `g`, so
+// without this a schema change would not reach it until the server restarted.
+let schemaApplied = false;
+
 export function getDb(): DatabaseSync {
-  if (g.__shadeDb) return g.__shadeDb;
+  if (g.__shadeDb && schemaApplied) return g.__shadeDb;
+  const db = g.__shadeDb ?? open();
+  applySchema(db);
+  g.__shadeDb = db;
+  schemaApplied = true;
+  return db;
+}
+
+function open(): DatabaseSync {
   const file = getConfig().dbPath;
   if (file !== ":memory:") fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  const db = new DatabaseSync(file);
+  return new DatabaseSync(file);
+}
+
+/** Idempotent, so it is safe to repeat on an open connection. */
+function applySchema(db: DatabaseSync): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
@@ -34,6 +50,7 @@ export function getDb(): DatabaseSync {
       envelope      TEXT NOT NULL,          -- sealed to the enclave
       user_envelope TEXT NOT NULL,          -- the same strategy sealed to the user, so they can read it back
       state         TEXT,                   -- agent state, sealed under the enclave's own key
+      memory        TEXT,                   -- browser's long-term memory digest, sealed to the enclave
       status        TEXT NOT NULL CHECK (status IN ('active','paused')),
       created_at    INTEGER NOT NULL,
       updated_at    INTEGER NOT NULL
@@ -58,7 +75,8 @@ export function getDb(): DatabaseSync {
       account_id       TEXT NOT NULL,
       envelope         TEXT NOT NULL,       -- sealed to the user
       attestation_hash TEXT NOT NULL,       -- hash of the enclave's attestation quote (public)
-      created_at       INTEGER NOT NULL
+      created_at       INTEGER NOT NULL,
+      acked_at         INTEGER              -- when the user's browser archived it; pruned 7 days later
     );
     CREATE INDEX IF NOT EXISTS receipts_account ON receipts(account_id, created_at);
     CREATE TABLE IF NOT EXISTS snapshots (
@@ -78,14 +96,36 @@ export function getDb(): DatabaseSync {
       updated_at  INTEGER NOT NULL,
       PRIMARY KEY (account_id, receiver_id)
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS agent_trading_keys (
+      account_id         TEXT PRIMARY KEY,  -- testnet mode: the agent's FULL-ACCESS key, whose
+      trading_account_id TEXT NOT NULL,     -- implicit account (hex of the key) is the user's
+      statement          TEXT NOT NULL,     -- funded trading account. Enclave-signed over all
+      updated_at         INTEGER NOT NULL   -- three, so the browser can check it before funding.
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS recovery_auths (
+      account_id TEXT PRIMARY KEY,          -- testnet mode: the user's signed authorization of
+      kid        TEXT NOT NULL,             -- which key the agent may add to their trading
+      envelope   TEXT NOT NULL,             -- account, sealed to the enclave (kid) so we never
+      updated_at INTEGER NOT NULL           -- see which key, only that one was authorized.
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS enclave (
       id         INTEGER PRIMARY KEY CHECK (id = 1),
       report     TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
   `);
-  g.__shadeDb = db;
-  return db;
+  migrate(db);
+}
+
+/** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them. */
+function migrate(db: DatabaseSync): void {
+  const addColumn = (table: string, column: string, decl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+  };
+  addColumn("strategies", "memory", "TEXT");
+  addColumn("receipts", "acked_at", "INTEGER");
+  addColumn("strategies", "state_cleared_at", "INTEGER");
 }
 
 /** Run fn in one write transaction. node:sqlite is synchronous, so no other request interleaves. */

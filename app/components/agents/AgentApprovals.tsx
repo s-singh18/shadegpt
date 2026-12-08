@@ -92,7 +92,7 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
   if (!copilot && data?.length === 0) return null;
   return (
     <div className="space-y-6">
-      <Card title={`Awaiting approval (${pending.length})`}>
+      <Card collapsible title={`Awaiting approval (${pending.length})`}>
         {!data ? (
           <p className="text-sm text-dim">Loading…</p>
         ) : pending.length === 0 ? (
@@ -106,7 +106,7 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
         )}
       </Card>
       {history.length > 0 && (
-        <Card title="Approval history">
+        <Card collapsible title="Approval history">
           <ul className="divide-y divide-line">
             {history.map((a) => (
               <ApprovalCard key={a.id} a={a} now={now} onDone={() => void reload()} />

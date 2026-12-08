@@ -4,7 +4,8 @@ import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, ty
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
-import { readSetupStatus } from "./testnetSetup";
+import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
+import { readAccountHoldings, readSetupStatus } from "./testnetSetup";
 
 function usePolling<T>(load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; reload: () => Promise<void> } {
   const [data, setData] = useState<T | null>(null);
@@ -31,21 +32,31 @@ function usePolling<T>(load: (() => Promise<T>) | null, intervalMs: number): { d
 }
 
 /**
- * Testnet mode: whether the agent's scoped keys and storage registrations are in place.
- * Reads the chain directly (not our own API), so it reflects reality rather than our records.
- * Only the keys whose enclave signature verified are checked.
+ * Testnet mode: the agent's trading account's phase (unfunded / activating / active), whether your
+ * recovery key is verified on it, its balance and storage registration. Reads the chain directly
+ * (not our own API), so it reflects reality rather than our records.
+ *
+ * Returns null data until the enclave's trading-key statement has verified against an attested
+ * report. That gate is the point: without it there is no account we are willing to show the
+ * user, let alone ask them to fund.
  */
 export function useTestnetSetup(rpcUrl: string) {
   const { accountId, enclave } = useApp();
-  const keys = enclave?.agentFunctionKeys ?? [];
-  const keyIds = keys.map((k) => k.publicKey).join(",");
+  const key = enclave?.agentTradingKey ?? null;
   const load = useCallback(
-    () => readSetupStatus(rpcUrl, accountId!, keys),
-    // keys is rebuilt each render; key identity is what matters, not the array's.
+    () => readSetupStatus(rpcUrl, accountId!, key!),
+    // key is a fresh object each poll; its public key is what matters, not the object's identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rpcUrl, accountId, keyIds],
+    [rpcUrl, accountId, key?.publicKey],
   );
-  return usePolling(accountId && keys.length ? load : null, 15_000);
+  return usePolling(accountId && key ? load : null, 15_000);
+}
+
+/** Token balances and the NEAR price for a trading account that useTestnetSetup has verified. */
+/** What one account holds on chain. Pass a null accountId to hold off until it is known. */
+export function useAccountHoldings(rpcUrl: string, accountId: string | null) {
+  const load = useCallback(() => readAccountHoldings(rpcUrl, accountId!), [rpcUrl, accountId]);
+  return usePolling(accountId ? load : null, 15_000);
 }
 
 export interface OpenedStrategy {
@@ -88,18 +99,32 @@ export function useSnapshot() {
   return usePolling(accountId && receiptKey ? load : null, 10_000);
 }
 
+/**
+ * Receipts, newest first: the server's recent ones merged with this browser's long-term archive,
+ * so history the server has pruned still shows here. Each poll also syncs agent memory (archive,
+ * acknowledge, upload digests). If local memory is unavailable, this falls back to the server's.
+ */
 export function useReceipts() {
-  const { accountId, receiptKey } = useApp();
-  const load = useCallback(async () => {
+  const { accountId, receiptKey, enclavePubKey, enclave } = useApp();
+  const kid = enclave?.report.kid ?? null;
+  const load = useCallback(async (): Promise<ArchivedReceipt[]> => {
     const { receipts } = await api.receipts();
-    return receipts.flatMap((r) => {
+    const fresh = receipts.flatMap((r) => {
       try {
         return [{ ...receiptKey!.open(r.envelope, aad.receipt(r.id), ExecutionReceipt), attestationHash: r.attestationHash }];
       } catch {
         return [];
       }
     });
-  }, [receiptKey]);
+    try {
+      await syncMemory({ accountId: accountId!, fresh, enclave: enclavePubKey && kid ? { pubKey: enclavePubKey, kid } : null });
+      const byId = new Map((await archivedReceipts(accountId!)).map((r) => [r.id, r]));
+      for (const r of fresh) byId.set(r.id, r);
+      return [...byId.values()].sort((a, b) => b.at - a.at);
+    } catch {
+      return fresh;
+    }
+  }, [accountId, receiptKey, enclavePubKey, kid]);
   return usePolling(accountId && receiptKey ? load : null, 10_000);
 }
 

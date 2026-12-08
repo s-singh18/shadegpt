@@ -59,7 +59,8 @@ async function getOrCreate<T>(id: string, make: () => Promise<T>): Promise<T> {
   return raced ?? fresh;
 }
 
-const wrapKey = () => getOrCreate<CryptoKey>(WRAP_KEY_ID, () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
+/** This origin's non-extractable AES-GCM key. Also encrypts local agent memory at rest. */
+export const wrapKey = () => getOrCreate<CryptoKey>(WRAP_KEY_ID, () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
 
 export interface ReceiptKey {
   publicKeyB64: string;

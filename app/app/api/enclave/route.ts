@@ -4,7 +4,7 @@
 import { connection } from "next/server";
 import { handle, json } from "@/lib/server/http";
 import { currentAccount } from "@/lib/server/session";
-import { getAgentFunctionKeys, getAgentKey, getEnclaveReport } from "@/lib/server/store";
+import { getAgentFunctionKeys, getAgentKey, getAgentTradingKey, getEnclaveReport, getRecoveryAuthKid } from "@/lib/server/store";
 
 export const GET = handle(async () => {
   await connection();
@@ -14,7 +14,11 @@ export const GET = handle(async () => {
     report: enclave?.report ?? null,
     updatedAt: enclave?.updatedAt ?? null,
     agentKey: accountId ? getAgentKey(accountId) : null,
-    // Testnet mode: scoped per-contract keys, for the setup step that registers them.
+    // Legacy: the per-contract function-call keys. Kept until nothing reads them.
     agentFunctionKeys: accountId ? getAgentFunctionKeys(accountId) : [],
+    // Testnet mode: the agent's full-access key; its implicit account is the trading account.
+    agentTradingKey: accountId ? getAgentTradingKey(accountId) : null,
+    // Which enclave key the user's recovery authorization is sealed to (null: none yet).
+    recoveryAuthKid: accountId ? getRecoveryAuthKid(accountId) : null,
   });
 });

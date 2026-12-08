@@ -6,7 +6,9 @@ import { type AttestationReport, testnetReceivers } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
 import { LiveExecutor, MockExecutor, type Executor } from "./adapters/execution";
 import { LiveMarket, type Market, MockMarket } from "./adapters/market";
-import { RefTestnetExecutor, RefTestnetMarket } from "./adapters/refTestnet";
+import { RecoveryCheck, RefTestnetExecutor, RefTestnetMarket } from "./adapters/refTestnet";
+import { TxSigner } from "./adapters/nearTx";
+import { type Activator, MockActivator, TradingAccountActivator, tradingAccountResolver } from "./adapters/tradingAccount";
 import { hasAccessKey } from "./adapters/near";
 import { LiveSignals, MockSignals } from "./adapters/signals";
 import { readConfig } from "./config";
@@ -26,15 +28,21 @@ async function main(): Promise<void> {
 
   let market: Market;
   let executor: Executor;
+  let activator: Activator = new MockActivator();
   if (cfg.market === "mock") {
     const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger.json"));
     market = m;
     executor = new MockExecutor(m);
   } else if (cfg.market === "testnet") {
-    // NEAR Intents is not on testnet, so trade Rhea Finance directly with per-contract
-    // function-call keys the user registered on their own account.
-    market = new RefTestnetMarket(cfg);
-    executor = new RefTestnetExecutor(cfg, market, (a, r) => keys.agentKeyForReceiver(a, r));
+    // NEAR Intents is not on testnet, so trade Rhea Finance directly, signing as each user's
+    // funded trading account: the implicit account of the enclave's per-user trading key. One
+    // signer for the executor and the activator, so the two never race on that key's nonce.
+    const resolve = tradingAccountResolver((a) => keys.tradingKeyFor(a));
+    const signer = new TxSigner(cfg.nearRpcUrl);
+    const recovery = new RecoveryCheck(cfg);
+    market = new RefTestnetMarket(cfg, resolve, recovery);
+    executor = new RefTestnetExecutor(cfg, market, resolve, signer, recovery);
+    activator = new TradingAccountActivator(cfg, resolve, signer);
     log(`testnet: rhea=${cfg.refContract} pool=${cfg.refPoolId} rpc=${cfg.nearRpcUrl}`);
   } else {
     market = new LiveMarket(cfg);
@@ -53,7 +61,9 @@ async function main(): Promise<void> {
     evalOverrideMs: cfg.evalOverrideMs,
     hasAccessKey: cfg.accountKeyCheck === "rpc" ? (a: string, k: string) => hasAccessKey(cfg.nearRpcUrl, a, k) : null,
     testnetReceivers: cfg.market === "testnet" ? testnetReceivers(cfg.refContract) : null,
+    activator,
     log,
+    outbox: { pending: null },
   };
 
   let lastTickAt: number | null = null;

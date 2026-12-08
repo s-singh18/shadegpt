@@ -1,10 +1,10 @@
 # Shadenet Roadmap
 
-What's built, what's in progress, and what's next. Each entry is dated (YYYY-MM-DD) when it is completed. Where a commit exists, its hash is included.
+Major milestones, features, and architecture decisions. Each entry is dated (YYYY-MM-DD) when it is completed. Where a commit exists, its hash is included. This file is for high-level planning — minor UI tweaks, bug fixes and small self-contained changes are not tracked here.
 
 **Status key:** ✅ Done · 🚧 In progress · ⬜ Planned
 
-_Last updated: 2026-12-05_
+_Last updated: 2026-12-07_
 
 ---
 
@@ -12,58 +12,71 @@ _Last updated: 2026-12-05_
 
 | Date | Item | Ref |
 |---|---|---|
-| 2026-12-03 | Moved the project to private agentic trading on NEAR: Encrypted Strategy Vaults, a Shade Agent running in a TEE, NEAR AI decisions, deterministic guardrails, and execution through NEAR Intents | `df0c00e` |
-| 2026-12-03 | Renamed the project to Shadenet | `957549f` |
+| 2026-12-03 | Pivoted to private agentic trading on NEAR: Encrypted Strategy Vaults, a Shade Agent running in a TEE, NEAR AI decisions, deterministic guardrails, and execution through NEAR Intents | `df0c00e` |
 | 2026-12-03 | Built the core platform: shared schemas, sealed-envelope crypto (X25519 → HKDF → AES-256-GCM), guardrails (`validateDecision`), attestation and NEP-413 checks, the agent tick loop, the app API, and the SQLite store, which holds only ciphertext | `df0c00e` |
 | 2026-12-03 | Built the first app screens: wallet sign-in, Strategy Builder with levers, vault dashboard, Copilot approvals, and the attestation modal | `df0c00e` |
-| 2026-12-03 | Added tests: shared (guardrails, envelopes, attestation), agent (full tick loop), app (store ↔ real agent loop), and an e2e canary test | `df0c00e` |
-| 2026-12-04 | Added the main UI arcade theme | `01a510a` |
 | 2026-12-04 | Added the **Agents** tab: a marketplace using a sample roster, plus My Agents and Create Agent | `01a510a` |
 | 2026-12-04 | Added the **Vaults** tab: shared strategy vaults using sample data | `01a510a` |
 | 2026-12-04 | Added agent Types, with one page per agent for profile, metrics and strategy | `52842a6` |
-| 2026-12-04 | Switched the UI to a violet synthwave theme with gold-orange lettering | `e67f23c` |
-| 2026-12-04 | Fixed the dev-server reload loop: the SQLite file now defaults to `../.data/shade.sqlite`, outside the watched `app/` tree, so WAL churn no longer triggers endless recompiles | `f57a7c7` |
-| 2026-12-05 | Moved everything agent-related out of Vaults. Each agent's page now carries its own Copilot approvals and encrypted activity log. The confidential balance, trading keys (testnet setup, or the `intents.near` signing key on mainnet) and funding moved into an account sidebar opened from the account name in the header, with Wallet/Activity tabs and a hide/show toggle for balances. The top-level Approvals tab was removed; `/approvals` and `/vault` redirect to My agents. Vaults is now a placeholder for pooled curator vaults, and the sample vault roster was deleted | `4db3913` |
-| 2026-12-05 | Fixed the agent dying at boot under `MARKET=testnet`: the RPC check matched the bare substring `testnet`, so FastNEAR's real `test.rpc.fastnear.com` (the host `agent/.env.example` itself recommended) was refused and `main()` exited before the first tick. Now matches a `test`/`testnet` hostname label and allows loopback, with a regression test in `agent/test/config.test.ts` and a loud fatal banner plus a `listen` error handler so a boot crash is never silent again | `f57a7c7` |
-| 2026-12-05 | Made the default new-agent levers testnet-friendly (`packages/shared/src/levers.ts`): USDC reserve floor $100 → $0.10, conservative preset's max trade $250 → $5, and default `allowedAssets` narrowed from all four assets to `TESTNET_ASSETS` (USDC/NEAR) since cross-chain isn't wired up yet. Previously a real testnet portfolio (~$9.47) was always below the reserve floor, so the agent could never pass guardrails and held forever. `balanced`/`aggressive` presets are unchanged. Updated `LeverPanel.tsx`'s reserve-floor input step (50 → 1) and the tests that relied on the old all-assets default (`guardrails.test.ts`, `loop.test.ts`, `app/test/store.test.ts`) | `f57a7c7` |
-| 2026-12-05 | Made the account sidebar slide in from the right and slide back out on close (also on Escape and backdrop click), with a fading backdrop. The exit is timed so the dialog never sticks open, and reduced-motion users get no animation. Shared by every `Drawer` (`app/components/ui.tsx`, keyframes in `app/app/globals.css`) | `4db3913` |
-| 2026-12-05 | Gave the agent a memory of its own trades. Strategy state now keeps the last 20 **executed** swaps (`trades` in `agent/src/state.ts`, defaulted so older sealed state still opens), and the prompt shows them to the model as `recent_trades` (newest first, with `seconds_ago`), so theses about order, count or spacing ("alternate NEAR→USDC then USDC→NEAR", "six max", "wait 60s") can be followed. Before this the model saw only balances, so with simulated (unbroadcast) swaps USDC stayed at 0 and it proposed NEAR→USDC every time. Proposed or simulated trades are not recorded, since they moved no balances. Tests in `agent/test/loop.test.ts` | `02a8a4e` |
+| 2026-12-05 | Restructured the app around per-agent pages: each agent's page now carries its own Copilot approvals and encrypted activity log. Wallet, trading keys and funding moved into an account sidebar opened from the header. Vaults became a placeholder for pooled curator vaults, and the sample vault roster was removed | `4db3913` |
+| 2026-12-05 | Gave the agent a memory of its own trades: strategy state keeps the last 20 executed swaps, shown to the model in the prompt so theses about order, count or spacing can be followed | `02a8a4e` |
+| 2026-12-05 | Gave agents **short-term and long-term memory**, borrowing LangGraph's concepts without the dependency. Short-term (enclave): the sealed strategy state is now a checkpoint with a lifetime trade counter, recent non-executed outcomes and the model's own notes. Long-term (browser): every decrypted receipt is archived in IndexedDB, and a deterministic digest (lifetime stats, top block reasons, lessons) is sealed back to the enclave. The agent page has a Memory card with Forget | — |
+| 2026-12-07 | Made the account drawer report the **right account**. Its top panel was headed with the user's account id but rendered the agent's sealed snapshot — the *trading* account, less the 0.5 NEAR gas reserve — so it matched nothing in the user's wallet. On testnet it now shows the connected account's own on-chain holdings, read in one call alongside the trading account's; the agent's day change and drawdown moved into the trading-account section, where they belong. The agent also no longer reports a failed balance read as zero: `ft_balance_of` and `view_account` errors throw instead of resolving to 0, because a zeroed portfolio reaches `drawdownPct` as a 100% loss and pauses the strategy. One shared poll of the trading-account status replaces three. | — |
+
+| 2026-12-07 | Funded the trading account with **tokens, not just NEAR**, and stopped reporting landed swaps as failures. The account card gained an asset dropdown (NEAR, USDC) that sends USDC as an `ft_transfer` signed by the user's wallet — which can attach the 1 yoctoNEAR the agent's own keys cannot — plus a NearBlocks link and a plain statement that the trading account is public, not shielded. Because Rhea's router finds no path to `usdc.itachicara.testnet`, the card also swaps NEAR for it directly against pool 1103 (`near_deposit` + `ft_transfer_call` in one transaction, 1% slippage), so a user with no testnet USDC can still fund. **Broadcast correctness:** `broadcast` only treated a NEAR `TIMEOUT_ERROR` as "may still be in flight", but a provider's own timeout (dRPC's "Request timeout on the free plan") arrives with no `cause.name`, so a swap that had already executed was reported as failed — and the model, told it failed, proposed it again and traded twice. `mayBeInFlight` now inverts the test: only a coded rejection from the node proves the transaction was never applied; anything else polls by hash and reports `pending`. The browser's RPC reads likewise fall back to a second endpoint and name the host, because a rate-limited public RPC answers 429 without CORS headers and the browser reports only "Failed to fetch". | — |
+
+| 2026-12-07 | Made **Forget** clear both of an agent's memories. It cleared only the browser's long-term archive and the sealed digest; the enclave's short-term checkpoint — its executed-trade log, lifetime counter, blocked proposals and self-written notes — survived, so an agent kept insisting a finished sequence was done after the user had wiped its memory. Forget now nulls the strategy's `state` as an edit does, and a one-shot `state_cleared_at` barrier stops the tick already in flight from writing its stale checkpoint back. The `confirm()` was replaced by a modal naming each memory, what is lost from it, that trade-counting theses restart at zero, and that funds, strategy and levers are untouched. | — |
+
+| 2026-12-07 | Made the **encrypted activity log readable**. It rendered the newest 100 receipts as one flat list, and because almost every evaluation holds, a single executed trade sat behind forty near-identical "Hold" rows. The log now filters by outcome — trades, holds, blocked, approvals, failed — with counts taken from the agent's whole history so they don't shift as you page; folds a run of three or more consecutive holds into one expandable row; and pages 25 entries at a time. A hold is not a heartbeat, so the card explains what the rows are: one evaluation each, one model call each, at the rate the **Evaluate every** lever sets. The Memory card pages its lessons and gained a "What this digest was built from" panel listing the receipts behind the digest. `FilterGroup`, `Pager` and `usePaged` landed in `ui.tsx` as shared primitives, and the agent marketplace's private filter chips were replaced by the shared one, so the app has one filter pattern instead of three. On testnet a receipt's `intentHash` now links to NearBlocks. | — |
+| 2026-12-07 | **Cut inference cost, and let an idle agent stand down.** The NEAR AI dashboard showed a call about every 28 s, with no cached tokens, about $1.10/day: a dev override of 20 s, an unfunded dev agent, and an agent that had finished its thesis but kept holding. **Stand-down (decided in code, not by the model):** a `pauseAfterConsecutiveHolds` lever (default 15, 0 = never) pauses a strategy as `idle`, and an optional `maxLifetimeTrades` lever is a new `trade_limit` guardrail that pauses it as `complete`. Both levers are defaulted or optional, so already-sealed strategies still parse, and presets don't govern them. Each pause writes one receipt, and the agent page shows the reason next to Resume. **Backoff:** past 5 holds in a row, each further hold doubles the interval, up to 8×; a ≥1% price move drops back to the plain interval. **Free pre-check:** an agent settled into holding, with prices, balances and signals unchanged, skips the model with no receipt, but still runs it every 4 intervals. **Exits every tick:** stop-loss and take-profit now run ahead of the interval gate, so a long interval can't delay them. One that was refused waits for the schedule. **Capability boundary:** the model may set `suggestPause` (surfaced in the UI as a one-click Pause), and `parseDecision` now rejects any key outside the schema, so it can't express terminate or forget. **Prompt:** the context is ordered stable to volatile and sent as compact JSON, and `spendable_usdc` moved from limits to portfolio. **Caching probe:** NEAR AI does cache prompt prefixes (`z-ai/glm-5.3-flash`: 2,368 of 2,432 tokens cached on an identical call 5 s later), but the cache had expired 6 minutes later (0 cached). At a 15-minute interval a strategy never hits its own cache, so the gain from ordering comes from short intervals and from the system prompt, which every agent shares. | — |
 
 ## In progress
 
 | Started | Item | Notes |
 |---|---|---|
-| 2026-12-04 | 🚧 **Earn** tab (`/earn`): private lending and borrowing, shown as a UI preview | Uses sample markets from `app/lib/earn.ts`. APYs come from a kinked utilization rate model. Nothing executes yet. Committed in `f1ae2cb`. |
-| 2026-12-04 | 🚧 Testnet trading through Rhea Finance (`agent/src/adapters/refTestnet.ts`) | Swaps `wrap.testnet` ↔ `usdc.itachicara.testnet` in pool 1103. Quotes and prices were checked against testnet. Broadcasting is behind `EXECUTION_ENABLED=1`. Committed in `f57a7c7`; not yet validated on chain. |
-| 2026-12-04 | 🚧 Hand-written NEAR transaction builder and signer (`agent/src/adapters/nearTx.ts`) | Borsh is written out by hand, so the enclave pulls in no chain SDK. Has unit tests. Committed in `f57a7c7`; not yet validated on chain. |
-| 2026-12-04 | 🚧 Testnet trading setup, in the account sidebar's **Trading access** section | Registers each contract's agent keys and the NEP-145 storage deposits. Safe to re-run. Committed in `4db3913`; not yet validated on chain. |
+| 2026-12-04 | 🚧 **Earn** tab (`/earn`): private lending and borrowing, shown as a UI preview | Uses sample markets with a kinked utilization rate model. Nothing executes yet. Committed in `f1ae2cb`. |
+| 2026-12-04 | 🚧 Testnet trading integration: a Rhea Finance adapter and a hand-written NEAR transaction builder/signer, so the enclave needs no chain SDK | Committed in `f57a7c7`; not yet validated on chain. |
+| 2026-12-06 | ❌ Funded agent trading sub-account (`shade.<account>`) — **superseded the same day** | The agent signs as a sub-account the user creates and funds, holding a full-access key there and nowhere else, so the most it can ever move is what the user funded; the user keeps a full-access key too so they can withdraw without the agent. Rejected both a platform-held pooled deposit account (money-transmission risk) and per-contract FunctionCall keys on the user's own account (a FunctionCall key can't attach the deposits a swap needs, so it could never have worked). **The named form is unreachable from a browser:** Meteor blocked the create transaction with "Full access key request blocked" — deliberate policy, it never grants a website full access — and only the parent signing `CreateAccount` + `AddKey`/FullAccess can create a named sub-account. Replaced by the implicit account below; the custody reasoning, the derived key, the executor and the guardrail scoping all carry over. A NEAR sell was also merged into **one** transaction (`near_deposit` and `ft_transfer_call` both target `wrap.testnet`): split, the second reused the first's nonce, because `accessKeyNonce` reads at `finality: "final"` while `broadcast_tx_commit` returns a block or two earlier. |
+| 2026-12-06 | 🚧 Fund-only trading account: enclave-derived **implicit** account — **built, not yet validated on chain** | The wallet signs only a `Transfer` and two `storage_deposit`s, plus one NEP-413 message; no `CreateAccount`, no `AddKey`. The account id is the 64-hex implicit account of the enclave's per-user trading key (`implicitAccountId`), so a transfer creates it with the agent's key and the server has no say in which account it is. **Recovery key:** the wallet signs a recovery authorization naming owner and trading account; the signing key is the key authorized. It is sealed to the enclave (`recovery_auths`, `aad.recovery`), and the agent adds exactly that key, signing `AddKey` as the account itself, only if every `NEAR_RPC_CHECK_URLS` endpoint agrees it is full access on the owner. An earlier draft that copied all of the owner's full-access keys (capped at 10) was rejected: it handed stale or shared keys control of the funds. **Activation window:** 0.05 NEAR first; the UI offers funding only once the key is verified on chain; until then `balances()` reads zero and the executor refuses to broadcast. **Also in this change:** the browser accepts the trading-key statement only with a passing attestation verdict (it previously trusted the server-relayed identity key); statement message `v2`; per-account `TxSigner` (lock and local nonce, shared by executor and activator); `send_tx` with `EXECUTED_OPTIMISTIC` and timeout polling instead of `broadcast_tx_commit`. |
 
-## Next up: test and validate on chain
+## Next up: validate on chain and go to mainnet
 
-So far the app has been exercised mostly on mocks. The next milestone is proving that each component works against the real blockchain.
+So far the app has been exercised mostly on mocks. The next milestones are proving each component against the real blockchain and then bounding mainnet risk.
 
-- ⬜ Run the full loop on NEAR testnet: wallet sign-in → seal strategy → agent tick → Copilot approval → signed swap on Rhea → receipt in the vault
-- ⬜ Run the testnet setup card end to end with a real wallet. Confirm the keys are FunctionCall-only, with no allowance and an explicit method list.
-- ⬜ Dry run with `EXECUTION_ENABLED=0`, then do a small live swap with `EXECUTION_ENABLED=1`
-- ⬜ Check that each guardrail rejects over-limit trades on chain: max trade size, $500 Autopilot cap, reserve floor, slippage, and quote freshness
-- ⬜ Confirm that take-profit and stop-loss fire deterministically against live prices
-- ⬜ Check the **Agents** tab against real agent data instead of the sample roster
-- ⬜ Check the **Earn** tab: connect pools to a live ledger once lending is built
-- ⬜ Run the agent in a real TEE (Phala / dstack), add its measurement to the allowlist, and confirm the browser's attestation check passes
-- ⬜ Check the four mainnet NEAR Intents asset ids against `GET /v0/tokens`
-- ⬜ Mainnet execution: publish a NEP-413 transfer intent to the solver relay, starting with a small amount
-- ⬜ Add an on-chain e2e test, or a scripted runbook, that can be re-run after each change
-- ⬜ Surface *why* a tick produced no proposal. Receipt reasons are sealed to the browser and the agent log is counts-only, so diagnosing "my bot did nothing" currently means reading the DB and chain by hand. Consider an unsealed, non-sensitive reason code (`hold` / `blocked` / `llm_invalid`) in the tick log or on `/healthz`.
-- ⬜ Warn in the UI when a connected account cannot trade: not NEP-145 storage-registered on `wrap.testnet` / `usdc.itachicara.testnet`, zero wNEAR (native NEAR is not wrapped automatically), or a balance under `reserveFloorUsdc` (default $0.10 since 2026-12-05). Today this is indistinguishable from an idle agent.
-- ⬜ The testnet setup check can fail with "Failed to fetch". The browser reads chain state straight from `test.rpc.fastnear.com`, so a CORS error, rate limit or network drop surfaces as that bare message. Retry with backoff, say what failed, or proxy the read through `/api`.
-- ⬜ On testnet, hide or explain anything that targets `intents.near`. That contract exists only on mainnet, so registering the intents signing key on testnet can never succeed. The sidebar now shows the intents key card only on mainnet.
-- ⬜ Account sidebar **Activity** tab: one feed of deposits, withdrawals and every agent's trades (placeholder today)
-- ⬜ Delete the stale duplicate `app/data/shade.sqlite`, left beside the live `.data/shade.sqlite`; it is a trap when debugging.
-- ⬜ An approval shows **executed** in Approval history even when `EXECUTION_ENABLED=0` only simulated it (`handleApproval` in `agent/src/loop.ts` maps "simulated" to "executed"). Add a `simulated` approval status; that needs the `approvals.status` CHECK constraint in `app/lib/server/db.ts` migrated (SQLite needs a table rebuild).
-- ⬜ The `maxAllocationPct` guardrail blocks buying an asset that is already over its cap. On a wallet that is nearly all NEAR, every USDC→NEAR swap is rejected, even at `aggressive` (70% ceiling). Decide whether that is intended, and if it is, tell the user up front in the lever panel or the strategy brief rather than only in a blocked receipt.
-- ⬜ Keep a separate lifetime trade counter if theses need "at most N trades" beyond the 20 trades kept in `state.trades`.
+- ⬜ Run the full loop on NEAR testnet end to end: wallet sign-in → seal strategy → agent tick → Copilot approval → signed swap → receipt in the vault
+- ⬜ Validate the implicit trading account on testnet:
+  - Meteor signs a plain `Transfer` to a 64-hex id, `storage_deposit`, and `signMessage` returning a usable `publicKey`.
+  - ✅ The agent's `AddKey` lands (2026-12-07): the recovery key is verified on the trading account.
+  - ✅ A NEAR→USDC swap lands (2026-12-07): `$0.10` NEAR→USDC executed from the trading account, and the user's own wallet swapped 1 NEAR for 2.1 USDC against pool 1103.
+  - Withdrawal with the user's own key via near-cli-rs.
+  - Recovery after losing the enclave key.
+  - Re-measure the 0.05 NEAR activation amount.
+  - Recovery by importing the implicit account into a browser wallet is untested and probably unsupported: seed-phrase wallets derive their own implicit account.
+- ⬜ Authenticate strategy ownership: the owner account id in a work row is server-supplied, and the sealed payload only binds it to itself, so the server can seal a strategy under any account id. The recovery authorization closes this for activation; trading needs a NEP-413 signature over the payload too.
+- ⬜ Trust less in RPC: the key checks require agreeing reads from two endpoints, which a coordinated or shared upstream could still fake. Replace with state proofs or a light client.
+- ⬜ Confirm guardrails hold on-chain: max trade size, Autopilot cap, reserve floor, slippage, quote freshness, allocation cap, drawdown, take-profit/stop-loss
+- ⬜ Run the agent in a real TEE (Phala / dstack), add its measurement to the allowlist, and confirm browser attestation passes
+- ⬜ Bound the mainnet blast radius of the `intents.near` signing key (no allowances or per-token limits exist today) before any mainnet execution with real funds, then do a small live swap behind `EXECUTION_ENABLED`
+- ⬜ Vault contract as the end state: deploy a contract onto the same implicit account and give the agent a function-call key limited to named methods, so its authority is bounded by code rather than by the funded balance — the contract attaches the deposits a swap needs, so the agent never holds spending power. Needs a contract, tests and an audit. The implicit account is a real upgrade path, since its key holder can deploy to it later. Prior art: github.com/0xileri/SpactVault PR #23.
+- ⬜ The `TxSigner` nonce lives in RAM: after a restart, the first transaction reads the chain nonce at `finality: "final"` again, which can trail a transaction sent just before the restart.
+- ⬜ Count tokens stranded inside Rhea: a refunded `ft_transfer_call` leaves them in the exchange's internal deposits, invisible to `ft_balance_of`, so both `RefTestnetMarket.balances` and `readAccountHoldings` would understate the account. Either read `get_deposits` on `ref-finance-101.testnet` or have the agent sweep them back after a refund.
+- ⬜ Decide whether the account drawer should list testnet tokens the agent cannot trade. Today it lists only `wrap.testnet` and `usdc.itachicara.testnet`, so a wallet holding e.g. bridged USDC (`3e2210e1…ea7eb`, 6 decimals) sees a total lower than its wallet shows.
+- ⬜ Replace sample data in the **Agents** and **Earn** tabs with live data
+- ⬜ Let the model perform a pause, not only suggest one, behind an `allowAgentPause` lever (phase 2 of the capability boundary). Never terminate, never forget.
+- ⬜ Keep stop-loss and take-profit running on a strategy paused as `complete` (today they stop while it is paused), or refuse the trade limit while a position is open.
+- ⬜ Tune `MATERIAL_MOVE_PCT` (1%) and the pre-check's forced-run multiple against real testnet holding patterns. A thesis that reacts to sub-1% moves is evaluated less often once it has settled into holding.
+- ⬜ Give the browser's receipt archive a retention policy. The *server* already prunes (`pruneReceipts`, 7 days after the browser acknowledges a receipt), but the browser's IndexedDB archive has none — `app/lib/client/memory.ts` deletes only on Forget — so a long-running agent grows it without bound. At `EVAL_INTERVAL_OVERRIDE_SEC=20` that is ~4,300 receipts a day.
+- ⬜ Decide whether to coalesce unchanged holds at the source. The loop writes a receipt for every hold even when no input moved; a "hold, unchanged since last evaluation" step in `agent/src/loop.ts` would cut the volume where it starts, but it trades away audit granularity, so it needs a decision before it is built. Related: the event-driven evaluations item below.
 
 ## Future features and improvements
+
+**Agent memory**
+- ⬜ Hybrid full-text + vector search over lessons and trade post-mortems, once lessons outgrow the digest's recency-based set
+- 🚧 Event-driven evaluations: deterministic triggers (price move, volume spike, news) wake the model, instead of only a fixed interval. Started 2026-12-07: a quiet agent now skips the model unless prices move ≥1% or balances or signals change; volume and news triggers remain
+- ⬜ An enclave-held monotonic counter so a replayed old digest or deleted checkpoint can't hide a rollback
+- ⬜ An LLM-written reflection over the full history, alongside the deterministic digest
+- ⬜ Export/import agent memory as an encrypted file, so clearing site data or switching devices doesn't lose history
+- ⬜ Revisit LangGraph only if the agent becomes a multi-step graph that needs interrupts or resume
 
 **Earn (private lending)**
 - ⬜ Seal positions to the enclave. Run the pool ledger, interest accrual and liquidation in the agent.
@@ -74,20 +87,26 @@ So far the app has been exercised mostly on mocks. The next milestone is proving
 **Agents**
 - ⬜ Let users publish their own agents to the marketplace
 - ⬜ Have auditor agents score live track records, replacing the placeholder stars
+- ⬜ **Privacy-first training layers** (Medium priority): opt-in data sharing tiers for model training — users choose between sharing prompts only or prompts + traits + trade actions. Creates layers of data to show successful strategies and results for people learning to build agents, while keeping user funds and account ids private
 
 **Vaults (pooled, curator-run; placeholder today)**
-- ⬜ Pooled deposits: many accounts deposit into one vault and share returns pro rata (like Jupiter's curated vaults on Solana)
+- ⬜ Pooled deposits: many accounts deposit into one vault and share returns pro rata
 - ⬜ Curator strategies from trusted providers: RWA looping, stablecoin lending and more
-- ⬜ Let agents deposit into and withdraw from vaults as one step of a trading or yield strategy. Vaults stay separate from agents.
+- ⬜ Let agents deposit into and withdraw from vaults as one step of a trading or yield strategy
 - ⬜ Connect vault deposits to on-chain balances
 
 **Privacy and security**
-- ⬜ Confidential balances through NEAR Intents Confidential Mode (live mode currently reads the public `intents.near` balance)
+- ⬜ **Auditing agent for marketplace safety**: an agentic auditor that validates agents submitted to the marketplace, keeping strategy data private while checking that levers, prompts, and guardrails are not malicious. Can be reused as a service for third-party projects
+- ⬜ Confidential balances through NEAR Intents Confidential Mode
 - ⬜ Full Intel DCAP signature-chain verification of attestation quotes
-- ⬜ Make receipts readable across browsers and devices. Today only the browser that created the receipt key can read them.
+- ⬜ Make receipts readable across browsers and devices
+
+**Agent running costs**
+- ⬜ Meter inference per call and per strategy, and surface accrued cost next to capital at risk
+- ⬜ Decide whether to charge it from the sub-account, with its own guardrail cap
 
 **Known limits to fix**
-- ⬜ Give each strategy on an account its own balance. Today they share one.
+- ⬜ Give each strategy its own balance instead of sharing the account's trading sub-account
 - ⬜ Stop deposits from counting toward the daily drawdown baseline
 
 **Deployment**

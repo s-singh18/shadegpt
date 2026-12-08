@@ -11,7 +11,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  `connect-src 'self' https://rpc.mainnet.near.org https://rpc.testnet.near.org https://*.fastnear.com${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
+  `connect-src 'self' https://rpc.mainnet.near.org https://rpc.testnet.near.org https://*.fastnear.com https://near-testnet.drpc.org${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

@@ -14,6 +14,8 @@ import { TradingAccessLine } from "../account/TradingAccessLine";
 import { ActivityLog } from "./ActivityLog";
 import { AgentApprovals } from "./AgentApprovals";
 import { AgentMetrics } from "./AgentMetrics";
+import { AgentToc } from "./AgentToc";
+import { MemoryCard } from "./MemoryCard";
 import { TypeBadge } from "./TypeBadge";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -161,25 +163,46 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
   const p = agent.payload;
   const listing = p?.templateId ? (agentById(p.templateId) ?? null) : null;
   const type = p?.agentType ?? "financial";
+  const financial = type === "financial";
+  const sections = [
+    { id: "metrics", label: "Metrics" },
+    ...(financial
+      ? [
+          { id: "trading-account", label: "Trading account" },
+          { id: "approvals", label: "Approvals" },
+          { id: "memory", label: "Memory" },
+          { id: "activity", label: "Activity log" },
+        ]
+      : []),
+    { id: "strategy", label: "Strategy" },
+  ];
   return (
-    <div className="space-y-6">
+    <div>
       <BackLink href="/agents/mine" label="My agents" />
       <Profile name={p?.name ?? "Sealed agent"} type={type} tagline={listing ? `Hired from ${listing.name}` : "Custom agent"} brief={p?.thesis ?? "This agent was sealed in another browser and can't be opened here."} listing={null}>
         <Pill tone="accent">Yours</Pill>
       </Profile>
-      <AgentMetrics agent={agent} />
-      {type === "financial" && (
-        <>
-          <TradingAccessLine />
-          <section id="approvals" className="scroll-mt-20">
-            <AgentApprovals strategyId={agent.id} copilot={p?.levers.autonomy !== "autopilot"} />
+      <div className="mt-6 lg:grid lg:grid-cols-[160px_1fr] lg:items-start lg:gap-8">
+        <AgentToc items={sections} className="hidden lg:sticky lg:top-20 lg:block" />
+        <div className="space-y-6">
+          <AgentMetrics agent={agent} />
+          {financial && (
+            <>
+              <section id="trading-account" className="scroll-mt-20">
+                <TradingAccessLine />
+              </section>
+              <section id="approvals" className="scroll-mt-20">
+                <AgentApprovals strategyId={agent.id} copilot={p?.levers.autonomy !== "autopilot"} />
+              </section>
+              <MemoryCard strategyId={agent.id} />
+              <ActivityLog strategyId={agent.id} />
+            </>
+          )}
+          <section id="strategy" className="scroll-mt-20">
+            <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
+            {p ? <FinancialStrategyForm key={agent.updatedAt} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}
           </section>
-          <ActivityLog strategyId={agent.id} />
-        </>
-      )}
-      <div>
-        <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
-        {p ? <FinancialStrategyForm key={agent.updatedAt} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}
+        </div>
       </div>
     </div>
   );

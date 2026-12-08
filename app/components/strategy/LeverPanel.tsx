@@ -226,6 +226,55 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
           ))}
         </select>
       </Row>
+
+      <Row
+        label="Stand down after"
+        hint="Holding is normal: most evaluations hold. This pauses the agent when it has held this many times in a row, so a finished or stuck thesis stops paying to re-decide. You resume it."
+      >
+        <select
+          aria-label="Stand down after consecutive holds"
+          className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 text-sm"
+          value={levers.pauseAfterConsecutiveHolds}
+          onChange={(e) => set("pauseAfterConsecutiveHolds", Number(e.target.value))}
+        >
+          {[...new Set([0, 10, 15, 25, 50, 100, levers.pauseAfterConsecutiveHolds])]
+            .sort((a, b) => a - b)
+            .map((n) => (
+              <option key={n} value={n}>
+                {n === 0 ? "Never" : `${n} holds`}
+              </option>
+            ))}
+        </select>
+        {levers.pauseAfterConsecutiveHolds > 0 && (
+          <p className="mt-1 text-xs text-faint">≈ {duration(levers.pauseAfterConsecutiveHolds * levers.evalIntervalMin)} of holding at this interval</p>
+        )}
+      </Row>
+
+      <Row label="Max trades" hint="Hard limit, enforced before signing. When the agent reaches it, it pauses as complete. Leave empty for no limit.">
+        <label className="inline-flex items-center gap-2">
+          <input
+            type="number"
+            aria-label="Max lifetime trades"
+            className="w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+            value={levers.maxLifetimeTrades ?? ""}
+            min={1}
+            step={1}
+            placeholder="No limit"
+            onChange={(e) => {
+              const n = Math.floor(Number(e.target.value));
+              set("maxLifetimeTrades", e.target.value === "" || !(n >= 1) ? undefined : Math.min(n, 10_000));
+            }}
+          />
+          <span className="text-sm text-dim">trades</span>
+        </label>
+      </Row>
     </div>
   );
+}
+
+/** 300 → "5h", 90 → "1.5h", 45 → "45 min", 4320 → "3 days". */
+function duration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 48 * 60) return `${Number((minutes / 60).toFixed(1))}h`;
+  return `${Number((minutes / 1440).toFixed(1))} days`;
 }

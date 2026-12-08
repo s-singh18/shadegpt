@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { INTENTS_CONTRACT } from "@/lib/client/wallet";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
+import { Button, Card, ErrorNote, InfoTip, Mono, Pill } from "../ui";
 
 export function AgentKeyCard({ flat }: { flat?: boolean }) {
   const { enclave, enclaveOk, requireWallet } = useApp();
@@ -45,10 +45,17 @@ export function AgentKeyCard({ flat }: { flat?: boolean }) {
             )}
           </div>
           <Mono className="block text-dim">{key.publicKey}</Mono>
-          <p className="text-xs text-faint">
-            Registering this key on <span className="font-mono">{INTENTS_CONTRACT}</span> lets the agent sign intents that spend your Intents balance. The key never
-            leaves the TEE, and every trade it signs passes your levers first. Revoke it any time.
-          </p>
+          <div className="relative flex items-center gap-2 text-xs text-faint">
+            <span>What registering this key allows</span>
+            <InfoTip label="What registering this key allows">
+              <span className="block">
+                Registering this key on <span className="font-mono">{INTENTS_CONTRACT}</span> lets the agent sign intents
+                that spend your Intents balance.
+              </span>
+              <span className="block">The key never leaves the TEE, and every trade it signs passes your levers first.</span>
+              <span className="block">Revoke it any time.</span>
+            </InfoTip>
+          </div>
           <div className="flex gap-2">
             <Button onClick={() => void run("add_public_key")} disabled={!!busy}>
               {busy === "add" ? "Confirm in wallet…" : "Authorize agent"}

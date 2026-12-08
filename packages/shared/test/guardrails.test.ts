@@ -36,6 +36,7 @@ function ctx(over: Partial<GuardrailContext> = {}, amountUsd = 200): GuardrailCo
     quote: { fromAsset: "USDC", toAsset: "SOL", amountInUsd: amountUsd, amountOutUsd: amountUsd * 0.998, expiresAt: now + 60_000 },
     requireQuote: true,
     now,
+    lifetimeTrades: 0,
     ...over,
   };
 }
@@ -101,5 +102,16 @@ describe("validateDecision", () => {
   it("reports every violation at once", () => {
     const r = validateDecision(swap(4500), ctx({}, 4500));
     expect(rules(r)).toEqual(expect.arrayContaining(["max_trade", "reserve_floor", "max_allocation"]));
+  });
+
+  it("refuses a swap once the strategy's lifetime trade limit is reached, but allows a hold", () => {
+    const capped = levers({ maxLifetimeTrades: 5 });
+    expect(validateDecision(swap(200), ctx({ levers: capped, lifetimeTrades: 4 })).ok).toBe(true);
+    const r = validateDecision(swap(200), ctx({ levers: capped, lifetimeTrades: 5 }));
+    expect(r.ok).toBe(false);
+    expect(rules(r)).toContain("trade_limit");
+    const hold: AgentDecision = { ...swap(1), action: "HOLD", fromAsset: null, toAsset: null, amountUsd: null };
+    expect(validateDecision(hold, ctx({ levers: capped, lifetimeTrades: 9 })).ok).toBe(true);
+    expect(validateDecision(swap(200), ctx({ lifetimeTrades: 10_000 })).ok).toBe(true); // no limit set
   });
 });

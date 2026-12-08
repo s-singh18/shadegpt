@@ -11,11 +11,13 @@ import {
   type StrategyPayload,
   aad,
   approvalMessage,
+  buildDigest,
   defaultLevers,
   generateX25519,
   nearPublicKey,
   open,
   seal,
+  sealSym,
   signNep413,
   toB64,
 } from "@shade/shared";
@@ -23,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockExecutor } from "../../agent/src/adapters/execution";
 import { MockMarket } from "../../agent/src/adapters/market";
 import { MockSignals } from "../../agent/src/adapters/signals";
+import { MockActivator } from "../../agent/src/adapters/tradingAccount";
 import { readConfig } from "../../agent/src/config";
 import { buildReport } from "../../agent/src/enclave/attestation";
 import { keysFromRoot } from "../../agent/src/enclave/keys";
@@ -31,14 +34,21 @@ import { type Deps, tick } from "../../agent/src/loop";
 import { closeDbForTests, getDb } from "@/lib/server/db";
 import { HttpError } from "@/lib/server/http";
 import {
+  RECEIPT_RETENTION_MS,
+  ackReceipts,
   agentWork,
   applyResults,
+  forgetStrategyMemory,
+  pruneReceipts,
+  saveStrategyMemory,
   decideApproval,
   deleteStrategy,
   getEnclaveReport,
   listApprovals,
   listReceipts,
+  getRecoveryAuthKid,
   getSnapshot,
+  saveRecoveryAuth,
   saveStrategy,
   setStrategyStatus,
 } from "@/lib/server/store";
@@ -56,7 +66,7 @@ beforeEach(async () => {
   deps = {
     keys,
     report: () => report,
-    app: { getWork: async () => agentWork(), postResults: async (b) => applyResults(b) },
+    app: { getWork: async () => agentWork(), postResults: async (b) => void applyResults(b) },
     market,
     executor: new MockExecutor(market),
     model: new MockModel("swap"),
@@ -65,10 +75,11 @@ beforeEach(async () => {
     evalOverrideMs: 0,
     hasAccessKey: null,
     testnetReceivers: null,
+    activator: new MockActivator(),
     log: () => {},
   };
   // The agent's first push registers the enclave, as on a real boot.
-  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [] });
+  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [] });
 });
 
 afterEach(() => closeDbForTests());
@@ -135,7 +146,11 @@ describe("store", () => {
     const dump = JSON.stringify(
       ["strategies", "approvals", "receipts", "snapshots", "agent_keys", "enclave"].map((t) => getDb().prepare(`SELECT * FROM ${t}`).all()),
     );
-    for (const canary of ["CANARY-THESIS", "canary-strategy-name", "SOL", "USDC", "reasoning", "amountUsd"]) {
+    // The short asset names are quoted. The dump is mostly base64 ciphertext, and a bare three-letter
+    // canary collides with random base64 about one run in thirteen; a quote character never appears in
+    // base64, so quoting removes the false positives without weakening the check — a leak would write
+    // these as JSON strings.
+    for (const canary of ["CANARY-THESIS", "canary-strategy-name", '"SOL"', '"USDC"', "reasoning", "amountUsd"]) {
       expect(dump).not.toContain(canary);
     }
   });
@@ -148,5 +163,93 @@ describe("store", () => {
     deleteStrategy(ACCOUNT, s.id);
     expect(listReceipts(ACCOUNT)).toHaveLength(0);
     expect(listApprovals(ACCOUNT)).toHaveLength(0);
+  });
+
+  it("stores one sealed memory digest per strategy, for the agent only", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    const digest = buildDigest(s.id, [], Date.now());
+    const env = seal(keys.encPublic, aad.memory(s.id, ACCOUNT), digest);
+    expect(() => saveStrategyMemory("mallory.near", s.id, env)).toThrow(HttpError);
+    expect(() => saveStrategyMemory(ACCOUNT, s.id, { ...env, aad: aad.memory(crypto.randomUUID(), ACCOUNT) })).toThrow(/different strategy/);
+    expect(() => saveStrategyMemory(ACCOUNT, s.id, { ...env, kid: "0123456789abcdef" })).toThrow(/outdated enclave key/);
+    expect(() => saveStrategyMemory(ACCOUNT, s.id, { ...env, ct: "A".repeat(20_000) })).toThrow(/too large/);
+    saveStrategyMemory(ACCOUNT, s.id, env);
+    saveStrategyMemory(ACCOUNT, s.id, env); // overwritten, never appended
+    expect(agentWork().strategies[0]!.memoryEnvelope).toEqual(env);
+    forgetStrategyMemory(ACCOUNT, s.id);
+    expect(agentWork().strategies[0]!.memoryEnvelope).toBeNull();
+  });
+
+  it("Forget clears the enclave's checkpoint too, and beats the tick already in flight", () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    const stateEnv = sealSym(keys.stateKey, aad.state(s.id), { v: 1, seq: 4 });
+    const batch = (envelope: typeof stateEnv) => ({
+      enclave: null,
+      receipts: [],
+      approvals: [],
+      approvalUpdates: [],
+      states: [{ strategyId: s.id, envelope }],
+      strategyStatus: [],
+      snapshots: [],
+      agentKeys: [],
+      agentFunctionKeys: [],
+      agentTradingKeys: [],
+    });
+    applyResults(batch(stateEnv));
+    expect(agentWork().strategies[0]!.stateEnvelope).toEqual(stateEnv);
+
+    // The tick in flight read that checkpoint; the user presses Forget before it reports back.
+    forgetStrategyMemory(ACCOUNT, s.id);
+    applyResults(batch(stateEnv));
+    expect(agentWork().strategies[0]!.stateEnvelope).toBeNull();
+
+    // Serving the cleared state lifts the barrier, so the next tick's checkpoint is kept.
+    const fresh = sealSym(keys.stateKey, aad.state(s.id), { v: 1, seq: 1 });
+    applyResults(batch(fresh));
+    expect(agentWork().strategies[0]!.stateEnvelope).toEqual(fresh);
+  });
+
+  it("relays one sealed recovery authorization per account, only for accounts with a strategy", () => {
+    const env = seal(keys.encPublic, aad.recovery(ACCOUNT), { anything: "sealed" });
+    expect(() => saveRecoveryAuth(ACCOUNT, { ...env, aad: aad.recovery("mallory.near") })).toThrow(/different account/);
+    expect(() => saveRecoveryAuth(ACCOUNT, { ...env, kid: "0123456789abcdef" })).toThrow(/outdated enclave key/);
+    expect(() => saveRecoveryAuth(ACCOUNT, { ...env, ct: "A".repeat(5_000) })).toThrow(/too large/);
+    saveRecoveryAuth(ACCOUNT, env);
+    saveRecoveryAuth(ACCOUNT, env); // overwritten, never appended
+    expect(getRecoveryAuthKid(ACCOUNT)).toBe(env.kid);
+    // No strategy yet: the agent has no reason to see it.
+    expect(agentWork().recoveryAuths).toEqual([]);
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    expect(agentWork().recoveryAuths).toEqual([{ accountId: ACCOUNT, envelope: env }]);
+  });
+
+  it("prunes only receipts the owner's browser acknowledged, after the retention window", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    deps.model = new MockModel("hold");
+    await tick(deps);
+    await tick(deps);
+    const [a, b] = listReceipts(ACCOUNT);
+    expect(ackReceipts("mallory.near", [a!.id, b!.id])).toBe(0);
+    expect(ackReceipts(ACCOUNT, [a!.id])).toBe(1);
+    expect(ackReceipts(ACCOUNT, [a!.id])).toBe(0); // repeats are harmless
+
+    expect(pruneReceipts(Date.now())).toBe(0); // still inside the window
+    expect(pruneReceipts(Date.now() + RECEIPT_RETENTION_MS + 1000)).toBe(1);
+    expect(listReceipts(ACCOUNT).map((r) => r.id)).toEqual([b!.id]);
+  });
+
+  it("applying the same batch twice is harmless", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    let batch: Parameters<typeof applyResults>[0] | null = null;
+    await tick({ ...deps, app: { getWork: async () => agentWork(), postResults: async (b) => void (batch = b) } });
+    applyResults(batch!);
+    applyResults(batch!);
+    expect(listReceipts(ACCOUNT)).toHaveLength(1);
+    expect(listApprovals(ACCOUNT)).toHaveLength(1);
   });
 });

@@ -4,13 +4,14 @@ import { useState } from "react";
 import { AGENT_TYPE_LIST, type AgentType } from "@/lib/agentTypes";
 import { AGENTS, RISK_TONE, STATUS_LABEL, agentHue } from "@/lib/catalog";
 import { AgentPortrait, PreviewNote, Stars } from "../game";
-import { Pill, cx } from "../ui";
+import { FilterGroup, Pill } from "../ui";
 import { TypeBadge } from "./TypeBadge";
 
 export function Marketplace() {
   const [type, setType] = useState<"all" | AgentType>("all");
   const featured = AGENTS.find((a) => a.featured);
-  const list = AGENTS.filter((a) => !a.featured && (type === "all" || a.type === type));
+  const listed = AGENTS.filter((a) => !a.featured);
+  const list = listed.filter((a) => type === "all" || a.type === type);
 
   return (
     <>
@@ -39,15 +40,16 @@ export function Marketplace() {
         </Link>
       )}
 
-      <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by type">
-        <FilterChip active={type === "all"} onClick={() => setType("all")}>
-          All
-        </FilterChip>
-        {AGENT_TYPE_LIST.map((t) => (
-          <FilterChip key={t.id} active={type === t.id} color={t.color} onClick={() => setType(t.id)}>
-            {t.label}
-          </FilterChip>
-        ))}
+      <div className="mb-4">
+        <FilterGroup
+          label="Filter by type"
+          value={type}
+          onChange={setType}
+          options={[
+            { value: "all" as const, label: "All", count: listed.length },
+            ...AGENT_TYPE_LIST.map((t) => ({ value: t.id, label: t.label, count: listed.filter((a) => a.type === t.id).length, color: t.color })),
+          ]}
+        />
       </div>
 
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -86,22 +88,5 @@ export function Marketplace() {
         </li>
       </ul>
     </>
-  );
-}
-
-function FilterChip({ active, color, onClick, children }: { active: boolean; color?: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={cx(
-        "inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-mono text-xs uppercase transition",
-        active ? "border-accent bg-accent/10 text-text" : "border-line-bright text-dim hover:text-text",
-      )}
-      style={active && color ? { borderColor: color, color, background: `${color}14` } : undefined}
-    >
-      {color && <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: color }} />}
-      {children}
-    </button>
   );
 }

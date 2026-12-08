@@ -35,4 +35,19 @@ describe("levers", () => {
     expect(effectiveMaxTradeUsd({ autonomy: "autopilot", maxTradeUsd: 5000 })).toBe(500);
     expect(effectiveMaxTradeUsd({ autonomy: "copilot", maxTradeUsd: 5000 })).toBe(5000);
   });
+
+  it("levers sealed before the idle and trade-limit levers existed still parse", () => {
+    const { pauseAfterConsecutiveHolds: _, ...legacy } = defaultLevers("balanced");
+    const r = Levers.parse(legacy);
+    expect(r.pauseAfterConsecutiveHolds).toBe(15);
+    expect(r.maxLifetimeTrades).toBeUndefined();
+  });
+
+  it("presets neither govern nor clamp the idle and trade-limit levers", () => {
+    const l = { ...defaultLevers("aggressive"), pauseAfterConsecutiveHolds: 0, maxLifetimeTrades: 9000 };
+    expect(Levers.safeParse(l).success).toBe(true);
+    const c = applyPreset(l, "conservative");
+    expect(c.pauseAfterConsecutiveHolds).toBe(0);
+    expect(c.maxLifetimeTrades).toBe(9000);
+  });
 });

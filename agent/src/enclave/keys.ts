@@ -33,6 +33,18 @@ export interface EnclaveKeys {
    * permission locked to that one contract and zero allowance.
    */
   agentKeyForReceiver(accountId: string, receiverId: string): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account ed25519 key whose NEAR-implicit account (hex of the public key) IS the user's
+   * trading account. A Transfer to that id creates the account with this as its full-access key;
+   * the key is on nothing else.
+   *
+   * Full access is unavoidable: a FunctionCall key cannot attach a deposit, and every action in a
+   * swap needs one. The risk is bounded by the account being one the user funds separately,
+   * never the account holding their own balance. The agent adds the user's recovery key there
+   * too, so they can always withdraw — and so a change to this enclave's measurement, which
+   * changes the dstack root and therefore this key and this account, strands no funds.
+   */
+  tradingKeyFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -68,6 +80,11 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
       // Distinct label namespace from agentKeyFor, so the intents key and the per-contract
       // function-call keys can never collide or be substituted for one another.
       return cached(`agent-ed25519:${accountId}:${receiverId}`);
+    },
+    tradingKeyFor(accountId) {
+      // Its own label namespace again: this key carries far more authority than the other two,
+      // and the three must never be substitutable for one another.
+      return cached(`agent-trading-ed25519:${accountId}`);
     },
   };
 }

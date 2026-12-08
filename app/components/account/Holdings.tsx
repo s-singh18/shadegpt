@@ -1,7 +1,7 @@
 "use client";
 // Your holdings, decrypted in this browser from the agent's sealed snapshot. Shared by all your
 // agents: they all trade from this one balance.
-import { ASSETS, ASSET_INFO, allocationPct, drawdownPct } from "@shade/shared";
+import { ASSETS, ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
 import type { useSnapshot } from "@/lib/client/hooks";
 import { Pill, ago, fmtUnits, usd } from "../ui";
 
@@ -26,6 +26,33 @@ export function DayChange({ s, hidden }: { s: Snapshot; hidden: boolean }) {
   );
 }
 
+/** One asset: units and price on the left, value and share of the account on the right. A null is a value that couldn't be read, shown as a dash so it never looks like zero. */
+export function HoldingRow({ asset, amount, price, pct, hidden }: { asset: Asset; amount: number | null; price: number | null; pct: number | null; hidden: boolean }) {
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-bright bg-panel-2 font-mono text-[10px]">{asset.slice(0, 4)}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="font-medium">{ASSET_INFO[asset].label}</span>
+          <span className="font-mono text-[10px] uppercase text-faint">{ASSET_INFO[asset].chain}</span>
+        </div>
+        <div className="font-mono text-xs text-dim tabular-nums">
+          {hidden ? MASK : amount === null ? "—" : fmtUnits(amount)} {asset} · {price === null ? "—" : usd(price)}
+        </div>
+      </div>
+      <div className="text-right">
+        <div className="font-mono tabular-nums">{hidden ? MASK : amount === null || price === null ? "—" : usd(amount * price)}</div>
+        <div className="ml-auto mt-1 flex w-20 items-center gap-1.5">
+          <div className="h-1 flex-1 rounded bg-panel-2">
+            <div className="h-1 rounded bg-accent" style={{ width: `${hidden || pct === null ? 0 : Math.min(100, pct)}%` }} />
+          </div>
+          <span className="w-8 text-right font-mono text-[10px] tabular-nums text-faint">{hidden || pct === null ? "—" : `${pct.toFixed(0)}%`}</span>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean }) {
   const s = data?.snapshot;
   if (!s) return <p className="text-sm text-dim">Waiting for the agent&apos;s first sealed snapshot. It arrives after you activate an agent.</p>;
@@ -39,27 +66,7 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
       </div>
       <ul className="mt-3 divide-y divide-line">
         {ASSETS.map((a) => (
-          <li key={a} className="flex items-center gap-3 py-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line-bright bg-panel-2 font-mono text-[10px]">{a.slice(0, 4)}</span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="font-medium">{ASSET_INFO[a].label}</span>
-                <span className="font-mono text-[10px] uppercase text-faint">{ASSET_INFO[a].chain}</span>
-              </div>
-              <div className="font-mono text-xs text-dim tabular-nums">
-                {hidden ? MASK : fmtUnits(s.balances[a])} {a} · {usd(s.prices[a])}
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-mono tabular-nums">{hidden ? MASK : usd(s.balances[a] * s.prices[a])}</div>
-              <div className="ml-auto mt-1 flex w-20 items-center gap-1.5">
-                <div className="h-1 flex-1 rounded bg-panel-2">
-                  <div className="h-1 rounded bg-accent" style={{ width: `${hidden ? 0 : Math.min(100, alloc[a])}%` }} />
-                </div>
-                <span className="w-8 text-right font-mono text-[10px] tabular-nums text-faint">{hidden ? "—" : `${alloc[a].toFixed(0)}%`}</span>
-              </div>
-            </div>
-          </li>
+          <HoldingRow key={a} asset={a} amount={s.balances[a]} price={s.prices[a]} pct={alloc[a]} hidden={hidden} />
         ))}
       </ul>
       <p className="mt-2 text-xs text-faint">

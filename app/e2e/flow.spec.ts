@@ -42,6 +42,9 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   await expect(page.getByText("executed").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("receipt-list")).toContainText("simulated", { timeout: 20_000 });
   await page.getByTestId("account-button").click();
+  // This run is mainnet (NEXT_PUBLIC_NEAR_NETWORK unset), so the drawer shows the agent's sealed
+  // snapshot and all four assets. On testnet it shows "wallet-holdings" instead: the user's own
+  // on-chain balance, NEAR and USDC only.
   await expect(page.getByTestId("balance-card")).toContainText("SOL");
 
   // Server side: the database and logs never saw the thesis, the name, or any decision.
@@ -59,7 +62,7 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   }
 });
 
-test("account sidebar opens from the header, with holdings, trading access and a hide toggle", async ({ page }) => {
+test("account sidebar opens from the header, with holdings, the trading account and a hide toggle", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Connect wallet" }).first().click();
   const account = page.getByTestId("account-button");
@@ -70,8 +73,30 @@ test("account sidebar opens from the header, with holdings, trading access and a
   const drawer = page.getByRole("dialog", { name: "Account" });
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole("tab", { name: "wallet" })).toHaveAttribute("aria-selected", "true");
-  await expect(drawer.getByText("Trading access")).toBeVisible();
+  // Titled "Agent trading account" on testnet, where the agent trades an account the user funds, and
+  // "Trading access" on mainnet, where it signs intents on the user's own account.
+  await expect(drawer.getByText(/Agent trading account|Trading access/)).toBeVisible();
   await expect(drawer.getByText(accountId)).toBeVisible();
+
+  // The left edge drags to resize, between the default width and 45% of the window.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const handle = drawer.getByRole("separator", { name: "Resize Account panel" });
+  const drawerWidth = () => drawer.evaluate((d) => (d as HTMLElement).offsetWidth);
+  const dragTo = async (x: number) => {
+    await handle.hover();
+    await page.mouse.down();
+    await page.mouse.move(x, 450, { steps: 5 });
+    await page.mouse.up();
+  };
+  await expect.poll(drawerWidth).toBe(448);
+  await dragTo(100);
+  await expect.poll(drawerWidth).toBe(720);
+  await page.screenshot({ path: test.info().outputPath("drawer-wide.png") });
+  await dragTo(1500);
+  await expect.poll(drawerWidth).toBe(448);
+  await expect(drawer).toBeVisible();
+  await handle.press("ArrowLeft");
+  await expect.poll(drawerWidth).toBe(480);
 
   // Hide masks the account id, and survives a reload.
   await drawer.getByRole("button", { name: "Hide balances" }).click();

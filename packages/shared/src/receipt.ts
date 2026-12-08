@@ -69,6 +69,8 @@ export const ReceiptStatus = z.enum([
   "submitted", // intent signed and handed to the solver network
   "failed", // execution was attempted and failed
   "paused_drawdown", // daily drawdown limit hit: agent paused
+  "paused_idle", // held pauseAfterConsecutiveHolds times in a row: agent stood down
+  "paused_complete", // maxLifetimeTrades reached: agent paused
   "llm_invalid", // model output didn't parse: held
   "error", // something else failed: held
 ]);
@@ -98,6 +100,16 @@ export const ExecutionReceipt = z.object({
   portfolioValueUsd: z.number(),
   note: z.string().max(500).nullable(),
   attestation: AttestationRef,
+  /**
+   * The agent state checkpoint's sequence number after this tick. The browser keeps the highest
+   * it has seen and sends it back in its memory digest, so the enclave can detect a stale
+   * (rolled-back) checkpoint. Optional so older receipts still open.
+   */
+  stateSeq: z.number().int().min(0).optional(),
+  /** The checkpoint lineage stateSeq belongs to (see StrategyState.epoch in the agent). */
+  stateEpoch: z.string().max(36).optional(),
+  /** True when this receipt's trade moved balances and entered the agent's trade memory. */
+  tradeRecorded: z.boolean().optional(),
 });
 export type ExecutionReceipt = z.infer<typeof ExecutionReceipt>;
 

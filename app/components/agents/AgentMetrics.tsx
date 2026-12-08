@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { api } from "@/lib/client/api";
 import { type OpenedStrategy, useApprovals, useReceipts, useSnapshot } from "@/lib/client/hooks";
+import { forgetStrategy } from "@/lib/client/memory";
+import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Pill, ago, cx, usd } from "../ui";
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: "good" | "bad" }) {
@@ -40,6 +42,36 @@ function FinancialStats({ id }: { id: string }) {
   );
 }
 
+const PAUSE_REASON: Record<string, string> = {
+  idle: "Stood down: it held too many times in a row. Resume when you want it to look again.",
+  complete: "Complete: it reached its Max trades limit. Raise the limit before resuming, or it pauses again.",
+  drawdown: "Paused by the daily drawdown limit.",
+};
+
+/** Why the agent paused itself, or the model's advice to pause. Read from sealed data in this browser. */
+function PauseNote({ id, status, onPause }: { id: string; status: string; onPause: () => void }) {
+  const { data: receipts } = useReceipts();
+  const { data: snap } = useSnapshot();
+  const reason = snap?.snapshot?.strategies.find((s) => s.id === id)?.pausedReason ?? null;
+  if (status !== "active") {
+    return reason && PAUSE_REASON[reason] ? <p className="mb-3 text-sm text-warn">{PAUSE_REASON[reason]}</p> : null;
+  }
+  // The newest model decision only: an older suggestion the model has since dropped is stale.
+  const latest = (receipts ?? []).filter((r) => r.strategyId === id && r.decision).sort((a, b) => b.at - a.at)[0];
+  const suggestion = latest?.decision?.suggestPause?.reason;
+  if (!suggestion) return null;
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-3 rounded-sm border border-line bg-panel-2/60 px-3 py-2 text-sm">
+      <span className="flex-1">
+        <span className="text-warn">The agent suggests pausing:</span> {suggestion}
+      </span>
+      <Button variant="ghost" onClick={onPause}>
+        Pause
+      </Button>
+    </div>
+  );
+}
+
 function PlaceholderStats({ type }: { type: AgentType }) {
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -54,6 +86,7 @@ function PlaceholderStats({ type }: { type: AgentType }) {
 export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
   const type = agent.payload?.agentType ?? "financial";
   const router = useRouter();
+  const { accountId } = useApp();
   const { data: approvals } = useApprovals();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState(agent.status);
@@ -71,6 +104,8 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
 
   return (
     <Card
+      id="metrics"
+      collapsible
       title="Your agent · metrics"
       action={
         <div className="flex flex-wrap items-center gap-2">
@@ -85,6 +120,7 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
       }
     >
       <ErrorNote error={error} />
+      <PauseNote id={agent.id} status={status} onPause={() => void act(() => api.setStrategyStatus(agent.id, "paused"), () => setStatus("paused"))} />
       {type === "financial" ? <FinancialStats id={agent.id} /> : <PlaceholderStats type={type} />}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-dashed border-line pt-3">
         {status === "active" ? (
@@ -99,10 +135,17 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
         <Button
           variant="danger"
           onClick={() => {
-            if (confirm("Retire this agent and delete all its receipts?")) void act(() => api.deleteStrategy(agent.id), () => router.push("/agents/mine"));
+            if (confirm("Terminate this agent and delete all its receipts and memory?"))
+              void act(
+                async () => {
+                  await api.deleteStrategy(agent.id);
+                  if (accountId) await forgetStrategy(accountId, agent.id, { deleted: true }).catch(() => {});
+                },
+                () => router.push("/agents/mine"),
+              );
           }}
         >
-          Retire
+          Terminate
         </Button>
       </div>
     </Card>

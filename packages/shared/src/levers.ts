@@ -63,6 +63,12 @@ const LeversShape = z.object({
   allowedAssets: z.array(Asset).min(2).refine((a) => new Set(a).size === a.length, "duplicate asset"),
   signals: SignalToggles,
   evalIntervalMin: z.number().int().min(1).max(24 * 60),
+  // Idle and completion controls, not risk ceilings: presets neither govern nor clamp them.
+  // Both are defaulted or optional, so strategies sealed before they existed still parse.
+  /** Stand down after this many holds in a row. 0 = never stand down. */
+  pauseAfterConsecutiveHolds: z.number().int().min(0).max(10_000).default(15),
+  /** Hard limit on trades this strategy may ever execute. Absent = unlimited. Enforced in guardrails. */
+  maxLifetimeTrades: z.number().int().min(1).max(10_000).optional(),
 });
 
 /** Every way these levers loosen their preset. Empty means they're within it. */
@@ -103,6 +109,7 @@ export function defaultLevers(preset: RiskPreset = "conservative"): Levers {
     allowedAssets: [...TESTNET_ASSETS],
     signals: { fearGreed: true, funding: false },
     evalIntervalMin: 15,
+    pauseAfterConsecutiveHolds: 15,
   };
 }
 

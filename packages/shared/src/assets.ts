@@ -84,8 +84,35 @@ export const TESTNET_TOKENS: Record<TestnetAsset, TestnetToken> = {
   USDC: { tokenId: "usdc.itachicara.testnet", decimals: 24 },
 };
 
+/**
+ * Native NEAR the agent always leaves unwrapped on its trading account, for gas. The agent
+ * subtracts it from the NEAR balance it reports, so the model can never propose spending it; the
+ * browser shows the full on-chain balance and names this as the part held back. Both sides read
+ * it here so the two can never drift apart.
+ */
+export const TESTNET_GAS_RESERVE_NEAR = 0.5;
+
 /** Rhea testnet V1 AMM pool holding usdc.itachicara.testnet / wrap.testnet. */
 export const TESTNET_REF_POOL_ID = 1103;
+
+/** The swap message Rhea's V1 AMM expects inside ft_transfer_call. Used by the agent and the browser. */
+export function buildSwapMsg(args: { poolId: number; tokenIn: string; tokenOut: string; amountIn: string; minAmountOut: string }): string {
+  return JSON.stringify({
+    force: 0,
+    actions: [
+      {
+        pool_id: args.poolId,
+        token_in: args.tokenIn,
+        token_out: args.tokenOut,
+        // amount_in is required. Rhea's SDK always emits it, and omitting it makes the
+        // contract treat the transfer as a deposit and refund it — a silent no-op that looks
+        // like a successful trade.
+        amount_in: args.amountIn,
+        min_amount_out: args.minAmountOut,
+      },
+    ],
+  });
+}
 
 export function isTestnetAsset(a: Asset): a is TestnetAsset {
   return (TESTNET_ASSETS as readonly Asset[]).includes(a);

@@ -2,6 +2,8 @@
 import { Asset } from "@shade/shared";
 import { z } from "zod";
 
+const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
+
 const Position = z.object({ units: z.number().min(0), costUsd: z.number().min(0) });
 
 /** A swap this agent actually executed (moved balances), not one it only proposed or simulated. */
@@ -10,14 +12,54 @@ export type Trade = z.infer<typeof Trade>;
 
 /** How many executed trades the state keeps. Enough for "N swaps max" or "alternate" theses. */
 export const TRADE_HISTORY_LIMIT = 20;
+/** How many non-executed outcomes (blocked, rejected, ...) the state keeps. */
+export const OUTCOME_HISTORY_LIMIT = 10;
+/** How many of the model's carry-over notes the state keeps. */
+export const NOTE_HISTORY_LIMIT = 5;
 
+/**
+ * An evaluation or approval that did not move balances. The model sees these so it stops
+ * re-proposing a trade the guardrails just refused, or that the user just rejected.
+ */
+const Outcome = z.object({
+  at: z.number(),
+  kind: z.enum(["blocked", "rejected", "expired", "llm_invalid", "failed"]),
+  fromAsset: Asset.nullable(),
+  toAsset: Asset.nullable(),
+  amountUsd: z.number().nullable(),
+  /** A short code: the first guardrail rule violated, or why the trade didn't happen. */
+  reason: z.string().max(40),
+});
+export type Outcome = z.infer<typeof Outcome>;
+
+const Note = z.object({ at: z.number(), text: z.string().max(280) });
+export type Note = z.infer<typeof Note>;
+
+// The agent's short-term memory: one checkpoint per strategy (the strategy is the "thread"),
+// sealed under the enclave's state key and overwritten in place, so the server never holds a
+// growing history. Long-term memory lives in the user's browser (packages/shared/src/memory.ts).
+// Every field added after v1 is defaulted, so older sealed state still opens.
 export const StrategyState = z.object({
   v: z.literal(1),
+  /**
+   * Checkpoint sequence number, bumped on every write. Receipts carry it to the browser, whose
+   * memory digest sends the highest seen back, so a stale (rolled-back) checkpoint is detected.
+   */
+  seq: z.number().int().min(0).default(0),
+  /**
+   * Identifies this checkpoint lineage. A fresh state (a new strategy, or an edit, which resets
+   * state) starts a new epoch, so seq comparisons only ever happen within one lineage. Empty in
+   * state sealed before epochs existed; the loop assigns one.
+   */
+  epoch: z.string().max(36).default(""),
   /** UTC day (YYYY-MM-DD) that dayStartValueUsd belongs to. */
   day: z.string().nullable(),
   dayStartValueUsd: z.number().nullable(),
-  /** Set when the agent paused the strategy itself (drawdown). Cleared when the user resumes. */
-  pausedReason: z.enum(["drawdown"]).nullable(),
+  /**
+   * Set when the agent paused the strategy itself: drawdown, idle (held too many times in a row)
+   * or complete (lifetime trade limit reached). Cleared when the user resumes.
+   */
+  pausedReason: z.enum(["drawdown", "complete", "idle"]).nullable(),
   lastEvalAt: z.number().nullable(),
   /** Cost basis of positions the agent opened, for take-profit / stop-loss. */
   positions: z.object({ NEAR: Position.optional(), ETH: Position.optional(), SOL: Position.optional(), USDC: Position.optional() }),
@@ -27,11 +69,42 @@ export const StrategyState = z.object({
    * before this field existed still opens.
    */
   trades: z.array(Trade).max(TRADE_HISTORY_LIMIT).default([]),
+  /** Every executed trade ever, not capped like `trades`. Authoritative for "at most N trades". */
+  lifetimeTrades: z.number().int().min(0).default(0),
+  /** Recent evaluations that did not execute, oldest first. */
+  outcomes: z.array(Outcome).max(OUTCOME_HISTORY_LIMIT).default([]),
+  /** The model's own carry-over notes, oldest first. */
+  notes: z.array(Note).max(NOTE_HISTORY_LIMIT).default([]),
+  /** Model evaluations in a row that held. Drives backoff and the idle stand-down. */
+  consecutiveHolds: z.number().int().min(0).default(0),
+  /** Prices at the last model evaluation, for the material-move check. */
+  lastEvalPrices: Amounts.nullable().default(null),
+  /** Hash of the last model evaluation's balances and signal values, for the free pre-check. */
+  lastEvalFingerprint: z.string().max(64).nullable().default(null),
+  /** When the model last actually ran (lastEvalAt also advances on a skipped evaluation). */
+  lastModelAt: z.number().nullable().default(null),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
 export function freshState(): StrategyState {
-  return { v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {}, trades: [] };
+  return {
+    v: 1,
+    seq: 0,
+    epoch: crypto.randomUUID(),
+    day: null,
+    dayStartValueUsd: null,
+    pausedReason: null,
+    lastEvalAt: null,
+    positions: {},
+    trades: [],
+    lifetimeTrades: 0,
+    outcomes: [],
+    notes: [],
+    consecutiveHolds: 0,
+    lastEvalPrices: null,
+    lastEvalFingerprint: null,
+    lastModelAt: null,
+  };
 }
 
 export const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);

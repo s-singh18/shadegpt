@@ -7,4 +7,7 @@ export * from "./levers";
 export * from "./nep413";
 export * from "./receipt";
 export * from "./strategy";
+export * from "./trading";
+export * from "./recovery";
 export * from "./internal";
+export * from "./memory";

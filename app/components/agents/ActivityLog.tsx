@@ -1,110 +1,231 @@
 "use client";
 // One agent's private trade log: every evaluation, decrypted here. Each receipt carries the enclave
 // measurement, the quote hash, and the model's signature when NEAR AI returned one.
-import type { ReceiptStatus } from "@shade/shared";
+//
+// Most evaluations hold, so a flat list buries the trades. The log filters by outcome, pages, and
+// folds a run of consecutive holds into a single expandable row.
+import { useMemo, useState } from "react";
+import type { ArchivedReceipt } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
-import { Card, Mono, Pill, ago, fmtUnits, usd } from "../ui";
+import { NEAR_NETWORK } from "@/lib/client/wallet";
+import { explorerTxUrl } from "@/lib/client/testnetSetup";
+import { Card, FilterGroup, InfoTip, Mono, Pager, Pill, ago, fmtUnits, usePaged, usd } from "../ui";
+import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
-const TONE: Record<ReceiptStatus, "good" | "bad" | "warn" | "dim" | "accent"> = {
-  hold: "dim",
-  blocked: "bad",
-  pending_approval: "accent",
-  rejected: "dim",
-  expired: "dim",
-  simulated: "good",
-  submitted: "good",
-  failed: "bad",
-  paused_drawdown: "warn",
-  llm_invalid: "warn",
-  error: "warn",
-};
+const PER_PAGE = 25;
+/** Below this, a run of holds is cheaper to read as individual rows than as a fold. */
+const RUN_MIN = 3;
+
+type Row = { kind: "one"; r: ArchivedReceipt } | { kind: "run"; items: ArchivedReceipt[] };
+
+/** Folds adjacent holds into runs. `collapse` is off when the user asked to see holds. */
+function toRows(receipts: ArchivedReceipt[], collapse: boolean): Row[] {
+  if (!collapse) return receipts.map((r) => ({ kind: "one", r }));
+  const rows: Row[] = [];
+  for (let i = 0; i < receipts.length; ) {
+    if (receipts[i]!.status !== "hold") {
+      rows.push({ kind: "one", r: receipts[i]! });
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < receipts.length && receipts[j]!.status === "hold") j++;
+    const items = receipts.slice(i, j);
+    if (items.length >= RUN_MIN) rows.push({ kind: "run", items });
+    else for (const r of items) rows.push({ kind: "one", r });
+    i = j;
+  }
+  return rows;
+}
+
+/** The first clause of the model's reasoning, so a collapsed run is scannable once expanded. */
+function gist(text: string): string {
+  const clause = text.split(/(?<=[.;])\s|\s[-–—]\s/)[0]!.trim();
+  return clause.length > 90 ? `${clause.slice(0, 89)}…` : clause;
+}
 
 export function ActivityLog({ strategyId }: { strategyId: string }) {
   const { data: all } = useReceipts();
-  const data = all?.filter((r) => r.strategyId === strategyId);
+  const [bucket, setBucket] = useState<Bucket>("all");
+
+  const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId), [all, strategyId]);
+  // Counts come from the whole strategy's history, so they don't shift as you page.
+  const counts = useMemo(() => {
+    const base = Object.fromEntries(BUCKETS.map((b) => [b.value, 0])) as Record<Bucket, number>;
+    for (const r of mine ?? []) {
+      base.all++;
+      for (const b of BUCKETS) if (b.value !== "all" && inBucket(r.status, b.value)) base[b.value]++;
+    }
+    return base;
+  }, [mine]);
+
+  const rows = useMemo(() => toRows((mine ?? []).filter((r) => inBucket(r.status, bucket)), bucket !== "holds"), [mine, bucket]);
+  const { slice, pagerProps, setPage } = usePaged(rows, PER_PAGE);
 
   return (
-    <Card title="Encrypted activity log">
-      {!data ? (
+    <Card
+      id="activity"
+      collapsible
+      title="Encrypted activity log"
+      titleAside={
+        <InfoTip label="What these entries are">
+          <span className="block">
+            One line per <strong className="text-text">evaluation</strong>, not per trade. A <strong className="text-text">hold</strong> means the agent ran:
+            it priced your portfolio, checked your limits, gathered signals and asked the model, and was told not to trade. Holding is the normal
+            outcome.
+          </span>
+          <span className="block">
+            Every line is a sealed receipt, attested by the enclave that produced it, and decrypted here in your browser. Nothing in it reached the
+            server in the clear.
+          </span>
+          <span className="block">
+            How often a line appears is set by the <strong className="text-text">Evaluate every</strong> lever in{" "}
+            <a href="#strategy" className="text-accent underline">
+              Strategy
+            </a>
+            . Each one costs a model call, so a long interval means a shorter log.
+          </span>
+        </InfoTip>
+      }
+    >
+      {!mine ? (
         <p className="text-sm text-dim">Loading…</p>
-      ) : data.length === 0 ? (
+      ) : mine.length === 0 ? (
         <p className="text-sm text-dim">No activity yet. The agent evaluates on a shared schedule.</p>
       ) : (
-        <ul className="divide-y divide-line" data-testid="receipt-list">
-          {data.map((r) => (
-            <li key={r.id} className="py-3 text-sm">
-              <details>
-                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
-                  <Pill tone={TONE[r.status]}>{r.status.replace("_", " ")}</Pill>
-                  {r.proposal ? (
-                    <span>
-                      {usd(r.proposal.amountUsd)} {r.proposal.fromAsset} → {r.proposal.toAsset}
-                      {r.proposal.source !== "llm" && <span className="text-faint"> ({r.proposal.source.replace("_", " ")})</span>}
-                    </span>
-                  ) : r.decision ? (
-                    <span className="text-dim">{r.decision.action === "HOLD" ? "Hold" : `${r.decision.fromAsset} → ${r.decision.toAsset}`}</span>
-                  ) : null}
-                  <span className="ml-auto text-xs text-faint">{ago(r.at)}</span>
-                </summary>
-                <div className="mt-3 space-y-2 rounded-sm border border-line bg-panel-2/50 p-3">
-                  {r.decision?.reasoning && <p className="text-dim">“{r.decision.reasoning}”</p>}
-                  {r.decision && r.decision.thesisConditionsMet.length > 0 && <p className="text-xs text-faint">Conditions met: {r.decision.thesisConditionsMet.join("; ")}</p>}
-                  {r.note && <p className="text-xs">{r.note}</p>}
-                  {r.guardrail && !r.guardrail.ok && (
-                    <ul className="text-xs text-bad">
-                      {r.guardrail.violations.map((v, i) => (
-                        <li key={i}>✗ {v.message}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {r.quote && (
-                    <p className="text-xs text-faint">
-                      Quote ({r.quote.provider}): {usd(r.quote.amountInUsd)} → {usd(r.quote.amountOutUsd)} · impact {r.quote.priceImpactBps.toFixed(0)} bps · tolerance{" "}
-                      {r.quote.slippageToleranceBps} bps
-                    </p>
-                  )}
-                  {r.signals.length > 0 && (
-                    <p className="text-xs text-faint">
-                      Signals:{" "}
-                      {r.signals.map((s) => `${s.source}${s.ok ? ` ${Object.entries(s.values).map(([k, v]) => `${k}=${typeof v === "number" ? fmtUnits(v) : v}`).join(", ")}` : " unavailable"}`).join(" · ")}
-                    </p>
-                  )}
-                  <div className="grid gap-1 border-t border-line pt-2 text-xs">
-                    <div>
-                      <span className="text-faint">Enclave ({r.attestation.mode}) measurement </span>
-                      <Mono>{r.attestation.measurementHash.slice(0, 32)}…</Mono>
-                    </div>
-                    <div>
-                      <span className="text-faint">Attestation quote hash </span>
-                      <Mono>{r.attestationHash.slice(0, 32)}…</Mono>
-                    </div>
-                    {r.attestation.llm && (
-                      <div>
-                        <span className="text-faint">Model </span>
-                        <Mono>{r.attestation.llm.modelId}</Mono>
-                        {r.attestation.llm.signature ? (
-                          <>
-                            <span className="text-faint"> · signed by </span>
-                            <Mono>{r.attestation.llm.signingAddress}</Mono>
-                          </>
-                        ) : (
-                          <span className="text-faint"> · no inference signature</span>
-                        )}
-                      </div>
-                    )}
-                    {r.intentHash && (
-                      <div>
-                        <span className="text-faint">Intent </span>
-                        <Mono>{r.intentHash}</Mono>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </details>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="mb-3">
+            <FilterGroup
+              label="Filter by outcome"
+              value={bucket}
+              onChange={(v) => {
+                setBucket(v);
+                setPage(0);
+              }}
+              options={BUCKETS.map((b) => ({ value: b.value, label: b.label, count: counts[b.value], tone: b.tone }))}
+            />
+          </div>
+          {rows.length === 0 ? (
+            <p className="text-sm text-dim">Nothing in this view.</p>
+          ) : (
+            <ul className="divide-y divide-line" data-testid="receipt-list">
+              {slice.map((row) =>
+                row.kind === "one" ? (
+                  <li key={row.r.id} className="py-3 text-sm">
+                    <ReceiptRow r={row.r} />
+                  </li>
+                ) : (
+                  <li key={row.items[0]!.id} className="py-3 text-sm">
+                    <details>
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
+                        <Pill tone="dim">hold</Pill>
+                        <span className="text-dim">{row.items.length} consecutive holds</span>
+                        <span className="ml-auto text-xs text-faint">
+                          {ago(row.items[row.items.length - 1]!.at)} → {ago(row.items[0]!.at)}
+                        </span>
+                      </summary>
+                      <ul className="mt-2 divide-y divide-line border-l border-line pl-3">
+                        {row.items.map((r) => (
+                          <li key={r.id} className="py-2">
+                            <ReceiptRow r={r} />
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+          <Pager {...pagerProps} noun={bucket === "all" ? "entries" : BUCKETS.find((b) => b.value === bucket)!.label.toLowerCase()} />
+        </>
       )}
     </Card>
+  );
+}
+
+function ReceiptRow({ r }: { r: ArchivedReceipt }) {
+  return (
+    <details>
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
+        <Pill tone={TONE[r.status]}>{r.status.replace("_", " ")}</Pill>
+        {r.proposal ? (
+          <span>
+            {usd(r.proposal.amountUsd)} {r.proposal.fromAsset} → {r.proposal.toAsset}
+            {r.proposal.source !== "llm" && <span className="text-faint"> ({r.proposal.source.replace("_", " ")})</span>}
+          </span>
+        ) : r.decision ? (
+          <span className="text-dim">
+            {r.decision.action === "HOLD"
+              ? r.decision.reasoning
+                ? gist(r.decision.reasoning)
+                : "Hold"
+              : `${r.decision.fromAsset} → ${r.decision.toAsset}`}
+          </span>
+        ) : null}
+        <span className="ml-auto text-xs text-faint">{ago(r.at)}</span>
+      </summary>
+      <div className="mt-3 space-y-2 rounded-sm border border-line bg-panel-2/50 p-3">
+        {r.decision?.reasoning && <p className="text-dim">“{r.decision.reasoning}”</p>}
+        {r.decision && r.decision.thesisConditionsMet.length > 0 && <p className="text-xs text-faint">Conditions met: {r.decision.thesisConditionsMet.join("; ")}</p>}
+        {r.note && <p className="text-xs">{r.note}</p>}
+        {r.guardrail && !r.guardrail.ok && (
+          <ul className="text-xs text-bad">
+            {r.guardrail.violations.map((v, i) => (
+              <li key={i}>✗ {v.message}</li>
+            ))}
+          </ul>
+        )}
+        {r.quote && (
+          <p className="text-xs text-faint">
+            Quote ({r.quote.provider}): {usd(r.quote.amountInUsd)} → {usd(r.quote.amountOutUsd)} · impact {r.quote.priceImpactBps.toFixed(0)} bps · tolerance{" "}
+            {r.quote.slippageToleranceBps} bps
+          </p>
+        )}
+        {r.signals.length > 0 && (
+          <p className="text-xs text-faint">
+            Signals:{" "}
+            {r.signals.map((s) => `${s.source}${s.ok ? ` ${Object.entries(s.values).map(([k, v]) => `${k}=${typeof v === "number" ? fmtUnits(v) : v}`).join(", ")}` : " unavailable"}`).join(" · ")}
+          </p>
+        )}
+        <div className="grid gap-1 border-t border-line pt-2 text-xs">
+          <div>
+            <span className="text-faint">Enclave ({r.attestation.mode}) measurement </span>
+            <Mono>{r.attestation.measurementHash.slice(0, 32)}…</Mono>
+          </div>
+          <div>
+            <span className="text-faint">Attestation quote hash </span>
+            <Mono>{r.attestationHash.slice(0, 32)}…</Mono>
+          </div>
+          {r.attestation.llm && (
+            <div>
+              <span className="text-faint">Model </span>
+              <Mono>{r.attestation.llm.modelId}</Mono>
+              {r.attestation.llm.signature ? (
+                <>
+                  <span className="text-faint"> · signed by </span>
+                  <Mono>{r.attestation.llm.signingAddress}</Mono>
+                </>
+              ) : (
+                <span className="text-faint"> · no inference signature</span>
+              )}
+            </div>
+          )}
+          {r.intentHash && (
+            <div>
+              <span className="text-faint">Intent </span>
+              {/* On testnet this is a real transaction hash, so it links. On mainnet it is an Intents hash. */}
+              {NEAR_NETWORK === "testnet" ? (
+                <a href={explorerTxUrl(r.intentHash)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+                  <Mono>{r.intentHash}</Mono>
+                </a>
+              ) : (
+                <Mono>{r.intentHash}</Mono>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </details>
   );
 }

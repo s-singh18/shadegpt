@@ -23,6 +23,11 @@ export interface AgentConfig {
   market: "mock" | "live" | "testnet";
   oneClick: { baseUrl: string; jwt: string | null };
   nearRpcUrl: string;
+  /**
+   * Independent endpoints that must all agree before the agent adds a key to a trading account
+   * or trades from one (see fullAccessKeysQuorum). At least two, distinct.
+   */
+  nearRpcCheckUrls: string[];
   intentsContract: string;
   solverRelayUrl: string;
   /** Rhea Finance (ex-Ref) exchange contract, used only when market === "testnet". */
@@ -75,6 +80,36 @@ function isTestnetRpc(url: string): boolean {
   return /(^|[.-])test(net)?([.-]|$)/.test(host);
 }
 
+/**
+ * Second-opinion testnet RPCs from different operators, so the key checks never rest on one
+ * provider's word. The first that is not NEAR_RPC_URL's own host is used.
+ */
+// dRPC first: when NEAR_RPC_URL is any FastNEAR host, the second opinion must not be FastNEAR too.
+const DEFAULT_TESTNET_CHECK_RPCS = ["https://near-testnet.drpc.org", "https://test.rpc.fastnear.com"];
+
+function rpcCheckUrls(env: NodeJS.ProcessEnv, cfg: AgentConfig): string[] {
+  const listed = (env.NEAR_RPC_CHECK_URLS ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const strip = (u: string) => u.replace(/\/$/, "");
+  const host = (u: string) => {
+    try {
+      return new URL(u).hostname;
+    } catch {
+      return u;
+    }
+  };
+  const second = DEFAULT_TESTNET_CHECK_RPCS.find((u) => host(u) !== host(cfg.nearRpcUrl));
+  const urls = [...new Set((listed.length ? listed : [cfg.nearRpcUrl, ...(cfg.market === "testnet" && second ? [second] : [])]).map(strip))];
+  if (cfg.market === "testnet") {
+    if (urls.length < 2) throw new Error("MARKET=testnet needs at least two distinct NEAR_RPC_CHECK_URLS");
+    const bad = urls.find((u) => !isTestnetRpc(u));
+    if (bad) throw new Error(`NEAR_RPC_CHECK_URLS must all be testnet endpoints (got "${bad}")`);
+  }
+  return urls;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   const production = env.NODE_ENV === "production";
   const cfg: AgentConfig = {
@@ -107,6 +142,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
     nearRpcUrl: env.NEAR_RPC_URL || "https://rpc.mainnet.near.org",
+    nearRpcCheckUrls: [],
     intentsContract: env.INTENTS_CONTRACT || "intents.near",
     solverRelayUrl: env.SOLVER_RELAY_URL || "https://solver-relay-v2.chaindefuser.com/rpc",
     refContract: env.REF_CONTRACT || "ref-finance-101.testnet",
@@ -134,5 +170,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
   }
+  cfg.nearRpcCheckUrls = rpcCheckUrls(env, cfg);
   return cfg;
 }

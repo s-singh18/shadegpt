@@ -1,10 +1,19 @@
 "use client";
 // App-wide state: the wallet and session, the user's receipt key, and the enclave's verified
 // attestation. Every screen that seals or opens data gets its keys from here.
-import { type AgentFunctionKeyStatement, type AgentKeyStatement, type AttestationReport, type AttestationVerdict, fromB64, verifyAgentFunctionKeyStatement, verifyAgentKeyStatement } from "@shade/shared";
+import {
+  type AgentFunctionKeyStatement,
+  type AgentKeyStatement,
+  type AgentTradingKeyStatement,
+  type AttestationReport,
+  type AttestationVerdict,
+  fromB64,
+  verifyAgentFunctionKeyStatement,
+  verifyAgentKeyStatement,
+} from "@shade/shared";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client/api";
-import { verifyEnclave } from "@/lib/client/enclave";
+import { acceptTradingKey, verifyEnclave } from "@/lib/client/enclave";
 import { type ReceiptKey, receiptKey } from "@/lib/client/keystore";
 import { DEV_WALLET, type Wallet, connectSelector, devWallet, restoreSelector } from "@/lib/client/wallet";
 
@@ -16,11 +25,23 @@ export interface EnclaveState {
   agentKey: AgentKeyStatement | null;
   agentKeyValid: boolean;
   /**
-   * Testnet mode: the enclave's scoped per-contract keys, filtered to those whose enclave
+   * Legacy: the enclave's scoped per-contract keys, filtered to those whose enclave
    * signature verifies over (account, receiver, key). An unverified one is dropped rather than
    * shown, so our own server cannot slip in a key of its own for the user to register.
    */
   agentFunctionKeys: AgentFunctionKeyStatement[];
+  /**
+   * Testnet mode: the enclave's FULL-ACCESS key, whose implicit account is this account's trading
+   * account, or null unless the report attested AND the statement verifies over
+   * (account, trading account, key). See acceptTradingKey.
+   *
+   * Null is load-bearing. The setup UI funds whatever account this names, so it must refuse
+   * without a verified statement — otherwise our own server could name an account of its own
+   * and be handed the balance.
+   */
+  agentTradingKey: AgentTradingKeyStatement | null;
+  /** The enclave key the user's recovery authorization is sealed to; null when there is none. */
+  recoveryAuthKid: string | null;
 }
 
 interface AppState {
@@ -60,6 +81,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [enclave, setEnclave] = useState<EnclaveState | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const walletAccountId = wallet?.accountId ?? null;
 
   const refreshEnclave = useCallback(async () => {
     try {
@@ -73,11 +95,21 @@ export function Providers({ children }: { children: ReactNode }) {
       const agentFunctionKeys = accountId
         ? (e.agentFunctionKeys ?? []).filter((k) => verifyAgentFunctionKeyStatement(k, e.report!.identityPubKey, accountId))
         : [];
-      setEnclave({ report: e.report, verdict, updatedAt: e.updatedAt, agentKey: e.agentKey, agentKeyValid, agentFunctionKeys });
+      const agentTradingKey = acceptTradingKey(e.agentTradingKey, e.report, verdict, accountId, walletAccountId);
+      setEnclave({
+        report: e.report,
+        verdict,
+        updatedAt: e.updatedAt,
+        agentKey: e.agentKey,
+        agentKeyValid,
+        agentFunctionKeys,
+        agentTradingKey,
+        recoveryAuthKid: e.recoveryAuthKid ?? null,
+      });
     } catch {
       // keep the last verdict; the badge shows its age
     }
-  }, [accountId]);
+  }, [accountId, walletAccountId]);
 
   // Restore session + wallet on load.
   useEffect(() => {
@@ -156,23 +188,30 @@ export function Providers({ children }: { children: ReactNode }) {
   }, [wallet, accountId]);
 
   const enclaveOk = !!enclave?.verdict.ok;
-  const enclavePubKey = useMemo(() => (enclave && enclaveOk ? fromB64(enclave.report.enclavePubKey) : null), [enclave, enclaveOk]);
+  // Keyed on the key's string, not the enclave object: refreshEnclave builds a new object every
+  // poll, and a new Uint8Array each time would restart every polling hook that depends on it.
+  const pubKeyB64 = enclave && enclaveOk ? enclave.report.enclavePubKey : null;
+  const enclavePubKey = useMemo(() => (pubKeyB64 ? fromB64(pubKeyB64) : null), [pubKeyB64]);
 
-  const value: AppState = {
-    ready,
-    accountId,
-    wallet,
-    deposits,
-    receiptKey: rk,
-    enclave,
-    enclaveOk,
-    enclavePubKey,
-    connecting,
-    error,
-    connect,
-    disconnect,
-    refreshEnclave,
-    requireWallet,
-  };
+  // Memoized so consumers (the home page included) only re-render when something they read changes.
+  const value = useMemo<AppState>(
+    () => ({
+      ready,
+      accountId,
+      wallet,
+      deposits,
+      receiptKey: rk,
+      enclave,
+      enclaveOk,
+      enclavePubKey,
+      connecting,
+      error,
+      connect,
+      disconnect,
+      refreshEnclave,
+      requireWallet,
+    }),
+    [ready, accountId, wallet, deposits, rk, enclave, enclaveOk, enclavePubKey, connecting, error, connect, disconnect, refreshEnclave, requireWallet],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -20,12 +20,13 @@ pnpm lint
 
 ## Rules
 
-1. **Keep `ROADMAP.md` current.** Whenever work is finished or the plan changes, update `ROADMAP.md` in the same change:
+1. **Keep `ROADMAP.md` current, but only for major milestones and high-level planning** — a new feature, a completed phase of work, a significant architecture or security decision, or a change to what's planned next. Whenever one of those finishes or the plan changes, update `ROADMAP.md` in the same change:
    - When you complete an item, move it to **Completed** with the completion date (YYYY-MM-DD) and the commit hash if there is one.
    - Put started but unfinished work under **In progress**, with its start date.
    - Add any follow-ups, open issues, future improvements or considerations you find under **Next up** or **Future features and improvements**.
    - Update the `_Last updated:_` date at the top.
    - Use real dates. Never guess one. Take it from the current date or from `git log`.
+   - Minor UI fixes, small tweaks, copy changes and other small, self-contained changes do not need a `ROADMAP.md` entry.
 2. **Guardrails are code, not the model.** Any trade-limit logic belongs in `packages/shared/src/guardrails.ts` and runs before signing. Reject over-limit trades. Never clamp them down.
 3. **Never let plaintext strategy data reach the server.** The server stores only account ids, sealed blobs, timestamps and statuses. Logs carry counts only.
 4. **Label sample data as sample data.** Any UI backed by mock or sample data must show a `PreviewNote` saying so until it is live.

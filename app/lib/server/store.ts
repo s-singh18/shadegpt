@@ -1,7 +1,9 @@
 // Every read and write of user data. Each user-facing query is scoped to the signed-in account.
 import {
+  MEMORY_DIGEST_MAX_BYTES,
   AgentFunctionKeyStatement,
   AgentKeyStatement,
+  AgentTradingKeyStatement,
   ApprovalSignature,
   AttestationReport,
   type ResultsBatch,
@@ -36,6 +38,12 @@ export function getAgentFunctionKeys(accountId: string): AgentFunctionKeyStateme
     .prepare("SELECT statement FROM agent_function_keys WHERE account_id = ? ORDER BY receiver_id")
     .all(accountId) as Row[];
   return rows.map((r) => AgentFunctionKeyStatement.parse(p(r.statement)));
+}
+
+/** Testnet mode: the agent's full-access key, whose implicit account is this account's trading account. */
+export function getAgentTradingKey(accountId: string): AgentTradingKeyStatement | null {
+  const r = getDb().prepare("SELECT statement FROM agent_trading_keys WHERE account_id = ?").get(accountId) as Row | undefined;
+  return r ? AgentTradingKeyStatement.parse(p(r.statement)) : null;
 }
 
 // ---- strategies --------------------------------------------------------------------------------
@@ -106,7 +114,82 @@ export function deleteStrategy(accountId: string, id: string): void {
   if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
 }
 
+/**
+ * Store the user's recovery-key authorization for their trading account, sealed to the current
+ * enclave. One per account, overwritten in place. The server can't open it; the agent re-checks
+ * the signature inside, so a blob we made up would be ignored.
+ */
+export function saveRecoveryAuth(accountId: string, envelope: SealedEnvelope): void {
+  const enclave = getEnclaveReport();
+  if (!enclave) throw new HttpError(503, "unavailable", "The agent enclave hasn't reported in yet.");
+  if (envelope.kid !== enclave.report.kid) throw new HttpError(409, "conflict", "Sealed to an outdated enclave key. Reload and try again.");
+  if (envelope.aad !== aad.recovery(accountId)) throw new HttpError(400, "bad_request", "Authorization is bound to a different account.");
+  if (envelope.ct.length > 2000) throw new HttpError(413, "too_large", "Authorization too large.");
+  getDb()
+    .prepare("INSERT INTO recovery_auths (account_id, kid, envelope, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET kid = excluded.kid, envelope = excluded.envelope, updated_at = excluded.updated_at")
+    .run(accountId, envelope.kid, j(envelope), Date.now());
+}
+
+/** The enclave key the account's recovery authorization is sealed to, so the browser can tell when to re-sign. */
+export function getRecoveryAuthKid(accountId: string): string | null {
+  const r = getDb().prepare("SELECT kid FROM recovery_auths WHERE account_id = ?").get(accountId) as Row | undefined;
+  return r ? (r.kid as string) : null;
+}
+
+/**
+ * Store the browser's long-term memory digest for a strategy, sealed to the current enclave.
+ * One blob per strategy, overwritten in place, so it never grows. The server can't read it.
+ */
+export function saveStrategyMemory(accountId: string, id: string, envelope: SealedEnvelope): void {
+  const enclave = getEnclaveReport();
+  if (!enclave) throw new HttpError(503, "unavailable", "The agent enclave hasn't reported in yet.");
+  if (envelope.kid !== enclave.report.kid) throw new HttpError(409, "conflict", "Sealed to an outdated enclave key. Reload and try again.");
+  if (envelope.aad !== aad.memory(id, accountId)) throw new HttpError(400, "bad_request", "Memory is bound to a different strategy or account.");
+  // Sealing adds a fixed overhead plus base64's 4/3 to the digest's own cap.
+  if (envelope.ct.length > Math.ceil((MEMORY_DIGEST_MAX_BYTES + 64) * 1.4)) throw new HttpError(413, "too_large", "Memory digest too large.");
+  const r = getDb().prepare("UPDATE strategies SET memory = ? WHERE id = ? AND account_id = ?").run(j(envelope), id, accountId);
+  if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
+}
+
+/**
+ * Forget everything this agent remembers: the browser's long-term digest AND the enclave's
+ * short-term checkpoint. A null `state` is what an edit leaves behind, so the agent opens a
+ * fresh one (new epoch, zero trade counters) on its next tick.
+ *
+ * `state_cleared_at` is a one-shot barrier against the tick already in flight: that tick read the
+ * old checkpoint before this call and would write it straight back. `receiveResults` refuses a
+ * state write while the barrier is set, and `agentWork` lifts it as it serves the cleared state,
+ * so the next tick's write lands normally. A tick that spans a whole serve-and-clear cycle could
+ * still slip through; the user would press Forget again.
+ */
+export function forgetStrategyMemory(accountId: string, id: string): void {
+  const r = getDb()
+    .prepare("UPDATE strategies SET memory = NULL, state = NULL, state_cleared_at = ? WHERE id = ? AND account_id = ?")
+    .run(Date.now(), id, accountId);
+  if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
+}
+
 // ---- receipts, snapshots ---------------------------------------------------------------------
+
+/** How long the server keeps a receipt after the user's browser has archived it. */
+export const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The browser archived these receipts locally. Only the caller's own rows are touched. */
+export function ackReceipts(accountId: string, ids: string[]): number {
+  if (ids.length === 0) return 0;
+  const now = Date.now();
+  return tx((db) => {
+    const stmt = db.prepare("UPDATE receipts SET acked_at = ? WHERE id = ? AND account_id = ? AND acked_at IS NULL");
+    let n = 0;
+    for (const id of ids) n += Number(stmt.run(now, id, accountId).changes);
+    return n;
+  });
+}
+
+/** Delete receipts the browser archived, once they're older than the retention window. */
+export function pruneReceipts(now = Date.now(), db = getDb()): number {
+  return Number(db.prepare("DELETE FROM receipts WHERE acked_at IS NOT NULL AND created_at < ?").run(now - RECEIPT_RETENTION_MS).changes);
+}
 
 export function listReceipts(accountId: string, limit = 50): { id: string; strategyId: string; envelope: SealedEnvelope; attestationHash: string; createdAt: number }[] {
   const rows = getDb()
@@ -163,13 +246,17 @@ function expireApprovals(): void {
 export function agentWork(): WorkResponse {
   expireApprovals();
   const db = getDb();
-  const strategies = (db.prepare("SELECT id, account_id, status, envelope, state FROM strategies").all() as Row[]).map((r) => ({
+  const strategies = (db.prepare("SELECT id, account_id, status, envelope, state, memory FROM strategies").all() as Row[]).map((r) => ({
     id: r.id as string,
     accountId: r.account_id as string,
     status: r.status as StrategyStatus,
     envelope: SealedEnvelope.parse(p(r.envelope)),
     stateEnvelope: r.state ? SymEnvelope.parse(p(r.state)) : null,
+    memoryEnvelope: r.memory ? SealedEnvelope.parse(p(r.memory)) : null,
   }));
+  // The agent has now been served the cleared state, so a checkpoint it sends back is built on
+  // that and may be stored. See forgetStrategyMemory.
+  db.prepare("UPDATE strategies SET state_cleared_at = NULL WHERE state_cleared_at IS NOT NULL").run();
   const approvals = (
     db.prepare("SELECT id, strategy_id, account_id, status, agent_envelope, signed, expires_at FROM approvals WHERE status IN ('approved','rejected')").all() as Row[]
   ).map((r) => ({
@@ -182,12 +269,17 @@ export function agentWork(): WorkResponse {
     expiresAt: r.expires_at as number,
   }));
   const pending = (db.prepare("SELECT DISTINCT strategy_id FROM approvals WHERE status = 'pending'").all() as Row[]).map((r) => r.strategy_id as string);
-  return { strategies, approvals, pendingApprovalStrategyIds: pending };
+  // Only for accounts the agent works on this tick: it activates no account without a strategy.
+  const recoveryAuths = (
+    db.prepare("SELECT account_id, envelope FROM recovery_auths WHERE account_id IN (SELECT account_id FROM strategies)").all() as Row[]
+  ).map((r) => ({ accountId: r.account_id as string, envelope: SealedEnvelope.parse(p(r.envelope)) }));
+  return { strategies, approvals, pendingApprovalStrategyIds: pending, recoveryAuths };
 }
 
-export function applyResults(b: ResultsBatch): void {
+/** Applies one agent batch. Returns how many archived receipts were pruned (a count, for logs). */
+export function applyResults(b: ResultsBatch): number {
   const now = Date.now();
-  tx((db) => {
+  return tx((db) => {
     if (b.enclave) {
       db.prepare("INSERT INTO enclave (id, report, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET report = excluded.report, updated_at = excluded.updated_at").run(
         j(b.enclave),
@@ -197,7 +289,8 @@ export function applyResults(b: ResultsBatch): void {
     const accountOf = db.prepare("SELECT account_id FROM strategies WHERE id = ?");
     const owner = (strategyId: string) => (accountOf.get(strategyId) as Row | undefined)?.account_id as string | undefined;
 
-    for (const s of b.states) db.prepare("UPDATE strategies SET state = ? WHERE id = ?").run(j(s.envelope), s.strategyId);
+    // AND state_cleared_at IS NULL: a Forget since this tick was served wins over its checkpoint.
+    for (const s of b.states) db.prepare("UPDATE strategies SET state = ? WHERE id = ? AND state_cleared_at IS NULL").run(j(s.envelope), s.strategyId);
     for (const s of b.strategyStatus) db.prepare("UPDATE strategies SET status = ?, updated_at = ? WHERE id = ?").run(s.status, now, s.id);
     for (const r of b.receipts) {
       const acct = owner(r.strategyId);
@@ -236,5 +329,11 @@ export function applyResults(b: ResultsBatch): void {
         "INSERT INTO agent_function_keys (account_id, receiver_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, receiver_id) DO UPDATE SET statement = excluded.statement, updated_at = excluded.updated_at",
       ).run(k.accountId, k.receiverId, j(k), now);
     }
+    for (const k of b.agentTradingKeys) {
+      db.prepare(
+        "INSERT INTO agent_trading_keys (account_id, trading_account_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET trading_account_id = excluded.trading_account_id, statement = excluded.statement, updated_at = excluded.updated_at",
+      ).run(k.accountId, k.tradingAccountId, j(k), now);
+    }
+    return pruneReceipts(now, db);
   });
 }

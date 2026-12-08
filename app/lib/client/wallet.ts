@@ -21,8 +21,9 @@ export interface Wallet {
   /** Call a contract method with 1 yoctoNEAR attached (as intents.near key management requires). */
   callMethod(contractId: string, methodName: string, args: object): Promise<void>;
   /**
-   * Run the testnet setup plan: scoped AddKey actions on your own account, plus a
-   * storage_deposit per token. Separate transactions because each has a different receiver_id.
+   * Run a testnet setup plan: a plain Transfer to the trading account, plus a storage_deposit per
+   * token. Separate transactions because each has a different receiver_id. Never CreateAccount or
+   * AddKey: wallets refuse those for a website, and the plan has no such actions.
    */
   runSetup(plan: SetupTransaction[]): Promise<void>;
   signOut(): Promise<void>;
@@ -75,7 +76,19 @@ async function selector(): Promise<Selector> {
       import("@near-wallet-selector/my-near-wallet"),
       import("@near-wallet-selector/meteor-wallet"),
     ]);
-    return setupWalletSelector({ network: NEAR_NETWORK, modules: [setupMyNearWallet(), setupMeteorWallet()] });
+    // On testnet, override the default RPC, which rate-limits quickly. This covers the page's own
+    // wallet calls; a wallet's popup or extension uses whatever RPC it is set to.
+    const network =
+      NEAR_NETWORK === "testnet"
+        ? {
+            networkId: "testnet",
+            nodeUrl: "https://near-testnet.drpc.org",
+            helperUrl: "https://helper.testnet.near.org",
+            explorerUrl: "https://testnet.nearblocks.io",
+            indexerUrl: "https://testnet-api.kitwallet.app",
+          }
+        : NEAR_NETWORK;
+    return setupWalletSelector({ network, modules: [setupMyNearWallet(), setupMeteorWallet()] });
   })();
   return selectorP;
 }
@@ -132,19 +145,17 @@ async function selectorWallet(s: Selector): Promise<Wallet> {
     },
     async runSetup(plan) {
       if (!plan.length) return;
-      const [{ actionCreators }, { PublicKey }] = await Promise.all([import("@near-wallet-selector/core"), import("@near-js/crypto")]);
+      const { actionCreators } = await import("@near-wallet-selector/core");
       const transactions = plan.map((t) => ({
         receiverId: t.receiverId,
-        actions: t.actions.map((a) =>
-          a.type === "AddKey"
-            ? actionCreators.addKey(
-                PublicKey.fromString(a.publicKey),
-                // allowance undefined = null on chain: the key can never spend NEAR, only call
-                // the listed methods on the one contract it is scoped to.
-                actionCreators.functionCallAccessKey(a.allowedReceiverId, a.methodNames, undefined),
-              )
-            : actionCreators.functionCall(a.methodName, a.args, 30_000_000_000_000n, BigInt(a.deposit)),
-        ),
+        actions: t.actions.map((a) => {
+          switch (a.type) {
+            case "Transfer":
+              return actionCreators.transfer(BigInt(a.deposit));
+            case "FunctionCall":
+              return actionCreators.functionCall(a.methodName, a.args, BigInt(a.gas ?? "30000000000000"), BigInt(a.deposit));
+          }
+        }),
       }));
       await w.signAndSendTransactions({ transactions });
     },

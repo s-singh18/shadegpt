@@ -38,6 +38,27 @@ describe("readConfig: testnet RPC check", () => {
   });
 });
 
+describe("readConfig: RPC check endpoints", () => {
+  it("defaults to NEAR_RPC_URL plus a second operator's endpoint", () => {
+    expect(readConfig(base({ NEAR_RPC_URL: "https://rpc.testnet.fastnear.com" })).nearRpcCheckUrls).toEqual([
+      "https://rpc.testnet.fastnear.com",
+      "https://near-testnet.drpc.org",
+    ]);
+    expect(readConfig(base({ NEAR_RPC_URL: "https://near-testnet.drpc.org/" })).nearRpcCheckUrls).toEqual([
+      "https://near-testnet.drpc.org",
+      "https://test.rpc.fastnear.com",
+    ]);
+  });
+
+  it("refuses fewer than two distinct endpoints in testnet mode", () => {
+    expect(() => readConfig(base({ NEAR_RPC_CHECK_URLS: "https://rpc.testnet.near.org, https://rpc.testnet.near.org/" }))).toThrow(/at least two/);
+  });
+
+  it("refuses a mainnet endpoint among them", () => {
+    expect(() => readConfig(base({ NEAR_RPC_CHECK_URLS: "https://rpc.testnet.near.org,https://rpc.mainnet.near.org" }))).toThrow(/testnet endpoints/);
+  });
+});
+
 describe("readConfig: other boot refusals", () => {
   it("requires INTERNAL_TOKEN in production", () => {
     expect(() => readConfig({ NODE_ENV: "production", ALLOW_DEV: "1" })).toThrow(/INTERNAL_TOKEN/);

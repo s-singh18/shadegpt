@@ -1,8 +1,9 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { nearPublicKey } from "@shade/shared";
-import { describe, expect, it } from "vitest";
-import { ONE_YOCTO, TGAS, describeFailure, serializeTransaction, signTransaction } from "../src/adapters/nearTx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ONE_YOCTO, TGAS, broadcast, describeFailure, serializeTransaction, signTransaction } from "../src/adapters/nearTx";
+import { mayBeInFlight } from "../src/adapters/near";
 import { buildSwapMsg } from "../src/adapters/refTestnet";
 import { keysFromRoot } from "../src/enclave/keys";
 
@@ -54,6 +55,15 @@ describe("borsh transaction serialization", () => {
     expect(hex.endsWith("000000a1edccce1bc2d3000000000000")).toBe(true);
   });
 
+  it("encodes AddKey with FullAccess as the last 43 bytes: variant 5, ed25519, key, nonce 0, FullAccess", () => {
+    // The agent adds the user's recovery key to the implicit trading account, signing as it.
+    const userKey = ed25519.getPublicKey(sha256(new TextEncoder().encode("recovery-key")));
+    const tx = { ...wrapTx, receiverId: wrapTx.signerId, actions: [{ kind: "addFullAccessKey" as const, publicKey: nearPublicKey(userKey) }] };
+    const hex = Buffer.from(serializeTransaction(tx)).toString("hex");
+    expect(hex.endsWith("01000000" + "05" + "00" + Buffer.from(userKey).toString("hex") + "0000000000000000" + "01")).toBe(true);
+    expect(() => serializeTransaction({ ...tx, actions: [{ kind: "addFullAccessKey", publicKey: "ed25519:abc" }] })).toThrow();
+  });
+
   it("refuses malformed inputs rather than producing a transaction the chain will reject", () => {
     expect(() => serializeTransaction({ ...wrapTx, blockHash: new Uint8Array(31) })).toThrow(/block hash/);
     expect(() => serializeTransaction({ ...wrapTx, actions: [] })).toThrow(/at least one action/);
@@ -92,5 +102,55 @@ describe("per-receiver agent keys", () => {
     expect(wrap.publicKey).not.toBe(keys.agentKeyForReceiver("bob.testnet", "wrap.testnet").publicKey);
     // Deterministic: the same root always derives the same key, or the user's registered key breaks.
     expect(keysFromRoot(new Uint8Array(32).fill(5)).agentKeyForReceiver("alice.testnet", "wrap.testnet").publicKey).toBe(wrap.publicKey);
+  });
+});
+
+describe("broadcast after an ambiguous send", () => {
+  const signed = { signed: new Uint8Array([1, 2, 3]), hash: new Uint8Array(32).fill(9) };
+  const jsonRpc = (body: object, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  /** Answers the send with `sendError`, then every `tx` poll with `pollBody`. */
+  function stub(sendError: object, pollBody: object) {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (_u: string, init: { body: string }) => {
+      const { method } = JSON.parse(init.body) as { method: string };
+      calls.push(method);
+      return method === "send_tx" ? jsonRpc(sendError, 408) : jsonRpc(pollBody);
+    });
+    return calls;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("polls by hash when the provider times out without a NEAR error code", async () => {
+    // What dRPC's free plan actually returns: a message, no `cause.name`.
+    const calls = stub(
+      { jsonrpc: "2.0", id: "shade", error: { message: "Request timeout on the free plan, please upgrade to paid plan" } },
+      { jsonrpc: "2.0", id: "shade", result: { transaction: { hash: "h" }, status: { SuccessValue: "eyJ4IjoxfQ==" }, receipts_outcome: [] } },
+    );
+    const r = await broadcast("https://rpc.example", signed, "alice.testnet", async () => {});
+    expect(calls).toEqual(["send_tx", "tx"]);
+    expect(r).toMatchObject({ failure: null, pending: false, successValue: "eyJ4IjoxfQ==" });
+  });
+
+  it("reports a transaction the node rejected outright, without polling", async () => {
+    const calls = stub({ jsonrpc: "2.0", id: "shade", error: { cause: { name: "INVALID_TRANSACTION" }, message: "nope" } }, {});
+    await expect(broadcast("https://rpc.example", signed, "alice.testnet", async () => {})).rejects.toThrow(/INVALID_TRANSACTION|nope/);
+    expect(calls).toEqual(["send_tx"]);
+  });
+
+  it("says pending, not failed, when polling never sees an outcome", async () => {
+    stub(
+      { jsonrpc: "2.0", id: "shade", error: { message: "Request timeout on the free plan" } },
+      { jsonrpc: "2.0", id: "shade", error: { cause: { name: "UNKNOWN_TRANSACTION" }, message: "not indexed" } },
+    );
+    const r = await broadcast("https://rpc.example", signed, "alice.testnet", async () => {});
+    expect(r).toMatchObject({ failure: null, pending: true });
+  });
+
+  it("treats a dropped connection as unknown, and a coded NEAR error as decided", () => {
+    expect(mayBeInFlight(new TypeError("fetch failed"))).toBe(true);
+    expect(mayBeInFlight(new Error("rpc.example → HTTP 504"))).toBe(true);
   });
 });

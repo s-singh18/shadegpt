@@ -2,7 +2,7 @@
 // (GET /api/internal/work) and pushes all results in one batch (POST /api/internal/results).
 // The app never calls into the enclave. Everything user-specific in here is sealed.
 import { z } from "zod";
-import { AgentFunctionKeyStatement, AgentKeyStatement, AttestationReport } from "./attestation";
+import { AgentFunctionKeyStatement, AgentKeyStatement, AgentTradingKeyStatement, AttestationReport } from "./attestation";
 import { SealedEnvelope, SymEnvelope } from "./envelope";
 import { StrategyStatus } from "./strategy";
 
@@ -12,6 +12,8 @@ export const WorkStrategy = z.object({
   status: StrategyStatus,
   envelope: SealedEnvelope,
   stateEnvelope: SymEnvelope.nullable(),
+  /** The browser's long-term memory digest, sealed to the enclave (aad.memory). */
+  memoryEnvelope: SealedEnvelope.nullable().default(null),
 });
 export type WorkStrategy = z.infer<typeof WorkStrategy>;
 
@@ -40,6 +42,11 @@ export const WorkResponse = z.object({
   approvals: z.array(WorkApproval),
   /** Strategy ids that already have an undecided approval (don't stack another). */
   pendingApprovalStrategyIds: z.array(z.uuid()),
+  /**
+   * Testnet mode: each account's recovery-key authorization, sealed to the enclave
+   * (aad.recovery). The agent adds a key to a trading account only on one of these.
+   */
+  recoveryAuths: z.array(z.object({ accountId: z.string(), envelope: SealedEnvelope })).default([]),
 });
 export type WorkResponse = z.infer<typeof WorkResponse>;
 
@@ -58,11 +65,13 @@ export const ResultsBatch = z.object({
   agentKeys: z.array(AgentKeyStatement),
   /** Testnet mode: one scoped function-call key per contract the agent must call. */
   agentFunctionKeys: z.array(AgentFunctionKeyStatement),
+  /** Testnet mode: the agent's full-access key per account; its implicit account is the funded trading account. */
+  agentTradingKeys: z.array(AgentTradingKeyStatement),
 });
 export type ResultsBatch = z.infer<typeof ResultsBatch>;
 
 export function emptyResults(): ResultsBatch {
-  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [] };
+  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [] };
 }
 
 /** NEP-413 recipient for every signature this app asks for. */

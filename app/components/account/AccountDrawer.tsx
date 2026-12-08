@@ -1,17 +1,21 @@
 "use client";
 // The account sidebar: open it from your account name in the header. Everything here belongs to
 // your NEAR account, not to one agent: the confidential balance every agent trades from, the
-// scoped keys that let agents trade, and funding. Balances are decrypted in this browser only.
+// the agent trading account that lets agents trade, and funding. Balances are decrypted in this
+// browser only.
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useSnapshot } from "@/lib/client/hooks";
+import { useAccountHoldings, useSnapshot } from "@/lib/client/hooks";
 import { NEAR_NETWORK } from "@/lib/client/wallet";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
-import { Drawer, cx, usd } from "../ui";
+import { Drawer, InfoTip, cx, fmtUnits, usd } from "../ui";
 import { AgentKeyCard } from "./AgentKeyCard";
 import { DepositCard } from "./DepositCard";
+import { chainTotalUsd } from "./ChainHoldings";
 import { DayChange, Holdings, MASK } from "./Holdings";
-import { TestnetSetupCard } from "./TestnetSetupCard";
+import { WalletHoldings } from "./WalletHoldings";
+import { RPC_URL, TestnetSetupCard } from "./TestnetSetupCard";
+import { TestnetSetupProvider, useSharedTestnetSetup } from "./TestnetSetupProvider";
 
 type Section = "access" | "fund";
 
@@ -70,8 +74,10 @@ export function AccountDrawerProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ openAccount }), [openAccount]);
   return (
     <Ctx.Provider value={value}>
-      {children}
-      {accountId && <AccountDrawer open={open} section={section} tab={tab} setTab={setTab} accountId={accountId} onClose={() => setOpen(false)} />}
+      <TestnetSetupProvider>
+        {children}
+        {accountId && <AccountDrawer open={open} section={section} tab={tab} setTab={setTab} accountId={accountId} onClose={() => setOpen(false)} />}
+      </TestnetSetupProvider>
     </Ctx.Provider>
   );
 }
@@ -100,12 +106,26 @@ function EyeIcon({ off }: { off: boolean }) {
   );
 }
 
-function AccountSection({ id, title, open, children }: { id: Section; title: string; open: boolean; children: ReactNode }) {
+function AccountSection({ id, title, open, aside, children }: { id: Section; title: string; open: boolean; aside?: ReactNode; children: ReactNode }) {
   return (
     <details id={`account-${id}`} open={open || undefined} className="rounded-md border border-line-bright/70 bg-panel-2/40">
-      <summary className="cursor-pointer list-none px-4 py-3 font-pixel text-[10px] uppercase fire-text">▸ {title}</summary>
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3">
+        <span className="font-pixel text-[10px] uppercase fire-text">▸ {title}</span>
+        {aside}
+      </summary>
       <div className="border-t border-dashed border-line px-4 py-4">{children}</div>
     </details>
+  );
+}
+
+/** The agent trading account's balance, visible without opening the section. */
+function TradingBalance({ hidden }: { hidden: boolean }) {
+  const { data } = useSharedTestnetSetup();
+  if (!data?.exists) return <span className="text-xs text-faint">{data ? "not funded" : "…"}</span>;
+  return (
+    <span className="font-mono text-sm tabular-nums" data-testid="trading-balance">
+      {hidden ? MASK : `${fmtUnits(data.balanceNear)} NEAR`}
+    </span>
   );
 }
 
@@ -124,8 +144,13 @@ function AccountDrawer({
   accountId: string;
   onClose: () => void;
 }) {
-  const { disconnect } = useApp();
+  const { disconnect, deposits } = useApp();
   const { data } = useSnapshot();
+  // On testnet the headline is YOUR wallet, read from the chain. The agent's sealed snapshot
+  // describes the trading account, not this one, so it belongs in that account's own section.
+  const testnet = NEAR_NETWORK === "testnet";
+  const wallet = useAccountHoldings(RPC_URL, testnet ? accountId : null);
+  const walletUsd = testnet ? chainTotalUsd(wallet.data) : null;
   const [hidden, toggleHidden] = useHideBalances();
   const [copied, setCopied] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -161,26 +186,27 @@ function AccountDrawer({
         </div>
         <div className="mt-4 flex flex-wrap items-baseline gap-3">
           <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
-            {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
+            {testnet ? (walletUsd === null ? "—" : hidden ? MASK : usd(walletUsd)) : s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
           </div>
-          {s && <DayChange s={s} hidden={hidden} />}
+          {!testnet && s && <DayChange s={s} hidden={hidden} />}
         </div>
-        <p className="mt-1 text-xs text-faint">Confidential balance · shared by all your agents</p>
+        <div className="relative mt-1 flex items-center gap-2 text-xs text-faint">
+          <span>{testnet ? "Your wallet on NEAR testnet · the agent holds no key for it" : "Confidential balance · shared by all your agents"}</span>
+          <InfoTip label="How your agents share funds">
+            {testnet ? (
+              <>
+                <span className="block">Every agent you run trades the same trading-account balance, and each one stays inside its own levers.</span>
+                <span className="block">What you keep in this wallet is not at risk: the agent holds no key for it.</span>
+              </>
+            ) : (
+              <>
+                <span className="block">Your keys and balance are shared by every agent you run.</span>
+                <span className="block">Each agent still trades only inside its own levers.</span>
+              </>
+            )}
+          </InfoTip>
+        </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setTab("wallet");
-              const el = bodyRef.current?.querySelector<HTMLDetailsElement>("#account-fund");
-              if (el) {
-                el.open = true;
-                el.scrollIntoView({ block: "start", behavior: "smooth" });
-              }
-            }}
-            className="rounded-sm border border-line-bright px-3 py-1.5 text-sm hover:border-accent/60 hover:text-accent"
-          >
-            ↓ Fund
-          </button>
           <button type="button" onClick={() => void disconnect().then(onClose)} className="rounded-sm border border-line-bright px-3 py-1.5 text-sm hover:border-bad/60 hover:text-bad">
             Sign out
           </button>
@@ -204,14 +230,34 @@ function AccountDrawer({
       <div ref={bodyRef} className="flex-1 space-y-4 p-5">
         {tab === "wallet" ? (
           <>
-            <Holdings data={data} hidden={hidden} />
-            <AccountSection id="access" title="Trading access" open={section === "access"}>
-              {NEAR_NETWORK === "testnet" ? <TestnetSetupCard flat /> : <AgentKeyCard flat />}
+            {testnet ? <WalletHoldings data={wallet.data} hidden={hidden} /> : <Holdings data={data} hidden={hidden} />}
+            <AccountSection
+              id="access"
+              title={testnet ? "Agent trading account" : "Trading access"}
+              open={section === "access"}
+              aside={testnet ? <TradingBalance hidden={hidden} /> : undefined}
+            >
+              {testnet ? (
+                <>
+                  {/* The agent's own view of this account: its day change and drawdown are
+                      measured against the trading account, not your wallet. */}
+                  {s && (
+                    <p className="mb-3 text-xs">
+                      <span className="text-faint">Agent&apos;s view: </span>
+                      {hidden ? MASK : usd(s.valueUsd)} · <DayChange s={s} hidden={hidden} />
+                    </p>
+                  )}
+                  <TestnetSetupCard flat hidden={hidden} />
+                </>
+              ) : (
+                <AgentKeyCard flat />
+              )}
             </AccountSection>
-            <AccountSection id="fund" title="Fund" open={section === "fund"}>
-              <DepositCard flat />
-            </AccountSection>
-            <p className="text-xs text-faint">Your keys and balance are shared by every agent you run. Each agent still trades only inside its own levers.</p>
+            {deposits === "live" && !testnet && (
+              <AccountSection id="fund" title="Fund" open={section === "fund"}>
+                <DepositCard flat />
+              </AccountSection>
+            )}
           </>
         ) : (
           <PreviewNote>Account activity (deposits, withdrawals and every agent&apos;s trades in one feed) is coming. For now, each agent&apos;s page shows its own activity log.</PreviewNote>

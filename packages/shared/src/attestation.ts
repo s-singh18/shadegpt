@@ -16,6 +16,7 @@ import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/
 import { base58 } from "@scure/base";
 import { z } from "zod";
 import { fromB64, keyId, sha256Hex, toB64 } from "./envelope";
+import { implicitAccountId } from "./trading";
 
 const hex = z.string().regex(/^[0-9a-f]*$/);
 
@@ -213,6 +214,58 @@ export function verifyAgentKeyStatement(stmt: AgentKeyStatement, identityPubB64:
   if (stmt.accountId !== accountId) return false;
   try {
     return ed25519.verify(fromB64(stmt.signature), agentKeyMessage(stmt.accountId, stmt.publicKey), fromB64(identityPubB64));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An enclave-signed claim that `publicKey` is the agent's key for `accountId`, and that
+ * `tradingAccountId` — the NEAR-implicit account of that key — is where the user funds it.
+ * Unlike the two statements above, this key is **full access** on that one account.
+ *
+ * Since v2 the trading account is implicit, so `tradingAccountId` is determined by `publicKey`
+ * and verification checks that. That is a consistency check only, not security by itself: what
+ * makes the statement trustworthy is the signature by an identity key the browser has attested
+ * (see Providers.tsx, which refuses it without a passing verdict). The id stays inside the signed
+ * message so a statement can never be read as naming a different account.
+ */
+export const AgentTradingKeyStatement = z.object({
+  accountId: z.string(),
+  tradingAccountId: z.string(),
+  publicKey: z.string().startsWith("ed25519:"),
+  signature: z.string(),
+});
+export type AgentTradingKeyStatement = z.infer<typeof AgentTradingKeyStatement>;
+
+export function agentTradingKeyMessage(accountId: string, tradingAccountId: string, publicKey: string): Uint8Array {
+  return utf8ToBytes(`shade-agent-trading-key:v2:${accountId}:${tradingAccountId}:${publicKey}`);
+}
+
+/** The trading account is always the implicit account of `publicKey`. */
+export function signAgentTradingKeyStatement(identitySecret: Uint8Array, accountId: string, publicKey: string): AgentTradingKeyStatement {
+  const tradingAccountId = implicitAccountId(publicKey);
+  return {
+    accountId,
+    tradingAccountId,
+    publicKey,
+    signature: toB64(ed25519.sign(agentTradingKeyMessage(accountId, tradingAccountId, publicKey), identitySecret)),
+  };
+}
+
+/**
+ * The owner must be the one the caller expects, the trading account must be the implicit account
+ * of the key, and the identity key must have signed all three.
+ */
+export function verifyAgentTradingKeyStatement(stmt: AgentTradingKeyStatement, identityPubB64: string, accountId: string): boolean {
+  if (stmt.accountId !== accountId) return false;
+  try {
+    if (stmt.tradingAccountId !== implicitAccountId(stmt.publicKey)) return false;
+    return ed25519.verify(
+      fromB64(stmt.signature),
+      agentTradingKeyMessage(stmt.accountId, stmt.tradingAccountId, stmt.publicKey),
+      fromB64(identityPubB64),
+    );
   } catch {
     return false;
   }

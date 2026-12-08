@@ -42,9 +42,31 @@ pnpm --filter ./app test:e2e   # builds, starts app + agent, drives the browser 
 - **Strategies.** The browser checks the enclave's attestation first: `report_data` must commit to the agent's keys, and the measurement must be on the allowlist compiled into the site. Only then does it seal `{thesis, levers, receiptPubKey}` to the enclave's X25519 key (X25519 → HKDF-SHA256 → AES-256-GCM). The record id and account are bound in as associated data. A second copy is sealed to the user's own key so they can edit it. The server can read neither.
 - **Guardrails are code.** `packages/shared/src/guardrails.ts` runs in the enclave before anything is signed. It checks pause and daily drawdown, allowed assets, balance, max trade size, the **$500 Autopilot hard cap**, the USDC reserve floor, allocation after the trade (from the solver's quote, not the model's numbers), quote freshness, and slippage. Over-limit trades are rejected, never clamped down. Take-profit and stop-loss fire deterministically, without the model.
 - **Copilot approvals** are NEP-413 signatures over a hash of the exact proposal. On approval the enclave verifies the signature and that the key belongs to the account. It then re-quotes and re-runs every guardrail before executing.
-- **Signing key.** The agent derives one ed25519 key per account inside the TEE and signs a statement binding it to the account with its attested identity key. The UI verifies that statement before offering to register the key on `intents.near` (`add_public_key`). Revoking is `remove_public_key`. No private key ever leaves the browser or the enclave.
+- **Signing key.** The agent derives one ed25519 key per account inside the TEE and signs a statement binding it to the account with its attested identity key. The UI verifies that statement before offering to register the key on `intents.near` (`add_public_key`). Revoking is `remove_public_key`. No private key ever leaves the browser or the enclave. **Known limit:** a key registered on `intents.near` has full control of that account's whole intents balance — it can `ft_withdraw` anywhere and remove your other keys — so the mainnet path has no bound on blast radius yet. Testnet mode bounds it with a separate trading account the user funds; mainnet needs the same treatment (see `ROADMAP.md`).
 - **Metadata.** The agent pulls work and pushes results on a fixed, jittered schedule for all users. Deposit quotes go out from the server, not the browser. Signals are fetched inside the enclave and reduced to numbers. Logs carry counts only. The e2e test greps the database and both logs for a canary thesis.
 - **What the server stores:** account ids, sealed blobs, timestamps, statuses (active/paused, pending/approved…), the public attestation report, and the agent-key statements.
+
+## Custody model
+
+Shadenet holds no user funds and no key of its own. Each user's capital sits in a trading account
+they fund themselves (testnet mode): the NEAR-implicit account of the enclave's trading key for
+them, which the user's own Transfer creates. Nothing is pooled, and there is no
+platform balance, ledger or credit anywhere in the code — the server stores account ids, sealed
+blobs, timestamps and statuses, and nothing with an amount in it.
+
+What the agent can do is bounded by that one account. Inside it, the enclave's key is full access:
+that is the point, and it is the honest version — the enclave *can* move what you funded, within
+the guardrails, which is what you hired it for. What it cannot do is touch anything you did not
+fund, because it holds no key anywhere else. The user's own full-access key is added to the
+trading account before the UI offers to fund it, so they can withdraw at any time without the
+agent, or revoke it by removing the agent's key.
+
+The design goal is that no one but the user can move their assets without them. That is the test
+the regulators' definitions turn on (FinCEN FIN-2019-G001's "total independent control", MiCA's
+"means of access"), and it is why a pooled deposit account was rejected: stored value held on
+users' behalf is money transmission in most US states. **This is a design posture, not legal
+advice.** Get counsel's review before running this on mainnet with real funds.
+
 
 ## Trading on NEAR testnet (`MARKET=testnet`)
 
@@ -59,16 +81,30 @@ signed execution path end to end, not to demonstrate privacy.
 
 Two differences worth knowing:
 
-- **One access key per contract.** A NEAR FunctionCall access key permits exactly one
-  `receiver_id`, and a public key can appear only once on an account, so the agent derives a
-  separate key per contract (`agentKeyForReceiver`). Each is registered on the user's own
-  account with no allowance and an explicit method list, so the agent can swap and can never
-  move NEAR out, add keys or delete the account. The user's full-access key is untouched.
-- **Setup is on-chain and one-time.** The "Trading access" section of the account sidebar (click your account name, top right) registers
-  those keys and the two NEP-145 `storage_deposit`s. It reads chain state first and asks only
-  for what is missing, so re-running it after a partial failure is safe. It needs more than one
-  wallet confirmation: a NEAR transaction has a single receiver, and these target different
-  contracts.
+- **The agent trades from a separate account, not yours.** A NEAR FunctionCall access key cannot
+  attach a deposit, and every action in a swap needs one — `near_deposit` attaches the wrap amount,
+  `ft_transfer_call` attaches 1 yoctoNEAR — so a scoped key cannot sign a swap at all. The agent's
+  key must be full access, so it goes on a separate account: the NEAR-implicit account of the
+  enclave's trading key for you (64 hex characters). See `packages/shared/src/trading.ts`.
+- **Your wallet never signs `CreateAccount` or `AddKey`.** Wallets refuse to grant a website full
+  access (Meteor blocks it outright), so a named `shade.<you>` sub-account is unreachable from a
+  browser. An implicit account needs neither: a plain `Transfer` to its id creates it, with the
+  agent's key on it. The agent then adds **your** key, signing as the account itself.
+- **Which key is yours is proven, not guessed.** Your wallet signs a NEP-413 message naming your
+  account and the trading account; the key that signs is the key the agent adds. The browser seals
+  that authorization to the enclave. The agent adds the key only if two independent RPC endpoints
+  (`NEAR_RPC_CHECK_URLS`) agree it is full access on your account, and it never adds any other.
+  Your key is how you withdraw without asking the agent, and why an enclave upgrade — which
+  changes the measurement, so the agent's key, so the trading account — cannot strand your funds.
+- **Setup is on-chain and staged.** The "Agent trading account" section of the account sidebar
+  (click your account name, top right) has three steps: sign the authorization and send a small
+  0.05 NEAR activation transfer plus the two NEP-145 `storage_deposit`s; wait for the agent's next
+  run to add your key; then fund the account. Until your key is on it, the enclave is the only key
+  holder, so the UI offers no funding, the market reports a zero balance and the executor refuses
+  to broadcast. Setup reads chain state first and asks only for what is missing, so re-running it
+  after a partial failure is safe.
+- **Only an attested enclave's account is shown.** The trading-key statement is accepted only from
+  a report that passed attestation; otherwise our server could name an account of its own.
 
 ```
 # agent/.env
@@ -76,7 +112,7 @@ ENGINE=nearai
 NEARAI_MODEL=z-ai/glm-5.3-flash   # first-party Private TEE
 NEARAI_REASONING_EFFORT=low       # see below
 MARKET=testnet
-NEAR_RPC_URL=https://rpc.testnet.fastnear.com   # any host with a test/testnet label
+NEAR_RPC_URL=https://near-testnet.drpc.org   # any host with a test/testnet label
 EXECUTION_ENABLED=0               # flip to 1 only after a dry run
 
 # app/.env.local
@@ -124,5 +160,5 @@ Written against public API shapes but **not yet exercised against the live servi
 
 Known limits:
 - Receipts are readable only in the browser that created the receipt key.
-- Several strategies on one account share its balance.
+- Several strategies on one account share its balance — now the trading account's balance, so they share agent capital rather than the user's whole wallet.
 - Deposits count toward the daily drawdown baseline.

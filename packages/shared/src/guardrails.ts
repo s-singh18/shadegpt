@@ -24,6 +24,7 @@ export const GuardrailRule = z.enum([
   "quote_mismatch",
   "quote_expired",
   "slippage",
+  "trade_limit",
 ]);
 export type GuardrailRule = z.infer<typeof GuardrailRule>;
 
@@ -70,6 +71,8 @@ export interface GuardrailContext {
   /** Without a quote the slippage/expiry checks can't run: the agent always requires one. */
   requireQuote: boolean;
   now: number;
+  /** Trades this strategy has ever executed, for levers.maxLifetimeTrades. */
+  lifetimeTrades: number;
 }
 
 const EPS = 1e-9;
@@ -112,6 +115,11 @@ export function validateDecision(decision: AgentDecision, ctx: GuardrailContext)
   }
 
   const v: Violation[] = [];
+
+  // The strategy's own lifetime trade limit: once reached, no further swap is signed.
+  if (levers.maxLifetimeTrades !== undefined && ctx.lifetimeTrades >= levers.maxLifetimeTrades) {
+    v.push({ rule: "trade_limit", message: `This strategy has executed ${ctx.lifetimeTrades} of its ${levers.maxLifetimeTrades} allowed trades.` });
+  }
 
   // 3. Assets.
   for (const a of [from, to]) {

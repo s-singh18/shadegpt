@@ -103,6 +103,7 @@ export class MockModel implements DecisionModel {
           confidence: 0.7,
           thesisConditionsMet: [typeof fg === "number" ? `fear & greed at ${fg}` : "no sentiment data; starter position"],
           reasoning: `Mock model: opening a small ${target} position.`,
+          memoryNote: `Opened a starter ${target} position from USDC.`,
         },
         attestation,
       };

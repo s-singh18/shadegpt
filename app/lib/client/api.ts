@@ -1,6 +1,7 @@
 // Thin typed fetch wrappers for our own API. Same-origin only.
 import type {
   AgentFunctionKeyStatement,
+  AgentTradingKeyStatement,
   AgentKeyStatement,
   ApprovalSignature,
   AttestationReport,
@@ -34,12 +35,24 @@ export const api = {
   verify: (b: { accountId: string; publicKey: string; signature: string; nonce: string }) => post<{ accountId: string }>("/api/auth/verify", b),
   logout: () => post<{ ok: true }>("/api/auth/logout", {}),
   enclave: () =>
-    call<{ report: AttestationReport | null; updatedAt: number | null; agentKey: AgentKeyStatement | null; agentFunctionKeys: AgentFunctionKeyStatement[] }>("/api/enclave"),
+    call<{
+      report: AttestationReport | null;
+      updatedAt: number | null;
+      agentKey: AgentKeyStatement | null;
+      agentFunctionKeys: AgentFunctionKeyStatement[];
+      agentTradingKey: AgentTradingKeyStatement | null;
+      recoveryAuthKid: string | null;
+    }>("/api/enclave"),
   strategies: () =>
     call<{ strategies: { id: string; kid: string; status: StrategyStatus; userEnvelope: SealedEnvelope; createdAt: number; updatedAt: number }[] }>("/api/strategies"),
   saveStrategy: (b: { id: string; envelope: SealedEnvelope; userEnvelope: SealedEnvelope }) => post<{ id: string }>("/api/strategies", b),
   setStrategyStatus: (id: string, status: StrategyStatus) => call<{ ok: true }>(`/api/strategies/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
   deleteStrategy: (id: string) => call<{ ok: true }>(`/api/strategies/${id}`, { method: "DELETE" }),
+  ackReceipts: (ids: string[]) => post<{ acked: number }>("/api/receipts/ack", { ids }),
+  saveStrategyMemory: (id: string, envelope: SealedEnvelope) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "PUT", body: JSON.stringify({ envelope }) }),
+  saveRecoveryAuth: (envelope: SealedEnvelope) => call<{ ok: true }>("/api/trading/recovery", { method: "PUT", body: JSON.stringify({ envelope }) }),
+  /** Forget: drops the long-term digest AND the enclave's short-term checkpoint. */
+  forgetStrategyMemory: (id: string) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "DELETE" }),
   receipts: () => call<{ receipts: { id: string; strategyId: string; envelope: SealedEnvelope; attestationHash: string; createdAt: number }[] }>("/api/receipts"),
   snapshot: () => call<{ snapshot: { envelope: SealedEnvelope; updatedAt: number } | null }>("/api/snapshot"),
   approvals: () =>
