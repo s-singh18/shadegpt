@@ -18,13 +18,13 @@ export function Landing() {
         ▶ Insert coin · AI trading agent on NEAR<span aria-hidden className="blink ml-1">_</span>
       </p>
       <h1 className="font-pixel text-xl leading-[1.6] sm:text-3xl sm:leading-[1.5]">
-        <span className="coin-text">ShadeNet AI</span>
+        <span className="coin-text">ShadeGPT.AI</span>
         <span className="mt-4 block text-base leading-[1.8] sm:text-xl sm:leading-[1.7] fire-text">
           Agentic Private Cross-Chain DeFi on NEAR
         </span>
       </h1>
       <p className="mt-6 max-w-3xl text-lg text-dim">
-        ShadeNet AI runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and executes cross-chain
+        ShadeGPT.AI runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and executes cross-chain
         through NEAR Intents. Nobody can read your strategy or your balances, including us.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">

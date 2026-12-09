@@ -1,5 +1,5 @@
 // Sign-in with NEAR (NEP-413). The server hands out a single-use nonce. The wallet signs
-// "Sign in to ShadeNet AI" with it. We check the signature and that the key belongs to the
+// "Sign in to ShadeGPT.AI" with it. We check the signature and that the key belongs to the
 // account. Then we set an HMAC-signed, httpOnly session cookie carrying only the public account id.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
@@ -9,7 +9,7 @@ import { getDb, tx } from "./db";
 import { HttpError } from "./http";
 import { hasAccessKey } from "./near";
 
-export const SIGN_IN_MESSAGE = "Sign in to ShadeNet AI";
+export const SIGN_IN_MESSAGE = "Sign in to ShadeGPT.AI";
 const COOKIE = "shade_session";
 const SESSION_TTL_MS = 7 * 24 * 3600_000;
 const NONCE_TTL_MS = 5 * 60_000;

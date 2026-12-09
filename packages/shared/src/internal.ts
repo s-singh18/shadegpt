@@ -47,10 +47,29 @@ export const WorkResponse = z.object({
    * (aad.recovery). The agent adds a key to a trading account only on one of these.
    */
   recoveryAuths: z.array(z.object({ accountId: z.string(), envelope: SealedEnvelope })).default([]),
+  /**
+   * Testnet mode: each account's signed withdrawal request, sealed to the enclave (aad.withdraw).
+   * Unlike recoveryAuths these are NOT limited to accounts with strategies: someone withdrawing is
+   * often someone who has already deleted theirs.
+   */
+  withdrawRequests: z.array(z.object({ accountId: z.string(), requestId: z.uuid(), envelope: SealedEnvelope })).default([]),
 });
 export type WorkResponse = z.infer<typeof WorkResponse>;
 
 export const ApprovalFinalStatus = z.enum(["executed", "failed", "rejected", "expired"]);
+
+/** What the agent reports back about a withdrawal. `done` retires the request. */
+export const WithdrawStatus = z.enum(["pending", "done", "failed"]);
+export type WithdrawStatus = z.infer<typeof WithdrawStatus>;
+
+/** A note is for the user, so it stays short and carries no account id and no amount. */
+export const WithdrawUpdate = z.object({
+  accountId: z.string(),
+  requestId: z.uuid(),
+  status: WithdrawStatus,
+  note: z.string().max(160),
+});
+export type WithdrawUpdate = z.infer<typeof WithdrawUpdate>;
 
 export const ResultsBatch = z.object({
   enclave: AttestationReport.nullable(),
@@ -67,12 +86,14 @@ export const ResultsBatch = z.object({
   agentFunctionKeys: z.array(AgentFunctionKeyStatement),
   /** Testnet mode: the agent's full-access key per account; its implicit account is the funded trading account. */
   agentTradingKeys: z.array(AgentTradingKeyStatement),
+  /** Testnet mode: how each account's withdrawal is going, so the browser can show progress. */
+  withdrawals: z.array(WithdrawUpdate).default([]),
 });
 export type ResultsBatch = z.infer<typeof ResultsBatch>;
 
 export function emptyResults(): ResultsBatch {
-  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [] };
+  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [] };
 }
 
 /** NEP-413 recipient for every signature this app asks for. */
-export const NEP413_RECIPIENT = "shadenet";
+export const NEP413_RECIPIENT = "shadegpt";

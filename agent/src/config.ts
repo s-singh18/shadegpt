@@ -18,7 +18,21 @@ export interface AgentConfig {
   dataDir: string;
   rootKeyHex: string | null;
   engine: "mock" | "nearai";
-  nearAi: { baseUrl: string; apiKey: string; model: string; reasoningEffort: ReasoningEffort; maxTokens: number };
+  nearAi: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    reasoningEffort: ReasoningEffort;
+    maxTokens: number;
+    /**
+     * Encrypt the prompt to an attested model key (NEAR AI E2EE v4) instead of sending it in
+     * cleartext. On by default: the prompt is the user's thesis, balances and limits, so the
+     * plaintext path is a dev-only fallback and production refuses it without ALLOW_DEV=1.
+     */
+    e2ee: boolean;
+    /** Accept only an UpToDate Intel TCB, instead of the SDK's default (adds OutOfDate, TDRelaunchAdvised). */
+    requireUpToDateTcb: boolean;
+  };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   market: "mock" | "live" | "testnet";
   oneClick: { baseUrl: string; jwt: string | null };
@@ -137,6 +151,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       // is the floor. Set NEARAI_REASONING_EFFORT="" to omit the parameter entirely.
       reasoningEffort: reasoningEffort(env),
       maxTokens: num(env, "NEARAI_MAX_TOKENS", 1500),
+      // On unless explicitly disabled. Verification needs egress to api.trustedservices.intel.com
+      // (Intel TCB collateral) and nras.attestation.nvidia.com (GPU evidence); neither sees the
+      // prompt, and both are anchored in keys that ship with the verifier, so they are trusted
+      // for availability only.
+      e2ee: env.NEARAI_E2EE !== "0",
+      requireUpToDateTcb: env.NEARAI_TCB_UPTODATE === "1",
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
     market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
@@ -160,6 +180,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.engine === "mock") bad.push("ENGINE=mock");
     if (cfg.market === "mock") bad.push("MARKET=mock");
     if (cfg.signals === "mock") bad.push("SIGNALS=mock");
+    if (cfg.engine === "nearai" && !cfg.nearAi.e2ee) bad.push("NEARAI_E2EE=0 (the prompt would leave the enclave in cleartext)");
     if (cfg.accountKeyCheck === "off") bad.push("ACCOUNT_KEY_CHECK=off");
     if (cfg.rootKeyHex) bad.push("AGENT_ROOT_KEY (keys must come from the TEE)");
     if (bad.length) throw new Error(`refusing dev settings in production: ${bad.join(", ")} (set ALLOW_DEV=1 to override)`);

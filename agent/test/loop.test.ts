@@ -19,7 +19,10 @@ import {
   openSym,
   sealSym,
   defaultLevers,
+  WITHDRAW_TTL_MS,
+  type WithdrawRequest,
   generateX25519,
+  withdrawRequestMessage,
   implicitAccountId,
   nearPublicKey,
   type RecoveryAuth,
@@ -35,6 +38,7 @@ import { MockExecutor } from "../src/adapters/execution";
 import { MockMarket } from "../src/adapters/market";
 import { MockSignals } from "../src/adapters/signals";
 import { type ActivationOutcome, type Activator, MockActivator } from "../src/adapters/tradingAccount";
+import { MockWithdrawer } from "../src/adapters/withdraw";
 import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
@@ -50,9 +54,10 @@ class FakeApp implements AppClient {
   approvals: WorkApproval[] = [];
   pending = new Set<string>();
   recoveryAuths: WorkResponse["recoveryAuths"] = [];
+  withdrawRequests: WorkResponse["withdrawRequests"] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths };
+    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths, withdrawRequests: this.withdrawRequests };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -88,6 +93,7 @@ function deps(model: DecisionModel = new MockModel("swap")): Deps {
     executor: new MockExecutor(market),
     testnetReceivers: null,
     activator: new MockActivator(),
+    withdrawer: new MockWithdrawer(),
     model,
     signals: new MockSignals(() => clock),
     now: () => clock,
@@ -120,7 +126,10 @@ const receipts = (b: ResultsBatch) => b.receipts.map((r) => open(user.secretKey,
 const fixed = (d: Partial<AgentDecision>): DecisionModel => ({
   decide: async () => ({
     decision: { action: "SWAP", fromAsset: "USDC", toAsset: "SOL", amountUsd: 100, confidence: 0.9, thesisConditionsMet: [], reasoning: "fixed", ...d },
-    attestation: { provider: "mock", modelId: "fixed", chatId: null, signature: null, signingAddress: null, signedText: null },
+    attestation: {
+      provider: "mock", modelId: "fixed", chatId: null, signature: null, signingAddress: null, signedText: null,
+      encrypted: false, modelPubKey: null, signatureKind: null, tcbStatus: null, responseVerified: null,
+    },
   }),
 });
 
@@ -477,6 +486,39 @@ describe("trading-account activation", () => {
     const spy = new SpyActivator("added");
     await tick(testnet(spy));
     expect(spy.calls).toEqual([{ accountId: ACCOUNT, auth }]);
+  });
+
+  it("sweeps an account with no strategy, and reports it, because that is who withdraws", async () => {
+    // Deliberately no addStrategy(): the per-account pass never visits this account, so if the
+    // withdrawal rode along with it the funds would be unreachable from the UI.
+    const tradingAccountId = implicitAccountId(keys.tradingKeyFor(ACCOUNT).publicKey);
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    const nonce = new Uint8Array(32).fill(5);
+    const expiresAt = clock + WITHDRAW_TTL_MS;
+    const req: WithdrawRequest = {
+      v: 1,
+      accountId: ACCOUNT,
+      tradingAccountId,
+      requestId,
+      expiresAt,
+      publicKey: nearPublicKey(ed25519.getPublicKey(wallet)),
+      nonce: toB64(nonce),
+      signature: signNep413({ message: withdrawRequestMessage(ACCOUNT, tradingAccountId, requestId, expiresAt), nonce, recipient: NEP413_RECIPIENT }, wallet),
+      createdAt: clock,
+    };
+    app.withdrawRequests = [{ accountId: ACCOUNT, requestId, envelope: seal(keys.encPublic, aad.withdraw(ACCOUNT), req) }];
+    const summary = await tick(testnet(new SpyActivator("active")));
+    expect(summary.withdrawals).toEqual({ done: 1 });
+    expect(app.last.withdrawals).toEqual([{ accountId: ACCOUNT, requestId, status: "done", note: expect.any(String) }]);
+  });
+
+  it("tells the user when a request is sealed to an older enclave key, instead of leaving it pending", async () => {
+    const requestId = "22222222-2222-4333-8444-555555555555";
+    const stranger = generateX25519();
+    app.withdrawRequests = [{ accountId: ACCOUNT, requestId, envelope: seal(stranger.publicKey, aad.withdraw(ACCOUNT), { v: 1 }) }];
+    const summary = await tick(testnet(new SpyActivator("active")));
+    expect(summary.withdrawals).toEqual({ unreadable: 1 });
+    expect(app.last.withdrawals[0]).toMatchObject({ accountId: ACCOUNT, requestId, status: "failed" });
   });
 
   it("publishes the trading key statement naming the key's implicit account", async () => {

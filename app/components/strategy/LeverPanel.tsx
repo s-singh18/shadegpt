@@ -229,25 +229,21 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
 
       <Row
         label="Stand down after"
-        hint="Holding is normal: most evaluations hold. This pauses the agent when it has held this many times in a row, so a finished or stuck thesis stops paying to re-decide. You resume it."
+        hint="Counts the agent's model calls, not time. Holding is normal, so most calls end in hold. After this many calls in a row that hold, the agent pauses, so a finished or stuck thesis stops paying for new calls. A trade resets the count. Evaluations it skips make no call and don't count. You resume it."
       >
-        <select
-          aria-label="Stand down after consecutive holds"
-          className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 text-sm"
+        <NumberInput
+          label="Stand down after this many model calls that hold in a row"
           value={levers.pauseAfterConsecutiveHolds}
-          onChange={(e) => set("pauseAfterConsecutiveHolds", Number(e.target.value))}
-        >
-          {[...new Set([0, 10, 15, 25, 50, 100, levers.pauseAfterConsecutiveHolds])]
-            .sort((a, b) => a - b)
-            .map((n) => (
-              <option key={n} value={n}>
-                {n === 0 ? "Never" : `${n} holds`}
-              </option>
-            ))}
-        </select>
-        {levers.pauseAfterConsecutiveHolds > 0 && (
-          <p className="mt-1 text-xs text-faint">≈ {duration(levers.pauseAfterConsecutiveHolds * levers.evalIntervalMin)} of holding at this interval</p>
-        )}
+          min={0}
+          step={1}
+          suffix="calls that hold in a row"
+          onChange={(v) => set("pauseAfterConsecutiveHolds", Math.min(10_000, Math.max(0, Math.floor(v))))}
+        />
+        <p className="mt-1 text-xs text-faint">
+          {levers.pauseAfterConsecutiveHolds === 0
+            ? "0 means the agent never stands down on its own."
+            : "After a run of holds, calls slow down, so the wait can be much longer than this many evaluation intervals."}
+        </p>
       </Row>
 
       <Row label="Max trades" hint="Hard limit, enforced before signing. When the agent reaches it, it pauses as complete. Leave empty for no limit.">
@@ -270,11 +266,4 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
       </Row>
     </div>
   );
-}
-
-/** 300 → "5h", 90 → "1.5h", 45 → "45 min", 4320 → "3 days". */
-function duration(minutes: number): string {
-  if (minutes < 60) return `${minutes} min`;
-  if (minutes < 48 * 60) return `${Number((minutes / 60).toFixed(1))}h`;
-  return `${Number((minutes / 1440).toFixed(1))} days`;
 }

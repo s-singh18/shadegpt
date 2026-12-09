@@ -5,7 +5,7 @@
 // the enclave's trading key for you. Funding it creates it, so your wallet only ever signs a
 // Transfer, storage_deposit calls, and one message — no CreateAccount or AddKey, which wallets
 // refuse for a website. The agent then adds the key that signed that message as your recovery
-// key, so you can always withdraw without it. Only after that key is verified on chain does this
+// key, so you can always recover the funds without it. Only after that key is verified on chain does this
 // card offer to fund the account with trading capital. See lib/client/testnetSetup.ts.
 //
 // We only show an account whose enclave statement verified against an attested report
@@ -310,8 +310,9 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
               <span>Agent adds your recovery key</span>
               <InfoTip label="About your recovery key">
                 <span className="block">
-                  Your recovery key lets you withdraw at any time without the agent (for example with near-cli), and
-                  removing the agent&apos;s key revokes it.
+                  Day to day you withdraw from the Withdraw section below, which asks the agent to send everything back
+                  to you. Your recovery key is the fallback: it lets you move the funds yourself, without the agent
+                  (for example with near-cli), and removing the agent&apos;s key revokes it.
                 </span>
                 <span className="block">
                   Your recovery key is only useful if you can use it outside this wallet: if your wallet keeps its

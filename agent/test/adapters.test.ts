@@ -42,4 +42,31 @@ describe("config", () => {
   it("refuses dev settings in production", () => {
     expect(() => readConfig({ NODE_ENV: "production", INTERNAL_TOKEN: "x" })).toThrow(/refusing dev settings/);
   });
+
+  it("encrypts the prompt by default", () => {
+    expect(readConfig({ INTERNAL_TOKEN: "x" }).nearAi.e2ee).toBe(true);
+    expect(readConfig({ INTERNAL_TOKEN: "x" }).nearAi.requireUpToDateTcb).toBe(false);
+  });
+
+  // The prompt carries the thesis, balances and limits, so plaintext inference is a dev-only
+  // fallback: production must refuse it the same way it refuses a mock market.
+  it("refuses plaintext inference in production", () => {
+    const env = {
+      NODE_ENV: "production",
+      INTERNAL_TOKEN: "x",
+      ATTESTATION: "tee",
+      ENGINE: "nearai",
+      NEARAI_API_KEY: "k",
+      MARKET: "live",
+      SIGNALS: "live",
+      ACCOUNT_KEY_CHECK: "rpc",
+    };
+    expect(() => readConfig({ ...env, NEARAI_E2EE: "0" })).toThrow(/NEARAI_E2EE=0/);
+    expect(readConfig({ ...env, NEARAI_E2EE: "0", ALLOW_DEV: "1" }).nearAi.e2ee).toBe(false);
+    expect(readConfig(env).nearAi.e2ee).toBe(true);
+  });
+
+  it("can require an UpToDate TCB", () => {
+    expect(readConfig({ INTERNAL_TOKEN: "x", NEARAI_TCB_UPTODATE: "1" }).nearAi.requireUpToDateTcb).toBe(true);
+  });
 });

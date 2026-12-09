@@ -13,6 +13,7 @@ import {
   approvalMessage,
   buildDigest,
   defaultLevers,
+  emptyResults,
   generateX25519,
   nearPublicKey,
   open,
@@ -26,6 +27,7 @@ import { MockExecutor } from "../../agent/src/adapters/execution";
 import { MockMarket } from "../../agent/src/adapters/market";
 import { MockSignals } from "../../agent/src/adapters/signals";
 import { MockActivator } from "../../agent/src/adapters/tradingAccount";
+import { MockWithdrawer } from "../../agent/src/adapters/withdraw";
 import { readConfig } from "../../agent/src/config";
 import { buildReport } from "../../agent/src/enclave/attestation";
 import { keysFromRoot } from "../../agent/src/enclave/keys";
@@ -49,6 +51,8 @@ import {
   getRecoveryAuthKid,
   getSnapshot,
   saveRecoveryAuth,
+  saveWithdrawRequest,
+  getWithdrawStatus,
   saveStrategy,
   setStrategyStatus,
 } from "@/lib/server/store";
@@ -76,10 +80,11 @@ beforeEach(async () => {
     hasAccessKey: null,
     testnetReceivers: null,
     activator: new MockActivator(),
+    withdrawer: new MockWithdrawer(),
     log: () => {},
   };
   // The agent's first push registers the enclave, as on a real boot.
-  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [] });
+  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [] });
 });
 
 afterEach(() => closeDbForTests());
@@ -196,6 +201,7 @@ describe("store", () => {
       agentKeys: [],
       agentFunctionKeys: [],
       agentTradingKeys: [],
+      withdrawals: [],
     });
     applyResults(batch(stateEnv));
     expect(agentWork().strategies[0]!.stateEnvelope).toEqual(stateEnv);
@@ -224,6 +230,32 @@ describe("store", () => {
     const s = sealStrategy();
     saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
     expect(agentWork().recoveryAuths).toEqual([{ accountId: ACCOUNT, envelope: env }]);
+  });
+
+  it("relays a withdrawal request even for an account with no strategy, and retires it when done", () => {
+    const env = seal(keys.encPublic, aad.withdraw(ACCOUNT), { anything: "sealed" });
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    expect(() => saveWithdrawRequest(ACCOUNT, requestId, { ...env, aad: aad.withdraw("mallory.near") })).toThrow(/different account/);
+    expect(() => saveWithdrawRequest(ACCOUNT, requestId, { ...env, kid: "0123456789abcdef" })).toThrow(/outdated enclave key/);
+    expect(() => saveWithdrawRequest(ACCOUNT, requestId, { ...env, ct: "A".repeat(5_000) })).toThrow(/too large/);
+
+    saveWithdrawRequest(ACCOUNT, requestId, env);
+    saveWithdrawRequest(ACCOUNT, requestId, env); // overwritten, never appended
+    // Unlike a recovery authorization, this must reach the agent with no strategy on the account:
+    // someone withdrawing has often deleted theirs, and that must not strand their funds.
+    expect(agentWork().withdrawRequests).toEqual([{ accountId: ACCOUNT, requestId, envelope: env }]);
+    expect(getWithdrawStatus(ACCOUNT)).toMatchObject({ requestId, status: "pending" });
+
+    // A report about a request we no longer hold is ignored.
+    applyResults({ ...emptyResults(), withdrawals: [{ accountId: ACCOUNT, requestId: "99999999-2222-4333-8444-555555555555", status: "done", note: "" }] });
+    expect(getWithdrawStatus(ACCOUNT)).toMatchObject({ status: "pending" });
+
+    applyResults({ ...emptyResults(), withdrawals: [{ accountId: ACCOUNT, requestId, status: "pending", note: "Sent your USDC back." }] });
+    expect(getWithdrawStatus(ACCOUNT)).toMatchObject({ status: "pending", note: "Sent your USDC back." });
+
+    applyResults({ ...emptyResults(), withdrawals: [{ accountId: ACCOUNT, requestId, status: "done", note: "Withdrawal complete." }] });
+    expect(getWithdrawStatus(ACCOUNT)).toBeNull();
+    expect(agentWork().withdrawRequests).toEqual([]);
   });
 
   it("prunes only receipts the owner's browser acknowledged, after the retention window", async () => {

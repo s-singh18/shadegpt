@@ -76,6 +76,52 @@ export async function viewFunction<T>(rpcUrl: string, contractId: string, method
   return JSON.parse(Buffer.from(r.result).toString("utf8")) as T;
 }
 
+/**
+ * The account's NEP-141 balance in raw units. An unregistered account answers "0" on both testnet
+ * tokens, and a token that panics instead of answering genuinely holds nothing for it, so both
+ * read as 0. Anything else — a timeout, a rate limit, a 5xx — throws: an unread balance must never
+ * be mistaken for an empty one by a caller deciding whether there is anything left to move.
+ */
+export async function ftBalanceRaw(rpcUrl: string, tokenId: string, accountId: string): Promise<bigint> {
+  try {
+    return BigInt(await viewFunction<string>(rpcUrl, tokenId, "ft_balance_of", { account_id: accountId }));
+  } catch (e) {
+    if (rpcErrorCode(e) === "CONTRACT_EXECUTION_ERROR") return 0n;
+    throw e;
+  }
+}
+
+/**
+ * The account's native balance in yoctoNEAR, or null when the account does not exist.
+ */
+export async function nativeBalanceYocto(rpcUrl: string, accountId: string): Promise<bigint | null> {
+  try {
+    const a = await nearRpc<{ amount: string }>(rpcUrl, "query", { request_type: "view_account", finality: "final", account_id: accountId });
+    return BigInt(a.amount);
+  } catch (e) {
+    if (rpcErrorCode(e) === "UNKNOWN_ACCOUNT") return null;
+    throw e;
+  }
+}
+
+/**
+ * Which of `tokenIds` the account is NOT storage-registered on. A NEP-141 transfer to an
+ * unregistered receiver fails, so checking first turns an opaque on-chain failure into something
+ * the user can act on. Fails closed: an unreadable answer counts as unregistered.
+ */
+export async function unregisteredTokens(rpcUrl: string, accountId: string, tokenIds: readonly string[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (const id of new Set(tokenIds)) {
+    try {
+      const r = await viewFunction<{ total: string } | null>(rpcUrl, id, "storage_balance_of", { account_id: accountId });
+      if (r === null) missing.push(id);
+    } catch {
+      missing.push(id);
+    }
+  }
+  return missing;
+}
+
 interface AccessKeyListed {
   public_key: string;
   access_key: { permission: "FullAccess" | { FunctionCall: unknown } };

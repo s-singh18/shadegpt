@@ -36,7 +36,7 @@ import {
 import type { AgentConfig } from "../config";
 import type { Executor, ExecutionResult } from "./execution";
 import { type Market, QUOTE_TTL_MS, type Quote, type QuoteRequest } from "./market";
-import { fullAccessKeysQuorum, nearRpc, rpcErrorCode, viewFunction } from "./near";
+import { ftBalanceRaw, fullAccessKeysQuorum, nearRpc, rpcErrorCode, unregisteredTokens, viewFunction } from "./near";
 import { ONE_YOCTO, TGAS, type Action, type TxSigner, broadcast, signTransaction } from "./nearTx";
 import { type TradingAccount, type TradingAccountResolver, hasRecoveryKey } from "./tradingAccount";
 
@@ -255,7 +255,7 @@ export class RefTestnetExecutor implements Executor {
     // Storage registration is a hard prerequisite: an ft_transfer_call to an unregistered
     // receiver fails, and on some tokens the sender must be registered too. Check before
     // spending gas, and say which contract is missing rather than failing opaquely.
-    const unregistered = await this.unregistered(tradingId, [from.tokenId, to.tokenId]);
+    const unregistered = await unregisteredTokens(this.cfg.nearRpcUrl, tradingId, [from.tokenId, to.tokenId]);
     if (unregistered.length) {
       return {
         status: "failed",
@@ -274,7 +274,7 @@ export class RefTestnetExecutor implements Executor {
     // broadcast_tx_commit returns a couple of blocks earlier — so the second would reuse the
     // first's nonce and be rejected. Together they also cannot half-apply, leaving stray wNEAR.
     if (proposal.fromAsset === "NEAR") {
-      const held = await this.ftBalanceRaw(from.tokenId, tradingId);
+      const held = await ftBalanceRaw(this.cfg.nearRpcUrl, from.tokenId, tradingId);
       const need = BigInt(fresh.amountIn) - held;
       if (need > 0n) {
         actions.push({ kind: "functionCall", methodName: "near_deposit", args: {}, gas: WRAP_GAS, deposit: need });
@@ -351,26 +351,6 @@ export class RefTestnetExecutor implements Executor {
     return signTransaction({ signerId: acct.accountId, receiverId, publicKey: acct.publicKey, nonce, blockHash, actions }, acct.secretKey);
   }
 
-  private async ftBalanceRaw(tokenId: string, accountId: string): Promise<bigint> {
-    try {
-      return BigInt(await viewFunction<string>(this.cfg.nearRpcUrl, tokenId, "ft_balance_of", { account_id: accountId }));
-    } catch {
-      return 0n;
-    }
-  }
-
-  private async unregistered(accountId: string, tokenIds: string[]): Promise<string[]> {
-    const missing: string[] = [];
-    for (const id of new Set(tokenIds)) {
-      try {
-        const r = await viewFunction<{ total: string } | null>(this.cfg.nearRpcUrl, id, "storage_balance_of", { account_id: accountId });
-        if (r === null) missing.push(id);
-      } catch {
-        missing.push(id);
-      }
-    }
-    return missing;
-  }
 }
 
 /** A missing key is the setup state users actually hit, so say that plainly. */

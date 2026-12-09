@@ -130,6 +130,32 @@ export function saveRecoveryAuth(accountId: string, envelope: SealedEnvelope): v
     .run(accountId, envelope.kid, j(envelope), Date.now());
 }
 
+/**
+ * The user's signed request to send their trading account back to them. Stored exactly like a
+ * recovery authorization: we hold the ciphertext, relay it, and record the status the agent
+ * reports. The destination is inside the signature, so there is nothing here for us to point
+ * somewhere else, and nothing we could forge.
+ */
+export function saveWithdrawRequest(accountId: string, requestId: string, envelope: SealedEnvelope): void {
+  const enclave = getEnclaveReport();
+  if (!enclave) throw new HttpError(503, "unavailable", "The agent enclave hasn't reported in yet.");
+  if (envelope.kid !== enclave.report.kid) throw new HttpError(409, "conflict", "Sealed to an outdated enclave key. Reload and try again.");
+  if (envelope.aad !== aad.withdraw(accountId)) throw new HttpError(400, "bad_request", "Request is bound to a different account.");
+  if (envelope.ct.length > 2000) throw new HttpError(413, "too_large", "Request too large.");
+  getDb()
+    .prepare(
+      "INSERT INTO withdraw_requests (account_id, request_id, kid, envelope, status, note, updated_at) VALUES (?, ?, ?, ?, 'pending', '', ?) " +
+        "ON CONFLICT(account_id) DO UPDATE SET request_id = excluded.request_id, kid = excluded.kid, envelope = excluded.envelope, status = 'pending', note = '', updated_at = excluded.updated_at",
+    )
+    .run(accountId, requestId, envelope.kid, j(envelope), Date.now());
+}
+
+/** How the account's withdrawal is going, for the UI. Null once it is done and the row is gone. */
+export function getWithdrawStatus(accountId: string): { requestId: string; status: string; note: string; updatedAt: number } | null {
+  const r = getDb().prepare("SELECT request_id, status, note, updated_at FROM withdraw_requests WHERE account_id = ?").get(accountId) as Row | undefined;
+  return r ? { requestId: r.request_id as string, status: r.status as string, note: r.note as string, updatedAt: r.updated_at as number } : null;
+}
+
 /** The enclave key the account's recovery authorization is sealed to, so the browser can tell when to re-sign. */
 export function getRecoveryAuthKid(accountId: string): string | null {
   const r = getDb().prepare("SELECT kid FROM recovery_auths WHERE account_id = ?").get(accountId) as Row | undefined;
@@ -273,7 +299,14 @@ export function agentWork(): WorkResponse {
   const recoveryAuths = (
     db.prepare("SELECT account_id, envelope FROM recovery_auths WHERE account_id IN (SELECT account_id FROM strategies)").all() as Row[]
   ).map((r) => ({ accountId: r.account_id as string, envelope: SealedEnvelope.parse(p(r.envelope)) }));
-  return { strategies, approvals, pendingApprovalStrategyIds: pending, recoveryAuths };
+  // NOT limited to accounts with strategies, unlike recoveryAuths above: someone withdrawing has
+  // often deleted theirs already, and that must not be what strands their funds.
+  const withdrawRequests = (db.prepare("SELECT account_id, request_id, envelope FROM withdraw_requests WHERE status != 'done'").all() as Row[]).map((r) => ({
+    accountId: r.account_id as string,
+    requestId: r.request_id as string,
+    envelope: SealedEnvelope.parse(p(r.envelope)),
+  }));
+  return { strategies, approvals, pendingApprovalStrategyIds: pending, recoveryAuths, withdrawRequests };
 }
 
 /** Applies one agent batch. Returns how many archived receipts were pruned (a count, for logs). */
@@ -333,6 +366,21 @@ export function applyResults(b: ResultsBatch): number {
       db.prepare(
         "INSERT INTO agent_trading_keys (account_id, trading_account_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET trading_account_id = excluded.trading_account_id, statement = excluded.statement, updated_at = excluded.updated_at",
       ).run(k.accountId, k.tradingAccountId, j(k), now);
+    }
+    for (const w of b.withdrawals) {
+      // `done` retires the request, so the agent is never served it again. Anything else records
+      // where it stands, matched on request_id so a report about a superseded request is ignored.
+      if (w.status === "done") {
+        db.prepare("DELETE FROM withdraw_requests WHERE account_id = ? AND request_id = ?").run(w.accountId, w.requestId);
+      } else {
+        db.prepare("UPDATE withdraw_requests SET status = ?, note = ?, updated_at = ? WHERE account_id = ? AND request_id = ?").run(
+          w.status,
+          w.note,
+          now,
+          w.accountId,
+          w.requestId,
+        );
+      }
     }
     return pruneReceipts(now, db);
   });

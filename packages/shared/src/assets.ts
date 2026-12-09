@@ -92,6 +92,15 @@ export const TESTNET_TOKENS: Record<TestnetAsset, TestnetToken> = {
  */
 export const TESTNET_GAS_RESERVE_NEAR = 0.5;
 
+/**
+ * Native NEAR left on the trading account when the agent sweeps it back to the owner. It keeps the
+ * account alive — its id is derived from the enclave key, the user funds it again, and deleting it
+ * would drop the recovery key the whole custody story rests on — and pays the gas for the sweep's
+ * own function calls. Matches the activation transfer, so what it takes to start is what is left
+ * at the end.
+ */
+export const WITHDRAW_NEAR_FLOOR = 0.05;
+
 /** Rhea testnet V1 AMM pool holding usdc.itachicara.testnet / wrap.testnet. */
 export const TESTNET_REF_POOL_ID = 1103;
 

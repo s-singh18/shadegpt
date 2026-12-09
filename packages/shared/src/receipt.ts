@@ -46,6 +46,19 @@ export const LlmAttestation = z.object({
   signature: z.string().nullable(),
   signingAddress: z.string().nullable(),
   signedText: z.string().nullable(),
+  /**
+   * The prompt was encrypted to an attested model key (NEAR AI E2EE v4), so the gateway saw only
+   * routing metadata. Defaults false so receipts sealed before E2EE still parse.
+   */
+  encrypted: z.boolean().default(false),
+  /** The quote-bound model public key the prompt was encrypted to, hex. */
+  modelPubKey: z.string().nullable().default(null),
+  /** Who signed the response receipt: the model's own TEE, or the gateway. */
+  signatureKind: z.enum(["provider_tee", "gateway"]).nullable().default(null),
+  /** Intel TCB status of the attestation report that was accepted. */
+  tcbStatus: z.string().max(40).nullable().default(null),
+  /** null = not attempted; false = the receipt could not be fetched or did not verify. */
+  responseVerified: z.boolean().nullable().default(null),
 });
 export type LlmAttestation = z.infer<typeof LlmAttestation>;
 
@@ -134,7 +147,7 @@ export function proposalHash(p: TradeProposal, approvalId: string, strategyId: s
 
 /** The NEP-413 message a wallet signs to approve a copilot trade. */
 export function approvalMessage(approvalId: string, hash: string): string {
-  return `Approve ShadeNet AI trade ${approvalId}\nproposal ${hash}`;
+  return `Approve ShadeGPT.AI trade ${approvalId}\nproposal ${hash}`;
 }
 
 export const StrategyHealth = z.object({

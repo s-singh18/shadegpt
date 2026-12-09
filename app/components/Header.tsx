@@ -84,9 +84,9 @@ export function Header() {
   return (
     <header className="sticky top-0 z-30 border-b border-cyan/25 bg-ink/85 shadow-[0_1px_18px_-6px_rgb(139_108_240/0.45)] backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-4 sm:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-1.5 sm:gap-2.5" aria-label="ShadeNet AI home">
+        <Link href="/" className="flex shrink-0 items-center gap-1.5 sm:gap-2.5" aria-label="ShadeGPT.AI home">
           <LogoMark />
-          <span className="hidden font-pixel text-xs tracking-tight fire-text min-[400px]:inline">SHADENET</span>
+          <span className="hidden font-pixel text-xs tracking-tight fire-text min-[400px]:inline">SHADEGPT</span>
           <span className="rounded-sm border border-coin/60 bg-coin/10 px-1 py-0.5 font-pixel text-[9px] leading-none coin-text">AI</span>
         </Link>
         {ready && (

@@ -53,7 +53,7 @@ export const AGENTS: AgentListing[] = [
     risk: "medium",
     status: "mvp",
     rating: 4.8,
-    builder: "shadenet",
+    builder: "shadegpt",
     featured: true,
   },
   {
@@ -68,7 +68,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "mvp",
     rating: 4.7,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "intents-arbitrage",
@@ -82,7 +82,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "training",
     rating: 4.6,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "flash-loan-arbitrage",
@@ -97,7 +97,7 @@ export const AGENTS: AgentListing[] = [
     risk: "medium",
     status: "planned",
     rating: 4.4,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "yield-rotator",
@@ -111,7 +111,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "planned",
     rating: 4.5,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "lp-manager",
@@ -125,7 +125,7 @@ export const AGENTS: AgentListing[] = [
     risk: "medium",
     status: "planned",
     rating: 4.3,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "risk-guardian",
@@ -139,7 +139,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "training",
     rating: 4.7,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "meme-sniper",
@@ -153,7 +153,7 @@ export const AGENTS: AgentListing[] = [
     risk: "degen",
     status: "planned",
     rating: 4.1,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
 
   // ── Security ───────────────────────────────────────────────────────────────
@@ -169,7 +169,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "planned",
     rating: 4.6,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "code-auditor",
@@ -183,7 +183,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "planned",
     rating: 4.5,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
   {
     id: "sentry",
@@ -197,7 +197,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "planned",
     rating: 4.6,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
 
   // ── Content ────────────────────────────────────────────────────────────────
@@ -213,7 +213,7 @@ export const AGENTS: AgentListing[] = [
     risk: "low",
     status: "planned",
     rating: 4.4,
-    builder: "shadenet",
+    builder: "shadegpt",
   },
 ];
 

@@ -22,7 +22,7 @@ import { implicitAccountId } from "./trading";
  */
 export function recoveryAuthMessage(accountId: string, tradingAccountId: string): string {
   return (
-    `Shadenet: add the key signing this message as the recovery key of my agent trading account ` +
+    `ShadeGPT.AI: add the key signing this message as the recovery key of my agent trading account ` +
     `${tradingAccountId}, so I can always withdraw from it.\n\nshade-recovery-key:v1:${accountId}:${tradingAccountId}`
   );
 }

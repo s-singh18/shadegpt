@@ -86,7 +86,19 @@ export interface AddFullAccessKeyAction {
   publicKey: string;
 }
 
-export type Action = FunctionCallAction | AddFullAccessKeyAction;
+/**
+ * A plain native-NEAR Transfer. Used for exactly one thing: sweeping the trading account's native
+ * balance back to the owner on the user's signed withdrawal request. It is the only action that
+ * moves value without calling a contract, which is why it is deliberately not reachable from the
+ * trade path — the executor builds function calls only.
+ */
+export interface TransferAction {
+  kind: "transfer";
+  /** yoctoNEAR to send to the transaction's receiverId. */
+  deposit: bigint;
+}
+
+export type Action = FunctionCallAction | AddFullAccessKeyAction | TransferAction;
 
 /** 1 TGas in gas units. */
 export const TGAS = 1_000_000_000_000n;
@@ -103,6 +115,10 @@ function writeAction(w: Writer, a: Action): void {
         .byteVec(new TextEncoder().encode(JSON.stringify(a.args)))
         .u64(a.gas)
         .u128(a.deposit);
+      return;
+    case "transfer":
+      // Transfer { deposit: u128 } — variant 3, and the amount is the whole payload.
+      w.u8(3).u128(a.deposit);
       return;
     case "addFullAccessKey": {
       const pk = parseNearPublicKey(a.publicKey);

@@ -211,6 +211,24 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
               )}
             </div>
           )}
+          {/* Only on the E2EE path: the prompt was encrypted to a key bound to the model's own
+              attestation quote, so the gateway never saw it. */}
+          {r.attestation.llm?.encrypted && (
+            <div>
+              <span className="text-faint">Prompt encrypted to </span>
+              <Mono>{r.attestation.llm.modelPubKey ? `${r.attestation.llm.modelPubKey.slice(0, 16)}…` : "attested model key"}</Mono>
+              {r.attestation.llm.responseVerified ? (
+                <span className="text-faint">
+                  {" · receipt verified"}
+                  {r.attestation.llm.signatureKind ? ` (${r.attestation.llm.signatureKind}` : ""}
+                  {r.attestation.llm.signatureKind && r.attestation.llm.tcbStatus ? `, ${r.attestation.llm.tcbStatus}` : ""}
+                  {r.attestation.llm.signatureKind ? ")" : ""}
+                </span>
+              ) : (
+                <span className="text-faint"> · receipt unverified</span>
+              )}
+            </div>
+          )}
           {r.intentHash && (
             <div>
               <span className="text-faint">Intent </span>

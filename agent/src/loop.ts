@@ -45,6 +45,7 @@ import {
   sealSym,
   sha256Hex,
   RecoveryAuth,
+  WithdrawRequest,
   signAgentKeyStatement,
   signAgentTradingKeyStatement,
   validateDecision,
@@ -56,6 +57,7 @@ import type { Executor, ExecutionResult } from "./adapters/execution";
 import type { Market, Quote } from "./adapters/market";
 import type { Signals } from "./adapters/signals";
 import type { ActivationOutcome, Activator } from "./adapters/tradingAccount";
+import { type WithdrawOutcome, type Withdrawer, withdrawNote, withdrawStatusOf } from "./adapters/withdraw";
 import type { EnclaveKeys } from "./enclave/keys";
 import type { DecisionModel } from "./llm/nearai";
 import {
@@ -86,6 +88,8 @@ export interface Deps {
   testnetReceivers: string[] | null;
   /** Adds the user's recovery key to their trading account (testnet); a mock elsewhere. */
   activator: Activator;
+  /** Sweeps a trading account back to its owner on the user's signed request (testnet); a mock elsewhere. */
+  withdrawer: Withdrawer;
   log: (msg: string) => void;
   /**
    * Results that failed to reach the app, resent on the next tick (our version of a
@@ -117,6 +121,8 @@ export interface TickSummary {
   skipped: number;
   /** Trading-account activation outcomes, counted per kind. Counts only: never which account. */
   activation: Partial<Record<ActivationOutcome, number>>;
+  /** Withdrawal outcomes, counted per kind. Counts only: never which account, never an amount. */
+  withdrawals: Partial<Record<WithdrawOutcome, number>>;
 }
 
 interface Opened {
@@ -158,6 +164,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     staleState: 0,
     skipped: 0,
     activation: {},
+    withdrawals: {},
   };
   // Last tick's batch, if it never reached the app. Taken now; merged into this batch at the end.
   const prev = d.outbox?.pending ?? null;
@@ -675,6 +682,35 @@ export async function tick(d: Deps): Promise<TickSummary> {
     const outcome = await d.activator.activate(accountId, recoveryAuths.get(accountId) ?? null).catch((): ActivationOutcome => "failed");
     summary.activation[outcome] = (summary.activation[outcome] ?? 0) + 1;
   }
+  // ---- withdrawals ------------------------------------------------------------------------------
+  // Its own pass, NOT part of the byAccount loop above: that loop is built from opened strategies,
+  // and someone withdrawing has often deleted theirs already. A withdrawal must reach an account
+  // with no strategies at all.
+  for (const r of work.withdrawRequests ?? []) {
+    let req: WithdrawRequest | null = null;
+    try {
+      req = open(d.keys.encSecret, r.envelope, aad.withdraw(r.accountId), WithdrawRequest);
+    } catch {
+      // sealed to a previous enclave key, or not ours: treated as absent
+    }
+    if (!req) {
+      // We hold a request we cannot open — sealed to a previous enclave key. Say so, rather than
+      // leaving the user watching a withdrawal that will never move. The request id is the one
+      // the server recorded, since we cannot read ours.
+      summary.withdrawals.unreadable = (summary.withdrawals.unreadable ?? 0) + 1;
+      out.withdrawals.push({
+        accountId: r.accountId,
+        requestId: r.requestId,
+        status: "failed",
+        note: "This request was sealed to an earlier enclave key and can't be read. Sign a new withdrawal.",
+      });
+      continue;
+    }
+    const outcome = await d.withdrawer.sweep(r.accountId, req).catch((): WithdrawOutcome => "failed");
+    summary.withdrawals[outcome] = (summary.withdrawals[outcome] ?? 0) + 1;
+    out.withdrawals.push({ accountId: r.accountId, requestId: req.requestId, status: withdrawStatusOf(outcome), note: withdrawNote(outcome) });
+  }
+
   for (const o of opened.values()) {
     if (o.dirty) out.states.push({ strategyId: o.work.id, envelope: sealSym(d.keys.stateKey, aad.state(o.work.id), o.state) });
   }
@@ -705,9 +741,16 @@ export async function tick(d: Deps): Promise<TickSummary> {
       `${summary.receipts} receipts, ${summary.approvalsCreated} approvals created, ${summary.approvalsHandled} handled` +
       (summary.skipped ? `, ${summary.skipped} skipped (nothing moved)` : "") +
       (summary.staleState ? `, ${summary.staleState} stale checkpoints repaired` : "") +
-      activationLog(summary.activation),
+      activationLog(summary.activation) +
+      withdrawalLog(summary.withdrawals),
   );
   return summary;
+}
+
+/** ", withdrawals: sent_near=1" — counts only. Never an account id, never an amount. */
+function withdrawalLog(w: TickSummary["withdrawals"]): string {
+  const parts = Object.entries(w).filter(([k, n]) => k !== "no_request" && n);
+  return parts.length ? `, withdrawals: ${parts.map(([k, n]) => `${k}=${n}`).join(" ")}` : "";
 }
 
 /** ", activation: unfunded=1 added=1" — counts only, and nothing when every account is active. */

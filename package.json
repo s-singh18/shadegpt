@@ -1,5 +1,5 @@
 {
-  "name": "shadenet",
+  "name": "shadegpt",
   "private": true,
   "packageManager": "pnpm@12.25.1",
   "scripts": {

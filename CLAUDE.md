@@ -1,6 +1,6 @@
-# Shadenet: rules for working in this repo
+# ShadeGPT.AI: rules for working in this repo
 
-Shadenet is a private, agentic trading platform on NEAR. See `README.md` for the architecture, setup and security model.
+ShadeGPT.AI is a private, agentic trading platform on NEAR. See `README.md` for the architecture, setup and security model.
 
 ## Layout
 

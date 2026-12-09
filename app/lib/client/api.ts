@@ -51,6 +51,10 @@ export const api = {
   ackReceipts: (ids: string[]) => post<{ acked: number }>("/api/receipts/ack", { ids }),
   saveStrategyMemory: (id: string, envelope: SealedEnvelope) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "PUT", body: JSON.stringify({ envelope }) }),
   saveRecoveryAuth: (envelope: SealedEnvelope) => call<{ ok: true }>("/api/trading/recovery", { method: "PUT", body: JSON.stringify({ envelope }) }),
+  requestWithdraw: (requestId: string, envelope: SealedEnvelope) =>
+    call<{ ok: true }>("/api/trading/withdraw", { method: "PUT", body: JSON.stringify({ requestId, envelope }) }),
+  /** Null once the agent has reported the sweep done and the request is retired. */
+  withdrawStatus: () => call<{ withdrawal: { requestId: string; status: string; note: string; updatedAt: number } | null }>("/api/trading/withdraw"),
   /** Forget: drops the long-term digest AND the enclave's short-term checkpoint. */
   forgetStrategyMemory: (id: string) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "DELETE" }),
   receipts: () => call<{ receipts: { id: string; strategyId: string; envelope: SealedEnvelope; attestationHash: string; createdAt: number }[] }>("/api/receipts"),

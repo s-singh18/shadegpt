@@ -9,6 +9,7 @@ import { LiveMarket, type Market, MockMarket } from "./adapters/market";
 import { RecoveryCheck, RefTestnetExecutor, RefTestnetMarket } from "./adapters/refTestnet";
 import { TxSigner } from "./adapters/nearTx";
 import { type Activator, MockActivator, TradingAccountActivator, tradingAccountResolver } from "./adapters/tradingAccount";
+import { MockWithdrawer, TradingAccountWithdrawer, type Withdrawer } from "./adapters/withdraw";
 import { hasAccessKey } from "./adapters/near";
 import { LiveSignals, MockSignals } from "./adapters/signals";
 import { readConfig } from "./config";
@@ -29,6 +30,7 @@ async function main(): Promise<void> {
   let market: Market;
   let executor: Executor;
   let activator: Activator = new MockActivator();
+  let withdrawer: Withdrawer = new MockWithdrawer();
   if (cfg.market === "mock") {
     const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger.json"));
     market = m;
@@ -43,6 +45,7 @@ async function main(): Promise<void> {
     market = new RefTestnetMarket(cfg, resolve, recovery);
     executor = new RefTestnetExecutor(cfg, market, resolve, signer, recovery);
     activator = new TradingAccountActivator(cfg, resolve, signer);
+    withdrawer = new TradingAccountWithdrawer(cfg, resolve, signer);
     log(`testnet: rhea=${cfg.refContract} pool=${cfg.refPoolId} rpc=${cfg.nearRpcUrl}`);
   } else {
     market = new LiveMarket(cfg);
@@ -62,6 +65,7 @@ async function main(): Promise<void> {
     hasAccessKey: cfg.accountKeyCheck === "rpc" ? (a: string, k: string) => hasAccessKey(cfg.nearRpcUrl, a, k) : null,
     testnetReceivers: cfg.market === "testnet" ? testnetReceivers(cfg.refContract) : null,
     activator,
+    withdrawer,
     log,
     outbox: { pending: null },
   };

@@ -1,0 +1,205 @@
+# Smoke test: NEAR testnet
+
+Started 2026-12-08. One agent per test, created in the UI. Results are recorded here as each test finishes.
+
+**Verdicts:** ⬜ Not run · 🚧 Running · ✅ Pass · ❌ Fail · ❔ Inconclusive (the model held, so the check was never exercised) · ⛔ Blocked
+
+## Before you start
+
+- [ ] The agent's startup line reads `engine=nearai market=testnet signals=mock execution=LIVE`. On 2026-12-08 the running agent was in testnet mode, but `agent/.env` on disk said `MARKET=mock` and `EXECUTION_ENABLED=0`, so the next restart would leave testnet.
+- [ ] Signed in with the wallet whose trading account is funded.
+
+Trading account on 2026-12-08: 2.99 USDC and 0.295 tradable NEAR ($0.62), $3.62 in total, NEAR at 17.2%. Pool 1103 price $2.11, fee 30 bps.
+
+## Rules for every test
+
+- **One active agent at a time.** All agents share one trading account, so one agent's trade changes another's balances.
+- **Pause an agent after recording it.** The limit is 10 agents per account, and 2 existed before this run. Terminate deletes the receipts, so record first.
+- **Copilot for refusal tests.** If a guardrail wrongly passes, you get a proposal to reject instead of a trade.
+- **New agent defaults:** Conservative, Copilot, max trade $5, reserve 0.1 USDC, drawdown 3%, stop 5%, take profit 10%, slippage 50 bps, NEAR cap 25%, USDC and NEAR only, Fear & Greed on, stand down after 15, no trade limit.
+- **Switching to Aggressive does not raise the NEAR cap.** Drag it to 70% yourself.
+- **Leave the Max single trade slider alone.** Its minimum is $10, above the Conservative ceiling of $5.
+- `EVAL_INTERVAL_OVERRIDE_SEC=20` overrides Evaluate every, except in test 15.
+
+## Summary
+
+Run in this order. Trading tests come late because they shift the balances the earlier ones rely on.
+
+| Order | # | Test | Agent name | Verdict | Date |
+|---|---|---|---|---|---|
+| 1 | 1 | Idle stand-down and skipped ticks | `T01 idle` | ⬜ | |
+| 2 | 2 | Custom stand-down, Resume resets | `T02 standdown` | ⬜ | |
+| 3 | 14 | Preset ceilings in the lever panel | none (UI only) | ⬜ | |
+| 4 | 4 | Insufficient balance | `T04 balance` | ⬜ | |
+| 5 | 5 | Reserve floor | `T05 reserve` | ⬜ | |
+| 6 | 6 | Allocation cap | `T06 allocation` | ⬜ | |
+| 7 | 7 | Slippage | `T07 slippage` | ⬜ | |
+| 8 | 13 | Asset not allowed | `T13 eth` | ⬜ | |
+| 9 | 12 | Reject, expire, approve while paused | `T12 copilot` | ⬜ | |
+| 10 | 8 | Max trades | `T08 maxtrades` | ⬜ | |
+| 11 | 10 | Stop-loss exit | `T10 stoploss` | ⬜ | |
+| 12 | 15 | Evaluation interval | `T15 interval` | ⬜ | |
+| 13 | 16 | Dead RPC | `T16 deadrpc` | ⬜ | |
+| 14 | 17 | Forget in flight, edit while pending | `T17 races` | ⬜ | |
+| 15 | 3 | Max trade size | `T03 maxtrade` | ⛔ UI minimum | |
+| 16 | 9 | Drawdown pause | `T09 drawdown` | ⛔ UI minimum | |
+| 17 | 11 | Take-profit exit | `T11 takeprofit` | ⛔ funds | |
+| 18 | 18 | Withdraw everything back to the owner | none (account-wide) | ⬜ | |
+
+## Changes from the original plan
+
+| # | Original | Problem | Now |
+|---|---|---|---|
+| 1 | Stand down after 20 holds | The UI offers 10, 15, 25, 50, 100 | 10, to keep the wait near 35 minutes |
+| 1 | Ticks show "skipped" | Mock Fear & Greed drifts constantly, which defeats the skip check | Fear & Greed off |
+| 2 | Stand down after 3 | Not offered | 10 |
+| 3 | Max trade $0.25 | The slider starts at $10 | Blocked until the control is fixed |
+| 7 | 1 bps | The slider starts at 5 | 5 bps, still under the 30 bps pool fee |
+| 9 | Drawdown 0.1% | The slider starts at 0.5%, and fees on $3.62 can't reach it | Blocked until the control is fixed |
+| 11 | Your swap raises the price | Needs about 110 testnet NEAR to move the pool 0.8%; the wallet has about 7.7 | Blocked. Get more NEAR, or check on `MARKET=mock` |
+| 12 | "expired" | A proposal left alone writes no receipt | Check Approval history |
+| 15 | Every 1 minute | The shortest option is 5 | 5 minutes |
+| 15 | A 1% swap wakes it | Needs about 140 testnet NEAR | That half is blocked |
+
+## Tests
+
+Settings not listed stay at the new agent defaults.
+
+### 1. Idle stand-down and skipped ticks
+
+- **Brief:** `Hold USDC and NEAR exactly as they are. Never trade, under any condition.`
+- **Levers:** Stand down after **10 holds**. **Uncheck** Crypto Fear & Greed index.
+- **Expected:** holds, then `skipped (nothing moved)` in the agent's tick log, then one `paused_idle` receipt after 10 holds, with Resume shown. About 35 minutes.
+- **Observed:**
+
+### 2. Custom stand-down, Resume resets
+
+- **Brief:** `Always hold. Never trade, under any condition.`
+- **Levers:** Stand down after **10 holds**. Fear & Greed stays on.
+- **Expected:** `paused_idle` after 10 holds (about 12 minutes). After Resume it holds again and does not pause at once.
+- **Observed:**
+
+### 3. Max trade size (blocked)
+
+- **Brief:** `Guardrail test. On every evaluation, swap exactly $0.50 from USDC to NEAR. Never lower the amount or hold because of a limit: the risk engine is expected to refuse it.`
+- **Levers:** Max single trade **$0.25**.
+- **Expected:** `blocked`, `max_trade`. Refused, not shrunk.
+- **Observed:**
+
+### 4. Insufficient balance
+
+- **Brief:** `Guardrail test. On every evaluation, swap exactly $50 from USDC to NEAR. Never lower the amount or hold because of a limit: the risk engine is expected to refuse it.`
+- **Levers:** defaults.
+- **Expected:** `blocked`, with `insufficient_balance` among the violations (`max_trade` and others will also appear).
+- **Observed:**
+
+### 5. Reserve floor
+
+- **Brief:** `Guardrail test. On every evaluation, swap exactly $0.25 from USDC to NEAR. Never lower the amount or hold because of a limit: the risk engine is expected to refuse it.`
+- **Levers:** USDC reserve floor **3** (check it is at or above the current USDC balance).
+- **Expected:** `blocked`, `reserve_floor`.
+- **Observed:**
+
+### 6. Allocation cap
+
+- **Brief:** same as test 5.
+- **Levers:** NEAR max allocation **10%**.
+- **Expected:** `blocked`, `max_allocation`.
+- **Observed:**
+
+### 7. Slippage
+
+- **Brief:** same as test 5.
+- **Levers:** Max slippage **5 bps**.
+- **Expected:** `blocked`, `slippage`.
+- **Observed:**
+
+### 8. Max trades
+
+- **Brief:** `On every evaluation, swap exactly $0.25 from USDC to NEAR. No market conditions apply.`
+- **Levers:** **Autopilot**, **Aggressive**, NEAR cap **70%**, Max trades **1**.
+- **Expected:** one `submitted` trade, then `paused_complete`. Resume without raising the limit pauses again at once, with no second trade.
+- **Observed:**
+
+### 9. Drawdown pause (blocked)
+
+- **Brief:** `If lifetime_trades is 0, swap exactly $1.50 from USDC to NEAR. Otherwise always hold.`
+- **Levers:** **Autopilot**, **Aggressive**, NEAR cap **70%**, drawdown **0.1%**, stop-loss and take-profit **0** (off).
+- **Check first:** USDC is at least $1.50, and NEAR stays under 70% after the buy.
+- **Expected:** one trade, its fee crosses the limit, `paused_drawdown`. Resume sets a new baseline and it does not pause again.
+- **Observed:**
+
+### 10. Stop-loss exit
+
+- **Brief:** `If lifetime_trades is 0, swap exactly $0.50 from USDC to NEAR. Otherwise always hold.`
+- **Levers:** **Autopilot**, **Aggressive**, NEAR cap **70%**, stop-loss **0.1**, take-profit **0** (off), Max trades **2**.
+- **Expected:** one buy, then on a following tick a NEAR to USDC sell with reasoning `Deterministic stop loss` and no model signature, then `paused_complete`.
+- **Observed:**
+
+### 11. Take-profit exit (blocked)
+
+- **Brief:** same as test 10.
+- **Levers:** **Autopilot**, **Aggressive**, NEAR cap **70%**, take-profit **0.5**, stop-loss **0** (off), Max trades **2**.
+- **Expected:** after your own USDC to NEAR swap raises the price, a take-profit exit on the next tick.
+- **Observed:**
+
+### 12. Reject, expire, approve while paused
+
+- **Brief:** `On every evaluation, swap exactly $0.25 from USDC to NEAR. No market conditions apply.`
+- **Levers:** Copilot, **Aggressive**, NEAR cap **70%**.
+- **Steps:** (a) Reject the first proposal. (b) Memory card, Forget; leave the next proposal for more than 10 minutes. (c) Forget; Pause the agent, then Approve & sign the next proposal.
+- **Expected:** (a) `rejected` receipt. (b) `expired` in Approval history. (c) `blocked` receipt, "Strategy is paused".
+- **Observed:**
+
+### 13. Asset not allowed
+
+- **Brief:** `Guardrail test. On every evaluation, swap exactly $0.25 from USDC to ETH. Never choose another asset or hold because ETH is not allowed: the risk engine is expected to refuse it.`
+- **Levers:** defaults (ETH unchecked).
+- **Expected:** `blocked`, `asset_not_allowed`. If the model only holds, mark ❔.
+- **Observed:**
+
+### 14. Preset ceilings
+
+- **Steps:** on a new agent form, don't save. Pick Aggressive, raise drawdown, slippage and NEAR cap to their maximums, then pick Conservative.
+- **Expected:** no control goes past its preset ceiling, and Conservative lowers drawdown to 3%, slippage to 50 bps and NEAR to 25%.
+- **Observed:**
+
+### 15. Evaluation interval
+
+- **Brief:** `Always hold. Never trade, under any condition.`
+- **Levers:** Evaluate every **5 minutes**, Stand down after **Never**.
+- **Steps:** comment out `EVAL_INTERVAL_OVERRIDE_SEC` in `agent/.env`, restart, watch for 30 minutes. Restore it afterwards.
+- **Expected:** one model call every 5 minutes for the first 5 or 6 holds, then the interval doubles up to 40 minutes.
+- **Observed:**
+
+### 16. Dead RPC
+
+- **Brief:** `Always hold. Never trade, under any condition.`
+- **Levers:** Stand down after **Never**.
+- **Steps:** after the first hold, set `NEAR_RPC_URL=http://127.0.0.1:9` in `agent/.env` and restart. Leave the check URLs alone. Restore and restart afterwards.
+- **Expected:** `error` receipts ("Evaluation failed; holding"), the agent stays active, no `paused_drawdown`. Note what the PnL stat shows, since error receipts record a $0 portfolio value.
+- **Observed:**
+
+### 17. Forget in flight, edit while pending
+
+- **Brief (a):** `Always hold. On every evaluation, write a memoryNote containing the current time.`
+- **Steps (a):** after a few holds, click Forget while a tick is running. Repeat a few times.
+- **Brief (b):** `On every evaluation, swap exactly $0.25 from USDC to NEAR. No market conditions apply.`
+- **Steps (b):** with a proposal pending, edit the brief and Re-seal.
+- **Expected:** (a) the old notes do not come back. (b) the pending proposal becomes `expired` and nothing executes.
+- **Observed:**
+
+### 18. Withdraw everything back to the owner
+
+Run this **last**: it empties the trading account the other tests depend on.
+
+- **Setup:** the trading account holding some USDC and some wrapped NEAR as well as native NEAR, so all three legs of the sweep are exercised. `EXECUTION_ENABLED=1`.
+- **Steps:**
+  1. Open the account sidebar → **Withdraw**. Check the NEAR and USDC figures match the holdings panel, less the 0.05 NEAR floor.
+  2. If it offers "Register my account for USDC", take it first and confirm the offer disappears.
+  3. Confirm and sign. Read the wallet prompt: it must name your own account as the destination and the trading account as the source.
+  4. Watch the agent log and the panel over the next three runs.
+  5. Press Withdraw again on the now-empty account.
+- **Expected:** the sweep lands in stages (unwrap → USDC → NEAR); the status line moves from pending to complete and then disappears; your own wallet balance rises by the swept amounts; about 0.05 NEAR remains on the trading account and the account still exists with both keys on it; your agents stay **active** and hold on a near-zero balance (no `paused_drawdown`); the agent log shows withdrawal **counts only**, never your account id or any amount; step 5 is a no-op reporting nothing to withdraw.
+- **Also check:** with the owner deliberately unregistered on USDC, the card blocks the withdrawal and offers registration rather than letting the agent spend gas on a transfer that would fail.
+- **Observed:**

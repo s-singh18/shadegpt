@@ -386,9 +386,9 @@ const DRAWER_EXIT_MS = 220;
 /** Drag limits for the drawer. The CSS clamp() on the dialog must use the same two values. */
 const DRAWER_MIN_PX = 448; // 28rem, the default width
 const DRAWER_MAX_VW = 0.45;
-const DRAWER_WIDTH_KEY = "shadenet.drawerWidth";
+const DRAWER_WIDTH_KEY = "shadegpt.drawerWidth";
 const DRAWER_KEY_STEP_PX = 32;
-const DRAWER_WIDTH_EVENT = "shadenet:drawer-width";
+const DRAWER_WIDTH_EVENT = "shadegpt:drawer-width";
 
 const drawerMaxPx = () => (typeof window === "undefined" ? DRAWER_MIN_PX : Math.max(DRAWER_MIN_PX, Math.round(window.innerWidth * DRAWER_MAX_VW)));
 const clampDrawer = (px: number) => Math.round(Math.min(drawerMaxPx(), Math.max(DRAWER_MIN_PX, px)));
@@ -411,24 +411,26 @@ function subscribeDrawerWidth(onChange: () => void) {
  */
 export function Drawer({ open, onClose, label, children }: { open: boolean; onClose: () => void; label: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [closing, setClosing] = useState(false);
   const width = useSyncExternalStore(subscribeDrawerWidth, drawerWidthPx, () => DRAWER_MIN_PX);
   const maxWidth = useSyncExternalStore(subscribeDrawerWidth, drawerMaxPx, () => DRAWER_MIN_PX);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The exit animation is driven straight on the dialog element, not through state: the dialog is an
+  // external system this effect already drives (showModal/close), and a setState here would cascade
+  // a render on every open and close. React never writes data-closing, so it won't fight us for it.
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     clearTimeout(timer.current);
     if (open) {
-      setClosing(false);
+      delete d.dataset.closing;
       if (!d.open) d.showModal();
       return;
     }
     if (!d.open) return;
-    setClosing(true);
+    d.dataset.closing = "true";
     timer.current = setTimeout(() => {
       d.close();
-      setClosing(false);
+      delete d.dataset.closing;
     }, DRAWER_EXIT_MS);
   }, [open]);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -441,7 +443,6 @@ export function Drawer({ open, onClose, label, children }: { open: boolean; onCl
       ref={ref}
       style={{ "--drawer-w": `${width}px` } as CSSProperties}
       aria-label={label}
-      data-closing={closing || undefined}
       onClose={onClose}
       onCancel={(e) => {
         // Escape would close instantly; route it through onClose so the exit animation plays.

@@ -18,6 +18,14 @@ services:
       ENGINE: nearai
       NEARAI_API_KEY: ${NEARAI_API_KEY}
       NEARAI_MODEL: ${NEARAI_MODEL}
+      # The prompt is encrypted to the model's attested key. Left unset it is already on; it is
+      # named here so a deploy cannot quietly inherit NEARAI_E2EE=0 from the host environment.
+      # This CVM needs egress to api.trustedservices.intel.com (Intel TCB collateral) and
+      # nras.attestation.nvidia.com (GPU evidence) or attestation will not verify. Neither sees
+      # the prompt, and both are anchored in keys compiled into the verifier, so they are trusted
+      # for availability only. To keep egress to NEAR alone, route collateral through
+      # cloud.near.ai instead (see README › Security model).
+      NEARAI_E2EE: "1"
       MARKET: live
       SIGNALS: live
       ONECLICK_JWT: ${ONECLICK_JWT}

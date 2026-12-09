@@ -9,5 +9,6 @@ export * from "./receipt";
 export * from "./strategy";
 export * from "./trading";
 export * from "./recovery";
+export * from "./withdraw";
 export * from "./internal";
 export * from "./memory";

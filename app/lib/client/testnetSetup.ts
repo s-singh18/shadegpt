@@ -78,6 +78,8 @@ export interface SetupStatus {
   ownerBalanceNear: number;
   /** USDC on your own account, in the token's smallest units; null if it couldn't be read. */
   ownerUsdcUnits: string | null;
+  /** Whether your OWN account can receive USDC. The agent cannot send it back until this is true. */
+  ownerUsdcRegistered: boolean;
   funded: boolean;
   /** Problems worth stopping for, in plain words. */
   warnings: string[];
@@ -234,13 +236,33 @@ async function readNearPriceUsd(rpcUrl: string): Promise<number | null> {
   }
 }
 
+/**
+ * Whether `accountId` is storage-registered on a NEP-141 token. A transfer to an unregistered
+ * receiver fails, so this is what the withdraw flow checks on your OWN account before asking the
+ * agent to send USDC back. Fails closed: an unreadable answer counts as unregistered.
+ */
+export async function readStorageRegistered(rpcUrl: string, tokenId: string, accountId: string): Promise<boolean> {
+  try {
+    const r = await rpc<{ result: number[] }>(rpcUrl, {
+      request_type: "call_function",
+      finality: "final",
+      account_id: tokenId,
+      method_name: "storage_balance_of",
+      args_base64: btoa(JSON.stringify({ account_id: accountId })),
+    });
+    return (JSON.parse(new TextDecoder().decode(new Uint8Array(r.result))) as { total: string } | null) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** What still needs doing. Reads the chain, so it reflects reality rather than local state. */
 export async function readSetupStatus(rpcUrl: string, accountId: string, agentKey: AgentTradingKeyStatement): Promise<SetupStatus> {
   // Never trust the statement's account field on its own: the id must be the key's implicit account.
   const tradingAccountId = implicitAccountId(agentKey.publicKey);
   if (agentKey.tradingAccountId !== tradingAccountId) throw new Error("The agent's trading-key statement names the wrong account. Don't fund it.");
 
-  const [trading, owner, storage, ownerUsdcUnits] = await Promise.all([
+  const [trading, owner, storage, ownerUsdcUnits, ownerUsdcRegistered] = await Promise.all([
     Promise.all([
       rpc<{ amount: string }>(rpcUrl, { request_type: "view_account", finality: "final", account_id: tradingAccountId }).then(
         (a) => a.amount,
@@ -261,24 +283,9 @@ export async function readSetupStatus(rpcUrl: string, accountId: string, agentKe
       keyList(rpcUrl, accountId).then((l) => fullAccess(l.keys)),
       rpc<{ amount: string }>(rpcUrl, { request_type: "view_account", finality: "final", account_id: accountId }).then((a) => a.amount),
     ]),
-    Promise.all(
-      STORAGE_TOKENS.map(async (tokenId) => {
-        try {
-          const r = await rpc<{ result: number[] }>(rpcUrl, {
-            request_type: "call_function",
-            finality: "final",
-            account_id: tokenId,
-            method_name: "storage_balance_of",
-            args_base64: btoa(JSON.stringify({ account_id: tradingAccountId })),
-          });
-          const parsed = JSON.parse(new TextDecoder().decode(new Uint8Array(r.result))) as { total: string } | null;
-          return { tokenId, registered: parsed !== null };
-        } catch {
-          return { tokenId, registered: false };
-        }
-      }),
-    ),
+    Promise.all(STORAGE_TOKENS.map(async (tokenId) => ({ tokenId, registered: await readStorageRegistered(rpcUrl, tokenId, tradingAccountId) }))),
     readTokenBalance(rpcUrl, TESTNET_TOKENS.USDC.tokenId, accountId),
+    readStorageRegistered(rpcUrl, TESTNET_TOKENS.USDC.tokenId, accountId),
   ]);
 
   const [amount, onAccount] = trading;
@@ -319,6 +326,7 @@ export async function readSetupStatus(rpcUrl: string, accountId: string, agentKe
     balanceNear,
     ownerBalanceNear: toNear(ownerAmount),
     ownerUsdcUnits,
+    ownerUsdcRegistered,
     funded,
     warnings,
     ready: phase === "active" && agentKeyOnAccount && funded && storage.every((s) => s.registered) && !foreignKeys.length,
@@ -375,6 +383,21 @@ export function planActivation(accountId: string, status: SetupStatus): SetupTra
     });
   }
   return out;
+}
+
+/**
+ * Registering your OWN account on the USDC token, so the agent can send USDC back to you. A
+ * NEP-141 transfer to an unregistered receiver fails, so this has to happen before a withdrawal,
+ * and you pay for it: it is storage on your account, and having the agent pay would mean spending
+ * the funds you are withdrawing. Refunded if you are already registered.
+ */
+export function planOwnerUsdcRegistration(accountId: string): SetupTransaction[] {
+  return [
+    {
+      receiverId: TESTNET_TOKENS.USDC.tokenId,
+      actions: [{ type: "FunctionCall", methodName: "storage_deposit", args: { account_id: accountId, registration_only: true }, deposit: STORAGE_DEPOSIT_YOCTO }],
+    },
+  ];
 }
 
 /**

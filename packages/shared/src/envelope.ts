@@ -154,4 +154,6 @@ export const aad = {
   memory: (strategyId: string, accountId: string) => `memory:${strategyId}:${accountId}`,
   /** The user's signed recovery-key authorization for their trading account, sealed to the enclave. */
   recovery: (accountId: string) => `recovery:${accountId}`,
+  /** The user's signed request to send their trading account back to them, sealed to the enclave. */
+  withdraw: (accountId: string) => `withdraw:${accountId}`,
 };

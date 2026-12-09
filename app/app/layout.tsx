@@ -13,7 +13,7 @@ const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrai
 const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start" });
 
 export const metadata: Metadata = {
-  title: { default: "ShadeNet AI · private AI trading on NEAR", template: "%s · ShadeNet AI" },
+  title: { default: "ShadeGPT.AI · private AI trading on NEAR", template: "%s · ShadeGPT.AI" },
   description: "Encrypted strategy vaults: a TEE agent trades your confidential NEAR Intents balance within hard limits you set.",
   referrer: "no-referrer",
 };

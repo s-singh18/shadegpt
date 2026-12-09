@@ -15,9 +15,10 @@ import { chainTotalUsd } from "./ChainHoldings";
 import { DayChange, Holdings, MASK } from "./Holdings";
 import { WalletHoldings } from "./WalletHoldings";
 import { RPC_URL, TestnetSetupCard } from "./TestnetSetupCard";
+import { WithdrawCard } from "./WithdrawCard";
 import { TestnetSetupProvider, useSharedTestnetSetup } from "./TestnetSetupProvider";
 
-type Section = "access" | "fund";
+type Section = "access" | "fund" | "withdraw";
 
 interface AccountDrawerState {
   /** Open the sidebar, optionally scrolled to a section. */
@@ -32,9 +33,9 @@ export function useAccountDrawer(): AccountDrawerState {
   return v;
 }
 
-const HIDE_KEY = "shadenet.hideBalances";
+const HIDE_KEY = "shadegpt.hideBalances";
 
-const HIDE_EVENT = "shadenet:hide-balances";
+const HIDE_EVENT = "shadegpt:hide-balances";
 
 function subscribeHidden(onChange: () => void) {
   window.addEventListener("storage", onChange);
@@ -253,6 +254,13 @@ function AccountDrawer({
                 <AgentKeyCard flat />
               )}
             </AccountSection>
+            {/* Account-wide, like trading access: one trading account serves every agent, so the
+                control lives here and agent pages only link to it. */}
+            {testnet && (
+              <AccountSection id="withdraw" title="Withdraw" open={section === "withdraw"}>
+                <WithdrawCard flat hidden={hidden} />
+              </AccountSection>
+            )}
             {deposits === "live" && !testnet && (
               <AccountSection id="fund" title="Fund" open={section === "fund"}>
                 <DepositCard flat />

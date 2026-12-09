@@ -33,6 +33,7 @@ function status(over: Partial<SetupStatus> = {}): SetupStatus {
     agentKeyOnAccount: false,
     recoveryKeys: [],
     recoveryKeyOnAccount: false,
+    ownerUsdcRegistered: true,
     foreignKeys: [],
     ownerFullAccessKeys: [USER_KEY],
     storage: [

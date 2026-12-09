@@ -108,6 +108,15 @@ function applySchema(db: DatabaseSync): void {
       envelope   TEXT NOT NULL,             -- account, sealed to the enclave (kid) so we never
       updated_at INTEGER NOT NULL           -- see which key, only that one was authorized.
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS withdraw_requests (
+      account_id TEXT PRIMARY KEY,          -- testnet mode: the user's signed request to send
+      request_id TEXT NOT NULL,             -- their trading account back to themselves, sealed to
+      kid        TEXT NOT NULL,             -- the enclave (kid). We relay it and record the status
+      envelope   TEXT NOT NULL,             -- the agent reports; we cannot read or forge it. The
+      status     TEXT NOT NULL,             -- row is deleted once the agent reports it done, and
+      note       TEXT NOT NULL,             -- the destination is inside the signature, never here.
+      updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS enclave (
       id         INTEGER PRIMARY KEY CHECK (id = 1),
       report     TEXT NOT NULL,
