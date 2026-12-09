@@ -53,6 +53,11 @@ export const LlmAttestation = z.object({
   encrypted: z.boolean().default(false),
   /** The quote-bound model public key the prompt was encrypted to, hex. */
   modelPubKey: z.string().nullable().default(null),
+  /**
+   * Phala ACI E2EE version the prompt was field-encrypted under ("2.1" or "2"), to the gateway
+   * TEE's attested key. null when not used (NEAR AI, or Phala over pinned TLS only).
+   */
+  e2eeVersion: z.string().max(10).nullable().default(null),
   /** Who signed the response receipt: the model's own TEE, or the gateway. */
   signatureKind: z.enum(["provider_tee", "gateway"]).nullable().default(null),
   /** Intel TCB status of the attestation report that was accepted. */

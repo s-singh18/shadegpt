@@ -12,3 +12,5 @@ export * from "./recovery";
 export * from "./withdraw";
 export * from "./internal";
 export * from "./memory";
+export * from "./jcs";
+export * from "./phalaE2ee";

@@ -48,6 +48,11 @@ export interface AgentConfig {
     composeHashes: string[];
     /** Ask the gateway to route only to zero-data-retention providers. */
     zdr: boolean;
+    /**
+     * Field-level ACI E2EE to the gateway TEE's attested key. "off": pinned TLS only. "2.1": require
+     * v2.1. "2": accept v2 as a floor; v2.1 is still used whenever the keyset lists it.
+     */
+    e2ee: "off" | "2.1" | "2";
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   market: "mock" | "live" | "testnet";
@@ -186,6 +191,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       maxTokens: num(env, "PHALA_MAX_TOKENS", 4000),
       composeHashes: (env.PHALA_COMPOSE_HASHES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
       zdr: env.PHALA_ZDR !== "0",
+      // Off while NEAR AI is the engine under test. Turn on ("2.1") after a live Phala tick.
+      e2ee: oneOf(env, "PHALA_E2EE", ["off", "2.1", "2"] as const, "off"),
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
     market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
@@ -210,6 +217,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.market === "mock") bad.push("MARKET=mock");
     if (cfg.signals === "mock") bad.push("SIGNALS=mock");
     if (cfg.engine === "nearai" && !cfg.nearAi.e2ee) bad.push("NEARAI_E2EE=0 (the prompt would leave the enclave in cleartext)");
+    if (cfg.engine === "phala" && cfg.phala.e2ee === "2") bad.push("PHALA_E2EE=2 (v2 lets a party in the middle swap the reply key; use 2.1)");
     if (cfg.accountKeyCheck === "off") bad.push("ACCOUNT_KEY_CHECK=off");
     if (cfg.rootKeyHex) bad.push("AGENT_ROOT_KEY (keys must come from the TEE)");
     if (bad.length) throw new Error(`refusing dev settings in production: ${bad.join(", ")} (set ALLOW_DEV=1 to override)`);

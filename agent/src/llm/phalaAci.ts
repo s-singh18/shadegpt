@@ -14,6 +14,8 @@
 // that tick. A wrong guess can only stop trading; it can never let an unverified response through.
 // Once the package is installed: switch to a static import and replace the lookups with its types.
 
+import { type E2eeKey, normalizeX25519Hex } from "@shade/shared";
+
 /** A receipt as GET /v1/aci/receipts/{id} returns it (ACI spec §9). */
 export interface AciReceipt {
   api_version: string;
@@ -51,6 +53,12 @@ export interface AciSession {
   tcbStatus: string | null;
   /** When the attested keyset expires, ms since epoch. Reconnect after this. */
   notAfter: number | null;
+  /**
+   * X25519 E2EE keys from the VERIFIED keyset (workload_keyset.e2ee_public_keys). The quote binds
+   * the keyset digest, so these are attested. Empty when none could be read: with PHALA_E2EE on,
+   * the engine then sends nothing.
+   */
+  e2eeKeys: E2eeKey[];
   /** Check a receipt's signature against the attested receipt-signing keys. Never throws. */
   verifyReceiptSignature(receipt: AciReceipt): Promise<boolean>;
   close(): Promise<void>;
@@ -102,6 +110,16 @@ export const connectPhalaAci: AciConnect = async (o) => {
   const notAfterRaw = keyset?.not_after ?? keyset?.notAfter ?? identity?.notAfter;
   const notAfter = typeof notAfterRaw === "number" ? notAfterRaw * (notAfterRaw < 1e12 ? 1000 : 1) : typeof notAfterRaw === "string" ? Date.parse(notAfterRaw) || null : null;
 
+  // Only from the keyset the verifier attested. Never from service_capabilities, which the quote
+  // does not cover (E2EE spec §10.1). Entries that are not 32-byte X25519 keys are skipped.
+  const rawKeys = keyset?.e2ee_public_keys ?? keyset?.e2eePublicKeys;
+  const e2eeKeys: E2eeKey[] = (Array.isArray(rawKeys) ? rawKeys : []).flatMap((k) => {
+    const e = obj(k);
+    const publicKey = normalizeX25519Hex(e?.public_key ?? e?.publicKey);
+    const algo = str(e?.algo);
+    return publicKey && algo ? [{ keyId: str(e?.key_id, e?.keyId) ?? "", algo, publicKey }] : [];
+  });
+
   const verifyReceipt = aci?.verifyReceipt;
   const close = aci?.close;
   return {
@@ -111,6 +129,7 @@ export const connectPhalaAci: AciConnect = async (o) => {
     composeHash: str(identity?.composeHash, transcript?.composeHash),
     tcbStatus: str(identity?.tcbStatus, transcript?.tcbStatus, obj(transcript?.verdict)?.tcbStatus),
     notAfter,
+    e2eeKeys,
     async verifyReceiptSignature(receipt) {
       if (typeof verifyReceipt !== "function") return false;
       try {

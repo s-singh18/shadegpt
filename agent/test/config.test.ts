@@ -87,7 +87,20 @@ describe("readConfig: Phala engine", () => {
       maxTokens: 4000,
       composeHashes: [],
       zdr: true,
+      e2ee: "off",
     });
+  });
+
+  it("parses PHALA_E2EE, and refuses v2 in production since it does not protect the reply key", () => {
+    expect(readConfig(base({ PHALA_E2EE: "2.1" })).phala.e2ee).toBe("2.1");
+    expect(readConfig(base({ PHALA_E2EE: "2" })).phala.e2ee).toBe("2");
+    expect(() => readConfig(base({ PHALA_E2EE: "on" }))).toThrow(/PHALA_E2EE/);
+    const prod = {
+      NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "phala", PHALA_AI_API_KEY: "k",
+      MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc",
+    };
+    expect(() => readConfig({ ...prod, PHALA_E2EE: "2" })).toThrow(/PHALA_E2EE=2/);
+    expect(readConfig({ ...prod, PHALA_E2EE: "2.1" }).phala.e2ee).toBe("2.1");
   });
 
   it("parses the compose-hash allowlist and refuses malformed entries", () => {

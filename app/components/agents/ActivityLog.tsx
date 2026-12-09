@@ -211,9 +211,10 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
               )}
             </div>
           )}
-          {/* Only on the E2EE path: the prompt was encrypted to a key bound to the model's own
-              attestation quote, so the gateway never saw it. */}
-          {r.attestation.llm?.encrypted && (
+          {/* Only on the NEAR AI E2EE path: the prompt was encrypted to a key bound to the model's
+              own attestation quote, so the gateway never saw it. Phala E2EE ends at the gateway, so
+              it is described separately below. */}
+          {r.attestation.llm?.encrypted && r.attestation.llm.provider !== "phala" && (
             <div>
               <span className="text-faint">Prompt encrypted to </span>
               <Mono>{r.attestation.llm.modelPubKey ? `${r.attestation.llm.modelPubKey.slice(0, 16)}…` : "attested model key"}</Mono>
@@ -229,12 +230,17 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
               )}
             </div>
           )}
-          {/* Phala: the prompt went over TLS pinned to the attested gateway's keyset; the gateway
-              TEE sees it and forwards it to the model's TEE over a verified upstream session. A
+          {/* Phala: the prompt went over TLS pinned to the attested gateway's keyset, and with
+              PHALA_E2EE also field-encrypted to that gateway's attested key. Either way the gateway
+              TEE decrypts it and forwards it to the model's TEE over a verified upstream session. A
               response whose receipt did not verify was never acted on. */}
           {r.attestation.llm?.provider === "phala" && (
             <div>
-              <span className="text-faint">Sent over TLS pinned to attested gateway </span>
+              <span className="text-faint">
+                {r.attestation.llm.encrypted
+                  ? `Prompt encrypted (E2EE v${r.attestation.llm.e2eeVersion ?? "?"}) to attested gateway `
+                  : "Sent over TLS pinned to attested gateway "}
+              </span>
               <Mono>{r.attestation.llm.keysetDigest ? `${r.attestation.llm.keysetDigest.slice(0, 23)}…` : "keyset"}</Mono>
               {r.attestation.llm.responseVerified ? (
                 <span className="text-faint">
