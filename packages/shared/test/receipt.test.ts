@@ -40,6 +40,35 @@ describe("LlmAttestation back-compat", () => {
     expect(got.responseVerified).toBe(true);
   });
 
+  it("defaults the Phala fields to null on a receipt sealed before they existed", () => {
+    const got = LlmAttestation.parse(legacy);
+    expect(got.receiptId).toBeNull();
+    expect(got.keysetDigest).toBeNull();
+    expect(got.composeHash).toBeNull();
+    expect(got.upstreamSessionId).toBeNull();
+    expect(got.upstreamVerified).toBeNull();
+  });
+
+  it("keeps a full Phala record intact", () => {
+    const phala = {
+      provider: "phala",
+      modelId: "qwen/qwen4-35b-a3b",
+      chatId: "chatcmpl-1",
+      signature: "sig",
+      signingAddress: "dstack-kms-receipt-ed25519-v1",
+      signedText: null,
+      signatureKind: "gateway",
+      tcbStatus: "UpToDate",
+      responseVerified: true,
+      receiptId: "rcpt-1",
+      keysetDigest: `sha256:${"ab".repeat(32)}`,
+      composeHash: `sha256:${"cd".repeat(32)}`,
+      upstreamSessionId: "sess-1",
+      upstreamVerified: true,
+    };
+    expect(LlmAttestation.parse(phala)).toEqual({ ...phala, encrypted: false, modelPubKey: null });
+  });
+
   it("rejects a signature kind it does not know", () => {
     expect(() => LlmAttestation.parse({ ...legacy, signatureKind: "self_signed" })).toThrow();
   });

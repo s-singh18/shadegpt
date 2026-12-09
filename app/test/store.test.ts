@@ -31,7 +31,7 @@ import { MockWithdrawer } from "../../agent/src/adapters/withdraw";
 import { readConfig } from "../../agent/src/config";
 import { buildReport } from "../../agent/src/enclave/attestation";
 import { keysFromRoot } from "../../agent/src/enclave/keys";
-import { MockModel } from "../../agent/src/llm/nearai";
+import { MockModel } from "../../agent/src/llm/model";
 import { type Deps, tick } from "../../agent/src/loop";
 import { closeDbForTests, getDb } from "@/lib/server/db";
 import { HttpError } from "@/lib/server/http";

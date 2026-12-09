@@ -59,7 +59,7 @@ import type { Signals } from "./adapters/signals";
 import type { ActivationOutcome, Activator } from "./adapters/tradingAccount";
 import { type WithdrawOutcome, type Withdrawer, withdrawNote, withdrawStatusOf } from "./adapters/withdraw";
 import type { EnclaveKeys } from "./enclave/keys";
-import type { DecisionModel } from "./llm/nearai";
+import type { DecisionModel } from "./llm/model";
 import {
   NOTE_HISTORY_LIMIT,
   OUTCOME_HISTORY_LIMIT,
@@ -507,8 +507,14 @@ export async function tick(d: Deps): Promise<TickSummary> {
       o.state.lastModelAt = now;
       r.attestation = attestation(llm.attestation);
       if (!llm.decision) {
-        recordOutcome(o, "llm_invalid", null, "unparseable");
-        addReceipt(o, { ...r, status: "llm_invalid", note: "Model output was not a valid decision; held." });
+        // A response whose signed receipt didn't verify is discarded even if it parsed.
+        const unverified = llm.invalid === "unverified";
+        recordOutcome(o, "llm_invalid", null, unverified ? "receipt unverified" : "unparseable");
+        addReceipt(o, {
+          ...r,
+          status: "llm_invalid",
+          note: unverified ? "Model response's signed receipt did not verify; held." : "Model output was not a valid decision; held.",
+        });
         return;
       }
       decision = llm.decision;

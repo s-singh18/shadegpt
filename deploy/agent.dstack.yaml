@@ -25,6 +25,8 @@ services:
       # the prompt, and both are anchored in keys compiled into the verifier, so they are trusted
       # for availability only. To keep egress to NEAR alone, route collateral through
       # cloud.near.ai instead (see README › Security model).
+      # Opt-in alternative: ENGINE=phala with PHALA_AI_API_KEY / PHALA_MODEL / PHALA_COMPOSE_HASHES.
+      # Not end-to-end encrypted: Phala's gateway TEE sees the prompt (README › Security model).
       NEARAI_E2EE: "1"
       MARKET: live
       SIGNALS: live

@@ -1,10 +1,10 @@
 # ShadeGPT.AI
 
-A private, agentic, cross-chain trading platform on NEAR. Each strategy is an **Encrypted Strategy Vault**. You write a plain-English thesis and set hard limits ("levers"), and both are encrypted in your browser to an agent running inside a TEE. The agent (a **Shade Agent**) evaluates the strategy against live signals with a NEAR AI model. A deterministic guardrail layer, not the model, decides whether a trade may be signed. Trades go through **NEAR Intents** solvers, not a public mempool.
+A private, agentic, cross-chain trading platform on NEAR. Each strategy is an **Encrypted Strategy Vault**. You write a plain-English thesis and set hard limits ("levers"), and both are encrypted in your browser to an agent running inside a TEE. The agent (a **Shade Agent**) evaluates the strategy against live signals with a model served from a TEE (NEAR AI Cloud with the prompt end-to-end encrypted to the model, by default; Phala Confidential AI as an opt-in). A deterministic guardrail layer, not the model, decides whether a trade may be signed. Trades go through **NEAR Intents** solvers, not a public mempool.
 
 ```
  browser ──seal(strategy, levers)──▶ web (Next.js + SQLite: sealed blobs only) ◀──pull/push, sealed──  Shade Agent (TEE)
-   ▲  verifies TEE attestation                                                                       │  NEAR AI model (proposes)
+   ▲  verifies TEE attestation                                                                       │  TEE-hosted model (proposes)
    │  opens receipts/approvals with its own key                                                      │  guardrails.ts (decides)
    └──────────── NEP-413 signatures (sign-in, copilot approvals) ────────────────────────────────────┘  1Click / NEAR Intents (executes)
 ```
@@ -14,7 +14,7 @@ A private, agentic, cross-chain trading platform on NEAR. Each strategy is an **
 | Path | What |
 |---|---|
 | `packages/shared` | Schemas (levers, strategy, LLM decision, receipts), the sealed-envelope crypto, **`validateDecision` (the guardrails)**, attestation and NEP-413 verification. Pure TypeScript, shared by browser, server and enclave. |
-| `agent` | The Shade Agent: the tick loop, enclave keys and attestation (dstack), and adapters for market (1Click + intents.near on mainnet, Rhea Finance on testnet), signals, execution and NEAR AI. Each adapter has a mock. `adapters/nearTx.ts` builds, signs and broadcasts real NEAR transactions (Borsh written out by hand, so the enclave image pulls in no chain SDK). |
+| `agent` | The Shade Agent: the tick loop, enclave keys and attestation (dstack), and adapters for market (1Click + intents.near on mainnet, Rhea Finance on testnet), signals, execution and inference (`llm/phala.ts`, `llm/nearai.ts`). Each adapter has a mock. `adapters/nearTx.ts` builds, signs and broadcasts real NEAR transactions (Borsh written out by hand, so the enclave image pulls in no chain SDK). |
 | `app` | Next.js 16 UI and API: wallet sign-in, Strategy Builder, levers, per-agent pages (metrics, Copilot approvals, activity log), the account sidebar (balance, trading keys, funding), attestation modal. The SQLite store holds public account ids and ciphertext. |
 | `deploy` | `Dockerfile` (targets `web`, `agent`), `compose.yaml` (app host), `agent.dstack.yaml` (agent in a TEE). |
 
@@ -43,24 +43,44 @@ pnpm --filter ./app test:e2e   # builds, starts app + agent, drives the browser 
 - **Guardrails are code.** `packages/shared/src/guardrails.ts` runs in the enclave before anything is signed. It checks pause and daily drawdown, allowed assets, balance, max trade size, the **$500 Autopilot hard cap**, the USDC reserve floor, allocation after the trade (from the solver's quote, not the model's numbers), quote freshness, and slippage. Over-limit trades are rejected, never clamped down. Take-profit and stop-loss fire deterministically, without the model.
 - **Copilot approvals** are NEP-413 signatures over a hash of the exact proposal. On approval the enclave verifies the signature and that the key belongs to the account. It then re-quotes and re-runs every guardrail before executing.
 - **Signing key.** The agent derives one ed25519 key per account inside the TEE and signs a statement binding it to the account with its attested identity key. The UI verifies that statement before offering to register the key on `intents.near` (`add_public_key`). Revoking is `remove_public_key`. No private key ever leaves the browser or the enclave. **Known limit:** a key registered on `intents.near` has full control of that account's whole intents balance — it can `ft_withdraw` anywhere and remove your other keys — so the mainnet path has no bound on blast radius yet. Testnet mode bounds it with a separate trading account the user funds; mainnet needs the same treatment (see `ROADMAP.md`).
-- **Prompts.** The decision prompt is end-to-end encrypted to the model (NEAR AI E2EE v4), so the
-  one place plaintext strategy data used to leave the enclave no longer does. The agent takes the
-  model's public key from a TDX attestation report it verifies itself, checks that key against the
-  report's signer, then encrypts the whole request body to it (X25519 → HKDF-SHA256 →
-  XChaCha20-Poly1305, with the body padded to a Padme bucket). NEAR AI's gateway sees only routing
-  metadata: the model id, the stream flag and two public keys. The response carries a signature
-  that is verified byte-for-byte against the request, and the receipt records the attested key, the
-  TCB status and whether that check passed. Verification needs egress to
-  `api.trustedservices.intel.com` and `nras.attestation.nvidia.com`; neither sees the prompt, and
-  both are anchored in keys compiled into the verifier, so they are trusted for availability only —
-  a hostile one makes verification *fail*, it cannot forge a pass. **Failure is closed:** if no
-  attested model key can be verified, the agent does not send the prompt at all — there is nothing
-  safe to encrypt to, and plaintext is not a fallback — so that strategy records an `error` receipt
-  and holds for the tick. A *receipt* that cannot be verified is different: the decision stands and
-  the receipt is marked `responseVerified: false`. `NEARAI_E2EE=0` restores the old
-  plaintext path for debugging and is refused in production without `ALLOW_DEV=1`. **Known limit:**
-  there is no forward secrecy at the request level, because requests are encrypted to a long-lived
-  model key, so compromise of that key would expose previously captured ciphertext.
+- **Prompts (NEAR AI, `ENGINE=nearai`, the default).** The decision prompt is end-to-end encrypted to
+  the model (NEAR AI E2EE v4). The agent takes the model's public key from a TDX attestation
+  report it verifies itself, checks that key against the report's signer, then encrypts the whole
+  request body to it (X25519 → HKDF-SHA256 → XChaCha20-Poly1305, with the body padded to a Padme
+  bucket). NEAR AI's gateway sees only routing metadata: the model id, the stream flag and two
+  public keys. The response carries a signature that is verified byte-for-byte against the
+  request, and the receipt records the attested key, the TCB status and whether that check
+  passed. Verification needs egress to `api.trustedservices.intel.com` and
+  `nras.attestation.nvidia.com`; neither sees the prompt, and both are anchored in keys compiled
+  into the verifier, so they are trusted for availability only — a hostile one makes verification
+  *fail*, it cannot forge a pass. If no attested model key can be verified, the prompt is not sent
+  and the strategy holds. A *receipt* that cannot be verified is different on this path: the
+  decision stands and the receipt is marked `responseVerified: false`. `NEARAI_E2EE=0` restores
+  the old plaintext path for debugging and is refused in production without `ALLOW_DEV=1`.
+  **Known limit:** there is no forward secrecy at the request level, because requests are
+  encrypted to a long-lived model key, so compromise of that key would expose previously captured
+  ciphertext.
+- **Prompts (Phala, `ENGINE=phala`, opt-in).** Not the default, because it is **not end-to-end
+  encrypted**. The decision prompt only ever reaches attested TEEs, but there is one more of them
+  than on the NEAR AI path, so be precise about it. The agent
+  connects to Phala's gateway with `@phala/aci-verifier`, which fetches the gateway's attestation
+  with a fresh nonce, verifies its TDX quote against Intel DCAP collateral, checks the workload
+  keyset digest, its expiry and the measured compose hash (against `PHALA_COMPOSE_HASHES` when
+  set), and pins TLS to the attested key. The prompt goes over that pinned channel. **TLS
+  terminates inside the gateway's TEE, so the gateway sees the plaintext prompt**, and it forwards
+  it to the model's TEE over an attested upstream session. Phala's optional E2EE v2 also decrypts
+  at the gateway, so it would not change this, and it is not used. Every response carries a
+  signed receipt, and the agent checks it before using the decision: the signature, `aci/1`, that
+  it names the keyset we attested, that its body hashes are of our exact request and response
+  bytes, the model, and that every upstream hop recorded `verified` and `required`. Requests ask
+  for zero-data-retention routing (`PHALA_ZDR=1`). **Failure is closed, twice:** with no verified
+  gateway the prompt is never sent (that strategy records an `error` receipt and holds); and a
+  response whose receipt fails any check is discarded, even if it parsed, and the strategy holds
+  with an `llm_invalid` receipt. That is stricter than the NEAR path above. **Known limits:**
+  the gateway is inside the trust boundary, so pin its compose hash once a release is reviewed
+  (production warns while `PHALA_COMPOSE_HASHES` is empty); and the SDK mapping in
+  `agent/src/llm/phalaAci.ts` was written from Phala's docs and has not yet run against the live
+  gateway (see the integration table).
 - **Metadata.** The agent pulls work and pushes results on a fixed, jittered schedule for all users. Deposit quotes go out from the server, not the browser. Signals are fetched inside the enclave and reduced to numbers. Logs carry counts only. The e2e test greps the database and both logs for a canary thesis.
 - **What the server stores:** account ids, sealed blobs, timestamps, statuses (active/paused, pending/approved…, and a withdrawal's pending/failed), the public attestation report, and the agent-key statements.
 
@@ -161,7 +181,7 @@ tokens), so `low` is the floor.
 
 ## Configuration
 
-Agent (`agent/.env.example`): `ATTESTATION=dev|tee`, `ENGINE=mock|nearai`, `NEARAI_E2EE=0|1` (default 1), `NEARAI_TCB_UPTODATE=0|1`, `MARKET=mock|live`, `SIGNALS=mock|live`, `EXECUTION_ENABLED=0|1`, `ACCOUNT_KEY_CHECK=off|rpc`. With `NODE_ENV=production`, the agent refuses to start with any dev setting unless `ALLOW_DEV=1`. The web server likewise refuses missing secrets or `ACCOUNT_KEY_CHECK=off`.
+Agent (`agent/.env.example`): `ATTESTATION=dev|tee`, `ENGINE=mock|nearai|phala`, `PHALA_AI_API_KEY`, `PHALA_MODEL` (default `qwen/qwen4-35b-a3b`), `PHALA_COMPOSE_HASHES`, `PHALA_ZDR=0|1` (default 1), `NEARAI_E2EE=0|1` (default 1), `NEARAI_TCB_UPTODATE=0|1`, `MARKET=mock|live`, `SIGNALS=mock|live`, `EXECUTION_ENABLED=0|1`, `ACCOUNT_KEY_CHECK=off|rpc`. With `NODE_ENV=production`, the agent refuses to start with any dev setting unless `ALLOW_DEV=1`. The web server likewise refuses missing secrets or `ACCOUNT_KEY_CHECK=off`.
 
 Web (`app/.env.example`, `deploy/env.example`):
 - Server-side: `INTERNAL_TOKEN`, `SESSION_SECRET`, `DEPOSITS=mock|live`, `ACCOUNT_KEY_CHECK`.
@@ -186,7 +206,8 @@ Written against public API shapes but **not yet exercised against the live servi
 | **Confidential balances** | `agent/src/adapters/market.ts` | Live mode reads the public `intents.near` balance (`mt_batch_balance_of`) and labels it "intents balance (public)". Confidential Mode's private-shard balance API slots in here. |
 | **Execution (mainnet)** | `agent/src/adapters/execution.ts` | Builds and signs a NEP-413 `transfer` intent to the 1Click deposit address. Publishing it to the solver relay is behind `EXECUTION_ENABLED=1`. Test it with a small amount first. |
 | **Execution (testnet)** | `agent/src/adapters/refTestnet.ts` | Direct `ft_transfer_call` into Rhea pool 1103. Quotes, prices and the Borsh transaction layout are verified against testnet; the broadcast path is behind `EXECUTION_ENABLED=1`. |
-| **NEAR AI** | `agent/src/llm/nearai.ts` | **Verified working.** Chat completions and the per-response signature endpoint (`GET /signature/{chat_id}`) both return 200 against `cloud-api.near.ai`. Use a NEAR AI first-party Private TEE model: the `anthropic/*`, `openai/*`, `google/*` and `x-ai/*` ids on the gateway route to third parties and leave the enclave. |
+| **Phala Confidential AI** (opt-in) | `agent/src/llm/phala.ts`, `agent/src/llm/phalaAci.ts` | **Not yet verified live.** Receipt checking in `phala.ts` is covered by tests against a fake gateway. `phalaAci.ts` wraps `@phala/aci-verifier`, which must be installed (`pnpm --filter @shade/agent add @phala/aci-verifier`) and then imported statically, because the agent image ships only the esbuild bundle. Its field mapping was written from Phala's docs, so check it against the package's types; anything it cannot find fails closed. |
+| **NEAR AI** (default) | `agent/src/llm/nearai.ts` | **Verified working.** Chat completions and the per-response signature endpoint (`GET /signature/{chat_id}`) both return 200 against `cloud-api.near.ai`. Use a NEAR AI first-party Private TEE model: the `anthropic/*`, `openai/*`, `google/*` and `x-ai/*` ids on the gateway route to third parties and leave the enclave. |
 | **dstack** | `agent/src/enclave/dstack.ts` | The `GetKey` / `GetQuote` socket calls. In `packages/shared/src/attestation.ts`, the browser checks key binding and measurements, but not Intel's DCAP signature chain. Use a DCAP verifier for that; the modal offers the raw quote. |
 | **Asset ids** | `packages/shared/src/assets.ts` | Check the four mainnet intents ids against `GET /v0/tokens`. The testnet registry below them is verified on chain. |
 

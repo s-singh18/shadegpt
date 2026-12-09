@@ -5,7 +5,7 @@ ShadeGPT.AI is a private, agentic trading platform on NEAR. See `README.md` for 
 ## Layout
 
 - `packages/shared`: schemas, sealed-envelope crypto, guardrails (`guardrails.ts`), attestation and NEP-413 checks. Used by the browser, the server and the enclave.
-- `agent`: the Shade Agent (tick loop, enclave keys, and market, execution and NEAR AI adapters)
+- `agent`: the Shade Agent (tick loop, enclave keys, and market, execution and inference adapters: NEAR AI with end-to-end encryption by default, Phala Confidential AI as an opt-in)
 - `app`: the Next.js UI and API
 - `deploy`: Docker, compose, dstack config
 

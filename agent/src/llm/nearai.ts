@@ -18,25 +18,14 @@
 import OpenAI from "openai";
 import { InferenceClient } from "@nearai/inference-sdk/node";
 import type { AttestationVerificationResult, VerifiedModelAttestation } from "@nearai/inference-sdk";
-import { type AgentDecision, DECISION_JSON_SCHEMA, HOLD_ON_INVALID, type LlmAttestation, parseDecision } from "@shade/shared";
+import { type LlmAttestation, parseDecision } from "@shade/shared";
 import type { AgentConfig } from "../config";
 import { fetchJson } from "../adapters/http";
+import { type DecisionModel, type DecisionRequest, type LlmResult, REQUEST_TIMEOUT_MS, blankAttestation, requestDecision } from "./model";
 import { type PromptInput, buildMessages } from "./prompt";
 
-export interface LlmResult {
-  /** null when the model's output didn't parse: the caller holds and records llm_invalid. */
-  decision: AgentDecision | null;
-  attestation: LlmAttestation;
-}
-
-export interface DecisionModel {
-  decide(input: PromptInput): Promise<LlmResult>;
-}
-
-/** How long a request may take. The old client set this on the OpenAI constructor; the NEAR AI
- * SDK has no client-level timeout, so it goes on each create() call instead. Without it a hung
- * request would stall the whole tick loop. */
-const REQUEST_TIMEOUT_MS = 60_000;
+// The NEAR AI SDK has no client-level timeout, so REQUEST_TIMEOUT_MS goes on each create() call
+// (requestDecision does that) rather than on the client.
 
 export class NearAiModel implements DecisionModel {
   /** Plaintext path only. */
@@ -80,35 +69,21 @@ export class NearAiModel implements DecisionModel {
       temperature: 0,
       max_tokens: this.cfg.nearAi.maxTokens,
       ...(this.cfg.nearAi.reasoningEffort ? { reasoning_effort: this.cfg.nearAi.reasoningEffort } : {}),
-    } satisfies Omit<OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, "response_format">;
+    } satisfies DecisionRequest;
     // Both clients expose the same chat.completions.create: the SDK's surface is
-    // Pick<OpenAI.Chat.Completions, "create">, so the body and the json_schema fallback below are
+    // Pick<OpenAI.Chat.Completions, "create">, so the body and the json_schema fallback are
     // identical on either path. On the E2EE path this object is what gets encrypted.
     const completions = (this.secure ?? this.client)!.chat.completions;
     // A verified attestation must exist before the prompt is encrypted; it also tells us which
     // key we encrypted to, for the receipt. Cached by the SDK for 60 minutes.
     const verified = this.secure ? await this.verify() : null;
-    const opts = { timeout: REQUEST_TIMEOUT_MS };
-    let completion: OpenAI.Chat.Completions.ChatCompletion;
-    try {
-      completion = await completions.create(
-        {
-          ...base,
-          response_format: { type: "json_schema", json_schema: { ...DECISION_JSON_SCHEMA, schema: { ...DECISION_JSON_SCHEMA.schema } } },
-        },
-        opts,
-      );
-    } catch (e) {
-      // Some models don't support structured output: fall back to plain JSON mode once. A timeout
-      // arrives as a bare Error with no status, so it is rethrown here rather than billed twice.
-      if ((e as { status?: number }).status !== 400) throw e;
-      completion = await completions.create({ ...base, response_format: { type: "json_object" } }, opts);
-    }
+    const completion = await requestDecision(completions, base);
     const text = completion.choices[0]?.message?.content ?? "";
     const attestation = this.secure
       ? await this.e2eeAttestation(completion.id, verified)
       : await this.signature(completion.id);
-    return { decision: parseDecision(text), attestation };
+    const decision = parseDecision(text);
+    return decision ? { decision, attestation } : { decision, attestation, invalid: "unparseable" };
   }
 
   /**
@@ -136,17 +111,10 @@ export class NearAiModel implements DecisionModel {
       (m) => m.signer.signingAlgo === "ed25519" && m.signingPublicKey,
     );
     const att: LlmAttestation = {
-      provider: "near-ai",
-      modelId: this.cfg.nearAi.model,
-      chatId,
-      signature: null,
-      signingAddress: null,
-      signedText: null,
+      ...blankAttestation("near-ai", this.cfg.nearAi.model, chatId),
       encrypted: true,
       modelPubKey: selected?.signingPublicKey ?? null,
-      signatureKind: null,
       tcbStatus: selected?.tcbStatus ?? verified?.gateway.tcbStatus ?? null,
-      responseVerified: null,
     };
     try {
       const r = await this.secure!.verifyResponse(chatId);
@@ -167,10 +135,7 @@ export class NearAiModel implements DecisionModel {
   }
 
   private async signature(chatId: string): Promise<LlmAttestation> {
-    const att: LlmAttestation = {
-      provider: "near-ai", modelId: this.cfg.nearAi.model, chatId, signature: null, signingAddress: null, signedText: null,
-      encrypted: false, modelPubKey: null, signatureKind: null, tcbStatus: null, responseVerified: null,
-    };
+    const att = blankAttestation("near-ai", this.cfg.nearAi.model, chatId);
     try {
       const url = `${this.cfg.nearAi.baseUrl}/signature/${encodeURIComponent(chatId)}?model=${encodeURIComponent(this.cfg.nearAi.model)}&signing_algo=ecdsa`;
       const s = await fetchJson<{ text?: string; signature?: string; signing_address?: string }>(url, {
@@ -182,45 +147,5 @@ export class NearAiModel implements DecisionModel {
     } catch {
       return att; // the decision stands; the receipt shows no signature
     }
-  }
-}
-
-/**
- * Dev stand-in. "rule": buy the first allowed non-USDC asset you hold none of, once fear is high,
- * then hold. Fear here means index < 50, or no fear signal at all. hold/swap/garbage force an outcome (tests).
- */
-export class MockModel implements DecisionModel {
-  constructor(private readonly mode: AgentConfig["mockLlm"]) {}
-
-  async decide(input: PromptInput): Promise<LlmResult> {
-    const attestation: LlmAttestation = {
-      provider: "mock", modelId: "mock", chatId: null, signature: null, signingAddress: null, signedText: null,
-      encrypted: false, modelPubKey: null, signatureKind: null, tcbStatus: null, responseVerified: null,
-    };
-    if (this.mode === "garbage") return { decision: null, attestation };
-    const hold: AgentDecision = { ...HOLD_ON_INVALID, confidence: 0.6, reasoning: "Mock model: conditions not met." };
-    if (this.mode === "hold") return { decision: hold, attestation };
-
-    const fg = input.signals.find((s) => s.source === "fearGreed" && s.ok)?.values.index;
-    const fearful = typeof fg !== "number" || fg < 50;
-    const target = (["SOL", "ETH", "NEAR"] as const).find((a) => input.levers.allowedAssets.includes(a) && input.balances[a] === 0);
-    const spendable = input.balances.USDC - input.levers.reserveFloorUsdc;
-    if ((this.mode === "swap" || fearful) && target && spendable >= 10) {
-      const amountUsd = Math.min(100, spendable);
-      return {
-        decision: {
-          action: "SWAP",
-          fromAsset: "USDC",
-          toAsset: target,
-          amountUsd,
-          confidence: 0.7,
-          thesisConditionsMet: [typeof fg === "number" ? `fear & greed at ${fg}` : "no sentiment data; starter position"],
-          reasoning: `Mock model: opening a small ${target} position.`,
-          memoryNote: `Opened a starter ${target} position from USDC.`,
-        },
-        attestation,
-      };
-    }
-    return { decision: hold, attestation };
   }
 }

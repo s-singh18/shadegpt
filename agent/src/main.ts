@@ -15,8 +15,16 @@ import { LiveSignals, MockSignals } from "./adapters/signals";
 import { readConfig } from "./config";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
-import { MockModel, NearAiModel } from "./llm/nearai";
+import { type DecisionModel, MockModel } from "./llm/model";
+import { NearAiModel } from "./llm/nearai";
+import { PhalaModel } from "./llm/phala";
 import { tick } from "./loop";
+
+function decisionModel(cfg: ReturnType<typeof readConfig>): DecisionModel {
+  if (cfg.engine === "phala") return new PhalaModel(cfg);
+  if (cfg.engine === "nearai") return new NearAiModel(cfg);
+  return new MockModel(cfg.mockLlm);
+}
 
 const log = (msg: string) => console.log(`[agent ${new Date().toISOString()}] ${msg}`);
 
@@ -25,6 +33,9 @@ async function main(): Promise<void> {
   const keys = await loadKeys(cfg);
   let report: AttestationReport = await buildReport(cfg, keys);
   log(`enclave ${report.mode} kid=${keys.kid} measurement=${report.measurementHash.slice(0, 16)}…`);
+  if (cfg.engine === "phala" && cfg.production && cfg.phala.composeHashes.length === 0) {
+    log("warning: PHALA_COMPOSE_HASHES is empty, so any attested Phala gateway compose is accepted");
+  }
   log(`engine=${cfg.engine} market=${cfg.market} signals=${cfg.signals} execution=${cfg.executionEnabled ? "LIVE" : "off"}`);
 
   let market: Market;
@@ -58,7 +69,7 @@ async function main(): Promise<void> {
     app: new HttpAppClient(cfg),
     market,
     executor,
-    model: cfg.engine === "nearai" ? new NearAiModel(cfg) : new MockModel(cfg.mockLlm),
+    model: decisionModel(cfg),
     signals: cfg.signals === "live" ? new LiveSignals() : new MockSignals(),
     now: Date.now,
     evalOverrideMs: cfg.evalOverrideMs,

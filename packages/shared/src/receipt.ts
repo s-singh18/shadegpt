@@ -39,10 +39,10 @@ export const QuoteSummary = z.object({
 export type QuoteSummary = z.infer<typeof QuoteSummary>;
 
 export const LlmAttestation = z.object({
-  provider: z.enum(["near-ai", "mock"]),
+  provider: z.enum(["near-ai", "phala", "mock"]),
   modelId: z.string(),
   chatId: z.string().nullable(),
-  /** NEAR AI per-response signature over request/response hashes, when the API returned one. */
+  /** Per-response signature from the provider: NEAR AI's over request/response hashes, or Phala's ACI receipt signature. */
   signature: z.string().nullable(),
   signingAddress: z.string().nullable(),
   signedText: z.string().nullable(),
@@ -59,6 +59,20 @@ export const LlmAttestation = z.object({
   tcbStatus: z.string().max(40).nullable().default(null),
   /** null = not attempted; false = the receipt could not be fetched or did not verify. */
   responseVerified: z.boolean().nullable().default(null),
+  // Phala Confidential AI (ACI) only. All default null so receipts sealed before these existed
+  // still parse. The prompt reaches Phala's gateway over TLS pinned to its attested keyset, so
+  // the gateway TEE sees plaintext; these record which attested gateway that was and whether it
+  // reported a verified upstream model TEE.
+  /** The gateway's signed receipt id (rcpt-…). */
+  receiptId: z.string().max(200).nullable().default(null),
+  /** sha256:… digest of the attested gateway keyset the TLS channel was pinned to. */
+  keysetDigest: z.string().max(100).nullable().default(null),
+  /** sha256:… compose hash measured into the gateway's TDX quote. */
+  composeHash: z.string().max(100).nullable().default(null),
+  /** The verified upstream session the gateway forwarded the prompt over. */
+  upstreamSessionId: z.string().max(200).nullable().default(null),
+  /** The receipt recorded upstream.verified with result "verified" and required true. */
+  upstreamVerified: z.boolean().nullable().default(null),
 });
 export type LlmAttestation = z.infer<typeof LlmAttestation>;
 

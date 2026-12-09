@@ -229,6 +229,24 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
               )}
             </div>
           )}
+          {/* Phala: the prompt went over TLS pinned to the attested gateway's keyset; the gateway
+              TEE sees it and forwards it to the model's TEE over a verified upstream session. A
+              response whose receipt did not verify was never acted on. */}
+          {r.attestation.llm?.provider === "phala" && (
+            <div>
+              <span className="text-faint">Sent over TLS pinned to attested gateway </span>
+              <Mono>{r.attestation.llm.keysetDigest ? `${r.attestation.llm.keysetDigest.slice(0, 23)}…` : "keyset"}</Mono>
+              {r.attestation.llm.responseVerified ? (
+                <span className="text-faint">
+                  {" · receipt verified"}
+                  {r.attestation.llm.upstreamVerified ? " · upstream TEE verified" : ""}
+                  {r.attestation.llm.tcbStatus ? ` (${r.attestation.llm.tcbStatus})` : ""}
+                </span>
+              ) : (
+                <span className="text-faint"> · receipt unverified, not acted on</span>
+              )}
+            </div>
+          )}
           {r.intentHash && (
             <div>
               <span className="text-faint">Intent </span>

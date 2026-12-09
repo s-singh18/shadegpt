@@ -2,7 +2,7 @@
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
 import { TESTNET_REF_POOL_ID } from "@shade/shared";
 
-/** The subset of OpenAI-compatible reasoning_effort values NEAR AI accepts. */
+/** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | null;
 const REASONING_EFFORTS = ["minimal", "low", "medium", "high"] as const;
 
@@ -17,7 +17,7 @@ export interface AgentConfig {
   dstackSocket: string;
   dataDir: string;
   rootKeyHex: string | null;
-  engine: "mock" | "nearai";
+  engine: "mock" | "nearai" | "phala";
   nearAi: {
     baseUrl: string;
     apiKey: string;
@@ -32,6 +32,22 @@ export interface AgentConfig {
     e2ee: boolean;
     /** Accept only an UpToDate Intel TCB, instead of the SDK's default (adds OutOfDate, TDRelaunchAdvised). */
     requireUpToDateTcb: boolean;
+  };
+  /**
+   * Phala Confidential AI. Requests go over TLS pinned to the attested gateway's keyset, and every
+   * response's signed receipt is checked before the decision is used. There is no switch to turn
+   * verification off.
+   */
+  phala: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    reasoningEffort: ReasoningEffort;
+    maxTokens: number;
+    /** sha256:… compose hashes the gateway's quote must match. Empty accepts any attested compose. */
+    composeHashes: string[];
+    /** Ask the gateway to route only to zero-data-retention providers. */
+    zdr: boolean;
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   market: "mock" | "live" | "testnet";
@@ -68,12 +84,12 @@ function oneOf<T extends string>(env: NodeJS.ProcessEnv, name: string, allowed: 
   return v as T;
 }
 
-function reasoningEffort(env: NodeJS.ProcessEnv): ReasoningEffort {
-  const raw = env.NEARAI_REASONING_EFFORT;
+export function reasoningEffort(env: NodeJS.ProcessEnv, name: string): ReasoningEffort {
+  const raw = env[name];
   if (raw === undefined) return "low";
   if (raw === "") return null; // explicitly omit the parameter
   if (!(REASONING_EFFORTS as readonly string[]).includes(raw)) {
-    throw new Error(`NEARAI_REASONING_EFFORT must be one of ${REASONING_EFFORTS.join(", ")} or empty (got "${raw}")`);
+    throw new Error(`${name} must be one of ${REASONING_EFFORTS.join(", ")} or empty (got "${raw}")`);
   }
   return raw as ReasoningEffort;
 }
@@ -137,7 +153,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     dstackSocket: env.DSTACK_SOCKET || "/var/run/dstack.sock",
     dataDir: env.AGENT_DATA_DIR || "./data",
     rootKeyHex: env.AGENT_ROOT_KEY || null,
-    engine: oneOf(env, "ENGINE", ["mock", "nearai"] as const, "mock"),
+    engine: oneOf(env, "ENGINE", ["mock", "nearai", "phala"] as const, "mock"),
     nearAi: {
       baseUrl: env.NEARAI_BASE_URL || "https://cloud-api.near.ai/v1",
       apiKey: env.NEARAI_API_KEY || "",
@@ -149,7 +165,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       // Measured on z-ai/glm-5.3-flash: 1500 reasoning tokens unbounded vs 18 at "low", with
       // identical decisions. Note "none" is NOT honoured (~1000 reasoning tokens), so "low"
       // is the floor. Set NEARAI_REASONING_EFFORT="" to omit the parameter entirely.
-      reasoningEffort: reasoningEffort(env),
+      reasoningEffort: reasoningEffort(env, "NEARAI_REASONING_EFFORT"),
       maxTokens: num(env, "NEARAI_MAX_TOKENS", 1500),
       // On unless explicitly disabled. Verification needs egress to api.trustedservices.intel.com
       // (Intel TCB collateral) and nras.attestation.nvidia.com (GPU evidence); neither sees the
@@ -157,6 +173,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       // for availability only.
       e2ee: env.NEARAI_E2EE !== "0",
       requireUpToDateTcb: env.NEARAI_TCB_UPTODATE === "1",
+    },
+    phala: {
+      baseUrl: (env.PHALA_BASE_URL || "https://inference.phala.com/v1").replace(/\/$/, ""),
+      apiKey: env.PHALA_AI_API_KEY || "",
+      // Stock Qwen4, TEE-only and served by Phala alone (catalog providers: ["phala"]), so the
+      // gateway has exactly one upstream it can forward to.
+      model: env.PHALA_MODEL || "qwen/qwen4-35b-a3b",
+      reasoningEffort: reasoningEffort(env, "PHALA_REASONING_EFFORT"),
+      // Qwen4 reasons by default and reasoning tokens count against max_tokens, so this is set
+      // well above NEAR's 1500 to keep the JSON decision from being truncated. Tune from a live call.
+      maxTokens: num(env, "PHALA_MAX_TOKENS", 4000),
+      composeHashes: (env.PHALA_COMPOSE_HASHES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+      zdr: env.PHALA_ZDR !== "0",
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
     market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
@@ -187,6 +216,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   if (!cfg.internalToken) throw new Error("INTERNAL_TOKEN is required");
   if (cfg.engine === "nearai" && !cfg.nearAi.apiKey) throw new Error("ENGINE=nearai needs NEARAI_API_KEY");
+  if (cfg.engine === "phala" && !cfg.phala.apiKey) throw new Error("ENGINE=phala needs PHALA_AI_API_KEY");
+  const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
+  if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
   if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live or MARKET=testnet");
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);

@@ -42,7 +42,7 @@ import { MockWithdrawer } from "../src/adapters/withdraw";
 import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
-import { type DecisionModel, MockModel } from "../src/llm/nearai";
+import { type DecisionModel, MockModel, blankAttestation } from "../src/llm/model";
 import { type Deps, type Outbox, tick } from "../src/loop";
 import { buildMessages } from "../src/llm/prompt";
 import { StrategyState } from "../src/state";
@@ -126,10 +126,7 @@ const receipts = (b: ResultsBatch) => b.receipts.map((r) => open(user.secretKey,
 const fixed = (d: Partial<AgentDecision>): DecisionModel => ({
   decide: async () => ({
     decision: { action: "SWAP", fromAsset: "USDC", toAsset: "SOL", amountUsd: 100, confidence: 0.9, thesisConditionsMet: [], reasoning: "fixed", ...d },
-    attestation: {
-      provider: "mock", modelId: "fixed", chatId: null, signature: null, signingAddress: null, signedText: null,
-      encrypted: false, modelPubKey: null, signatureKind: null, tcbStatus: null, responseVerified: null,
-    },
+    attestation: blankAttestation("mock", "fixed"),
   }),
 });
 
@@ -207,6 +204,23 @@ describe("tick", () => {
     addStrategy({ autonomy: "autopilot" });
     await tick(deps(new MockModel("garbage")));
     expect(receipts(app.last).map((r) => r.status)).toEqual(["llm_invalid"]);
+  });
+
+  it("never trades on a response whose receipt did not verify, even a valid swap", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    const unverified: DecisionModel = {
+      decide: async () => ({
+        decision: null,
+        invalid: "unverified",
+        attestation: { ...blankAttestation("phala", "qwen/qwen4-35b-a3b", "chatcmpl-1"), responseVerified: false },
+      }),
+    };
+    await tick(deps(unverified));
+    const [r] = receipts(app.last);
+    expect(r?.status).toBe("llm_invalid");
+    expect(r?.note).toMatch(/receipt did not verify/);
+    expect(r?.attestation.llm?.responseVerified).toBe(false);
+    expect((await market.balances(ACCOUNT)).SOL).toBe(0);
   });
 
   it("pauses on the daily drawdown limit", async () => {

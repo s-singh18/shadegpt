@@ -72,3 +72,35 @@ describe("readConfig: other boot refusals", () => {
     expect(() => readConfig(base({ MARKET: "mock", EXECUTION_ENABLED: "1" }))).toThrow(/MARKET=live or MARKET=testnet/);
   });
 });
+
+describe("readConfig: Phala engine", () => {
+  it("requires an API key", () => {
+    expect(() => readConfig(base({ ENGINE: "phala" }))).toThrow(/PHALA_AI_API_KEY/);
+  });
+
+  it("defaults to stock Qwen4, zero data retention and a budget that leaves room for reasoning", () => {
+    const { phala } = readConfig(base({ ENGINE: "phala", PHALA_AI_API_KEY: "k" }));
+    expect(phala).toMatchObject({
+      baseUrl: "https://inference.phala.com/v1",
+      model: "qwen/qwen4-35b-a3b",
+      reasoningEffort: "low",
+      maxTokens: 4000,
+      composeHashes: [],
+      zdr: true,
+    });
+  });
+
+  it("parses the compose-hash allowlist and refuses malformed entries", () => {
+    const a = `sha256:${"a".repeat(64)}`;
+    const b = `sha256:${"b".repeat(64)}`;
+    expect(readConfig(base({ ENGINE: "phala", PHALA_AI_API_KEY: "k", PHALA_COMPOSE_HASHES: `${a}, ${b},` })).phala.composeHashes).toEqual([a, b]);
+    expect(() => readConfig(base({ ENGINE: "phala", PHALA_AI_API_KEY: "k", PHALA_COMPOSE_HASHES: "deadbeef" }))).toThrow(/PHALA_COMPOSE_HASHES/);
+  });
+
+  it("validates reasoning effort per provider, by its own variable name", () => {
+    expect(readConfig(base({ PHALA_REASONING_EFFORT: "" })).phala.reasoningEffort).toBeNull();
+    expect(readConfig(base({ PHALA_REASONING_EFFORT: "high" })).phala.reasoningEffort).toBe("high");
+    expect(() => readConfig(base({ PHALA_REASONING_EFFORT: "max" }))).toThrow(/PHALA_REASONING_EFFORT/);
+    expect(() => readConfig(base({ NEARAI_REASONING_EFFORT: "max" }))).toThrow(/NEARAI_REASONING_EFFORT/);
+  });
+});
