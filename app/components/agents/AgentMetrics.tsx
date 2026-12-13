@@ -1,7 +1,7 @@
 "use client";
 // What an owner sees about their agent. Financial numbers are computed in this browser from the
 // agent's own sealed receipts; nothing here comes from our server in plaintext.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { api } from "@/lib/client/api";
@@ -90,6 +90,8 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
   const { data: approvals } = useApprovals();
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState(agent.status);
+  // Forget pauses the agent from the Memory card; follow the server's status when it changes.
+  useEffect(() => setStatus(agent.status), [agent.status]);
   const pending = approvals?.filter((a) => a.status === "pending" && a.request?.strategyId === agent.id).length ?? 0;
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {

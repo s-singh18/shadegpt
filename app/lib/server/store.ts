@@ -187,11 +187,15 @@ export function saveStrategyMemory(accountId: string, id: string, envelope: Seal
  * state write while the barrier is set, and `agentWork` lifts it as it serves the cleared state,
  * so the next tick's write lands normally. A tick that spans a whole serve-and-clear cycle could
  * still slip through; the user would press Forget again.
+ *
+ * It also pauses the strategy, in the same statement. A running agent would otherwise re-brief
+ * itself from the old thesis within seconds and rebuild the memory just cleared. Forget leaves a
+ * clean slate on the existing brief and levers; the user presses Resume to start it again.
  */
 export function forgetStrategyMemory(accountId: string, id: string): void {
   const r = getDb()
-    .prepare("UPDATE strategies SET memory = NULL, state = NULL, state_cleared_at = ? WHERE id = ? AND account_id = ?")
-    .run(Date.now(), id, accountId);
+    .prepare("UPDATE strategies SET memory = NULL, state = NULL, state_cleared_at = ?, status = 'paused', updated_at = ? WHERE id = ? AND account_id = ?")
+    .run(Date.now(), Date.now(), id, accountId);
   if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
 }
 

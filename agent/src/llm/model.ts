@@ -1,5 +1,5 @@
 // Provider-neutral pieces of the decision model: the interface every engine implements, the shared
-// structured-output request, and the dev stand-in. The engines live in nearai.ts and phala.ts.
+// structured-output request, and the dev stand-in. The engines live in nearai.ts, phala.ts and local.ts.
 import type OpenAI from "openai";
 import { type AgentDecision, DECISION_JSON_SCHEMA, HOLD_ON_INVALID, type LlmAttestation } from "@shade/shared";
 import type { AgentConfig } from "../config";

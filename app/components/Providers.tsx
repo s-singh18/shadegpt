@@ -11,7 +11,7 @@ import {
   verifyAgentFunctionKeyStatement,
   verifyAgentKeyStatement,
 } from "@shade/shared";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import { acceptTradingKey, verifyEnclave } from "@/lib/client/enclave";
 import { type ReceiptKey, receiptKey } from "@/lib/client/keystore";
@@ -83,9 +83,15 @@ export function Providers({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const walletAccountId = wallet?.accountId ?? null;
 
+  // The last raw answer, so a poll that finds nothing new doesn't replace the state. Every consumer
+  // of useApp() re-renders when that object changes, and the enclave is polled every 30 s.
+  const lastEnclaveSig = useRef<string | null>(null);
   const refreshEnclave = useCallback(async () => {
     try {
       const e = await api.enclave();
+      const sig = JSON.stringify([e, accountId, walletAccountId]);
+      if (sig === lastEnclaveSig.current) return;
+      lastEnclaveSig.current = sig;
       if (!e.report) {
         setEnclave(null);
         return;

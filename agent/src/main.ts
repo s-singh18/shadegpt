@@ -15,16 +15,8 @@ import { LiveSignals, MockSignals } from "./adapters/signals";
 import { readConfig } from "./config";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
-import { type DecisionModel, MockModel } from "./llm/model";
-import { NearAiModel } from "./llm/nearai";
-import { PhalaModel } from "./llm/phala";
+import { createDecisionModel } from "./llm/engine";
 import { tick } from "./loop";
-
-function decisionModel(cfg: ReturnType<typeof readConfig>): DecisionModel {
-  if (cfg.engine === "phala") return new PhalaModel(cfg);
-  if (cfg.engine === "nearai") return new NearAiModel(cfg);
-  return new MockModel(cfg.mockLlm);
-}
 
 const log = (msg: string) => console.log(`[agent ${new Date().toISOString()}] ${msg}`);
 
@@ -69,7 +61,7 @@ async function main(): Promise<void> {
     app: new HttpAppClient(cfg),
     market,
     executor,
-    model: decisionModel(cfg),
+    model: createDecisionModel(cfg),
     signals: cfg.signals === "live" ? new LiveSignals() : new MockSignals(),
     now: Date.now,
     evalOverrideMs: cfg.evalOverrideMs,

@@ -117,3 +117,29 @@ describe("readConfig: Phala engine", () => {
     expect(() => readConfig(base({ NEARAI_REASONING_EFFORT: "max" }))).toThrow(/NEARAI_REASONING_EFFORT/);
   });
 });
+
+describe("readConfig: local engine", () => {
+  it("defaults to Ollama on loopback", () => {
+    expect(readConfig(base({ ENGINE: "local" })).local).toEqual({
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen3:4b-instruct",
+      maxTokens: 1500,
+    });
+  });
+
+  it.each(["http://localhost:1234/v1", "http://127.0.0.1:8080/v1/", "http://[::1]:11434/v1"])("accepts the loopback URL %s", (url) => {
+    expect(() => readConfig(base({ ENGINE: "local", LOCAL_BASE_URL: url }))).not.toThrow();
+  });
+
+  it.each(["http://192.168.1.20:11434/v1", "https://api.example.com/v1", "http://127.0.0.1.evil.com/v1", "nope"])(
+    "refuses the non-loopback URL %s, so the prompt never leaves the machine",
+    (url) => {
+      expect(() => readConfig(base({ ENGINE: "local", LOCAL_BASE_URL: url }))).toThrow(/LOCAL_BASE_URL must be a loopback/);
+    },
+  );
+
+  it("is refused in production without ALLOW_DEV", () => {
+    const prod = { NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "local", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc" };
+    expect(() => readConfig(prod)).toThrow(/ENGINE=local/);
+  });
+});

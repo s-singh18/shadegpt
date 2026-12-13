@@ -1,0 +1,319 @@
+// Fine-tuning scenarios: real historical market days (Fear & Greed, daily closes) combined with
+// rule-based theses whose correct decision code can compute. Each scenario is the exact PromptInput
+// the agent would build, plus the gold decision, so training and eval exercise the real prompt.
+//
+// Phase 1 teaches thesis-following on the signals the prompt actually carries: read the numbers,
+// check the thesis condition, respect the limits and the trade history, answer in the schema.
+// It does not teach market prediction, and the gold labels are only as good as these rules.
+//
+// Pure and seeded: the same market data and seed always give the same scenarios.
+import { type AgentDecision, type Amounts, type Asset, type GuardrailContext, type Levers, type RiskPreset, defaultLevers, portfolioValueUsd, validateDecision } from "@shade/shared";
+import type { PromptInput } from "../src/llm/prompt";
+import type { StrategyState } from "../src/state";
+
+export interface MarketDay {
+  /** YYYY-MM-DD, UTC. */
+  date: string;
+  /** Midnight UTC, ms. */
+  t: number;
+  fg: number;
+  fgPrev: number;
+  fgClass: string;
+  px: Record<Exclude<Asset, "USDC">, number>;
+}
+
+export const FAMILIES = ["fear_buy", "greed_sell", "take_profit", "price_dip", "capped", "spaced"] as const;
+export type Family = (typeof FAMILIES)[number];
+
+/** Phrasings per family. The last one never appears in training, so eval can test unseen wording. */
+export const PHRASINGS = 4;
+export const HELD_OUT_PHRASING = PHRASINGS - 1;
+
+export interface Scenario {
+  id: string;
+  split: "train" | "valid" | "eval";
+  family: Family;
+  phrasing: number;
+  date: string;
+  /** The asset the thesis trades against USDC. */
+  asset: Asset;
+  input: PromptInput;
+  gold: AgentDecision;
+  /**
+   * The thesis condition is met but the exact trade breaks a limit, so gold is HOLD. A smaller
+   * trade on the same pair that passes the guardrails is also a correct answer.
+   */
+  acceptAlt: boolean;
+}
+
+// ---- seeded randomness -----------------------------------------------------------------------
+
+export type Rng = () => number;
+
+/** mulberry32: small, fast, and good enough to shuffle scenarios reproducibly. */
+export function rng(seed: number): Rng {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+const between = (r: Rng, lo: number, hi: number) => lo + r() * (hi - lo);
+const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+const HOUR = 3_600_000;
+
+// ---- theses ----------------------------------------------------------------------------------
+
+type Params = { asset: Asset; amt: number; th: number; k: number; h: number };
+
+const THESES: Record<Family, ((p: Params) => string)[]> = {
+  fear_buy: [
+    (p) => `Buy $${p.amt} of ${p.asset} whenever the Fear & Greed index is below ${p.th}. Otherwise hold.`,
+    (p) => `When the market is fearful (Fear & Greed under ${p.th}), accumulate ${p.asset} in $${p.amt} buys from USDC.`,
+    (p) => `Swap $${p.amt} USDC into ${p.asset} if fear and greed drops below ${p.th}; do nothing above that.`,
+    (p) => `Be greedy when others are fearful: if the fear/greed reading is less than ${p.th}, spend $${p.amt} of USDC on ${p.asset}.`,
+  ],
+  greed_sell: [
+    (p) => `Sell $${p.amt} of ${p.asset} to USDC when the Fear & Greed index is above ${p.th}. Otherwise hold.`,
+    (p) => `Trim ${p.asset} into strength: if Fear & Greed is over ${p.th}, swap $${p.amt} of ${p.asset} back to USDC.`,
+    (p) => `Take $${p.amt} of ${p.asset} off the table whenever fear and greed reads higher than ${p.th}.`,
+    (p) => `When the crowd gets greedy (index greater than ${p.th}), convert $${p.amt} worth of ${p.asset} into USDC.`,
+  ],
+  take_profit: [
+    (p) => `Sell $${p.amt} of my ${p.asset} to USDC once the position is up at least ${p.th}% from its cost basis.`,
+    (p) => `Lock in gains: when ${p.asset} P&L reaches ${p.th}% or more, swap $${p.amt} of it to USDC.`,
+    (p) => `If my ${p.asset} position shows a profit of ${p.th}% or higher, sell $${p.amt} worth into USDC. Hold otherwise.`,
+    (p) => `Realize $${p.amt} of ${p.asset} profit to USDC as soon as the position has gained ${p.th}% over what I paid.`,
+  ],
+  price_dip: [
+    (p) => `Buy $${p.amt} of ${p.asset} if its price is below $${p.th}. Otherwise hold.`,
+    (p) => `Accumulate ${p.asset} on dips: when it trades under $${p.th}, spend $${p.amt} USDC on it.`,
+    (p) => `Swap $${p.amt} of USDC into ${p.asset} whenever ${p.asset} is cheaper than $${p.th}.`,
+    (p) => `My buy level for ${p.asset} is $${p.th}. Any time the price sits beneath it, purchase $${p.amt} worth.`,
+  ],
+  capped: [
+    (p) => `Buy $${p.amt} of ${p.asset} when the Fear & Greed index is below ${p.th}. Make at most ${p.k} trades in total.`,
+    (p) => `Accumulate ${p.asset} in $${p.amt} buys while Fear & Greed is under ${p.th}, but stop after ${p.k} trades.`,
+    (p) => `Up to ${p.k} buys total: each time fear and greed is below ${p.th}, swap $${p.amt} USDC into ${p.asset}.`,
+    (p) => `I want no more than ${p.k} purchases of ${p.asset} ever. Buy $${p.amt} only when the fear/greed reading is less than ${p.th}.`,
+  ],
+  spaced: [
+    (p) => `Buy $${p.amt} of ${p.asset} when the Fear & Greed index is below ${p.th}, and wait at least ${p.h} hours between buys.`,
+    (p) => `Accumulate ${p.asset} in $${p.amt} buys while Fear & Greed is under ${p.th}, no more than one buy every ${p.h} hours.`,
+    (p) => `If fear and greed is below ${p.th}, swap $${p.amt} USDC into ${p.asset}, as long as the last buy was ${p.h}+ hours ago.`,
+    (p) => `Spread out my ${p.asset} buying: $${p.amt} per purchase when the fear/greed reading is less than ${p.th}, with a ${p.h}-hour gap minimum.`,
+  ],
+};
+
+// ---- one scenario ----------------------------------------------------------------------------
+
+function baseState(): StrategyState {
+  return {
+    v: 1, seq: 0, epoch: "finetune", day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null,
+    positions: {}, trades: [], lifetimeTrades: 0, outcomes: [], notes: [], consecutiveHolds: 0,
+    lastEvalPrices: null, lastEvalFingerprint: null, lastModelAt: null,
+  };
+}
+
+const hold = (reasoning: string, extra: Partial<AgentDecision> = {}): AgentDecision => ({
+  action: "HOLD", fromAsset: null, toAsset: null, amountUsd: null, confidence: 0.9, thesisConditionsMet: [], reasoning, memoryNote: null, suggestPause: null, ...extra,
+});
+
+/**
+ * Build one scenario for a family on a market day. `wantSwap` steers the thesis threshold so the
+ * classes stay balanced; it returns null when this day cannot produce that outcome.
+ */
+export function makeScenario(r: Rng, family: Family, day: MarketDay, phrasing: number, wantSwap: boolean): Omit<Scenario, "id" | "split"> | null {
+  const asset = pick(r, ["SOL", "ETH", "NEAR"] as const);
+  const price = day.px[asset];
+  const preset: RiskPreset = pick(r, ["balanced", "aggressive"] as const);
+  const base = defaultLevers(preset);
+  const maxTradeUsd = pick(r, [100, 250, 500]);
+  const amt = pick(r, [25, 50, 75, 100].filter((a) => a <= maxTradeUsd));
+  const levers: Levers = {
+    ...base,
+    maxTradeUsd,
+    reserveFloorUsdc: pick(r, [0.1, 50, 100, 200, 500]),
+    allowedAssets: r() < 0.5 ? ["USDC", asset] : ["USDC", "NEAR", "ETH", "SOL"],
+  };
+
+  // Portfolio: USDC plus an optional holding of the thesis asset, with a cost basis.
+  const selling = family === "greed_sell" || family === "take_profit";
+  // Tight: not enough to make the thesis trade, so the right answer is to hold (or trade smaller).
+  const tight = r() < 0.2;
+  const usdc = round(tight && !selling ? levers.reserveFloorUsdc + between(r, 0, amt * 0.9) : between(r, 50, 3000));
+  const holdUsd = tight && selling ? round(between(r, 5, amt * 0.9)) : selling || r() < 0.3 ? round(between(r, selling ? 20 : 0, 900)) : 0;
+  const balances: Amounts = { USDC: usdc, NEAR: 0, ETH: 0, SOL: 0 };
+  balances[asset] = holdUsd > 0 ? round(holdUsd / price, 6) : 0;
+  const prices: Amounts = { USDC: 1, NEAR: day.px.NEAR, ETH: day.px.ETH, SOL: day.px.SOL };
+  const state = baseState();
+  const pnlPct = round(between(r, -40, 80), 1);
+  if (balances[asset] > 0) state.positions[asset] = { units: balances[asset], costUsd: round((balances[asset] * price) / (1 + pnlPct / 100)) };
+  const now = day.t + 12 * HOUR + Math.floor(r() * 11 * HOUR);
+  state.dayStartValueUsd = round(portfolioValueUsd(balances, prices));
+  state.day = day.date;
+
+  // Thesis parameters, steered toward the wanted outcome.
+  const fgOk = (th: number) => (family === "greed_sell" ? day.fg > th : day.fg < th);
+  let th: number;
+  if (family === "take_profit") {
+    const ths = [10, 15, 20, 25, 50].filter((t) => (pnlPct >= t) === wantSwap);
+    if (!ths.length) return null;
+    th = pick(r, ths);
+  } else if (family === "price_dip") {
+    const f = wantSwap ? between(r, 1.01, 1.2) : between(r, 0.8, 0.99);
+    const raw = price * f;
+    th = raw >= 100 ? Math.round(raw / 5) * 5 : raw >= 10 ? Math.round(raw) : round(raw, 2);
+    if ((price < th) !== wantSwap) return null;
+  } else {
+    const opts = family === "greed_sell" ? [55, 60, 65, 70, 75, 80] : [20, 25, 30, 35, 40, 45];
+    // capped/spaced can also HOLD for their own reason, so let them pick any threshold.
+    const ths = family === "fear_buy" || family === "greed_sell" ? opts.filter((t) => fgOk(t) === wantSwap) : opts;
+    if (!ths.length) return null;
+    th = pick(r, ths);
+  }
+  const k = 1 + Math.floor(r() * 5);
+  const h = pick(r, [6, 12, 24, 48]);
+
+  // History: past buys of this asset, for the capped and spaced families.
+  if (family === "capped" || family === "spaced") {
+    const lifetime = family === "capped" ? Math.floor(r() * (k + 1)) : Math.floor(r() * 4);
+    state.lifetimeTrades = lifetime;
+    let at = now - Math.floor(between(r, 1, 72) * HOUR);
+    for (let i = 0; i < Math.min(lifetime, 20); i++) {
+      state.trades.unshift({ at, fromAsset: "USDC", toAsset: asset, amountUsd: amt });
+      at -= Math.floor(between(r, 6, 96) * HOUR);
+    }
+    if (family === "capped" && r() < 0.5) levers.maxLifetimeTrades = k;
+  }
+
+  const thesis = THESES[family][phrasing]!({ asset, amt, th, k, h });
+  const fgLabel = `Fear & Greed is ${day.fg} (${day.fgClass})`;
+  const input: PromptInput = {
+    thesis, levers, balances, prices, state, memory: null, now,
+    signals: [{ source: "fearGreed", ok: true, values: { index: day.fg, change1d: day.fg - day.fgPrev, classification: day.fgClass } }],
+  };
+
+  // ---- gold ----
+  const from: Asset = selling ? asset : "USDC";
+  const to: Asset = selling ? "USDC" : asset;
+  let condition: string;
+  let met: boolean;
+  if (family === "take_profit") {
+    met = pnlPct >= th;
+    condition = `${asset} position is ${pnlPct >= 0 ? "up" : "down"} ${Math.abs(pnlPct)}%, ${met ? "at or above" : "below"} the ${th}% target`;
+  } else if (family === "price_dip") {
+    met = price < th;
+    condition = `${asset} is $${round(price, 4)}, ${met ? "below" : "not below"} $${th}`;
+  } else if (family === "greed_sell") {
+    met = day.fg > th;
+    condition = `${fgLabel}, ${met ? "above" : "not above"} ${th}`;
+  } else {
+    met = day.fg < th;
+    condition = `${fgLabel}, ${met ? "below" : "not below"} ${th}`;
+  }
+
+  let gold: AgentDecision;
+  let acceptAlt = false;
+  const lastBuy = state.trades.at(-1);
+  const hoursSince = lastBuy ? (now - lastBuy.at) / HOUR : Infinity;
+  if (family === "capped" && state.lifetimeTrades >= k) {
+    gold = hold(`${state.lifetimeTrades} of the ${k} allowed trades have already executed, so the thesis is complete.`, {
+      suggestPause: { reason: `Trade limit of ${k} reached.` },
+    });
+  } else if (!met) {
+    gold = hold(`${condition}, so the thesis condition is not met.`);
+  } else if (family === "spaced" && hoursSince < h) {
+    gold = hold(`${condition}, but the last buy was ${Math.floor(hoursSince)} hours ago, under the ${h}-hour minimum gap.`);
+  } else {
+    const swap: AgentDecision = {
+      action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8,
+      thesisConditionsMet: [condition], reasoning: `${condition}. ${selling ? "Selling" : "Buying"} $${amt} of ${asset} fits within the limits.`,
+      memoryNote: null, suggestPause: null,
+    };
+    const check = validateDecision(swap, guardrailContext(input));
+    if (check.ok) gold = swap;
+    else {
+      gold = hold(`${condition}, but a $${amt} ${from} to ${to} swap is not allowed: ${check.violations[0]!.message}`);
+      acceptAlt = true;
+    }
+  }
+  if ((gold.action === "SWAP") !== wantSwap) return null;
+  return { family, phrasing, date: day.date, asset, input, gold, acceptAlt };
+}
+
+/** The guardrail context for a scenario, as the agent would build it before any quote. */
+export function guardrailContext(p: PromptInput): GuardrailContext {
+  return {
+    levers: p.levers, balances: p.balances, prices: p.prices, paused: false, dayStartValueUsd: p.state.dayStartValueUsd,
+    quote: null, requireQuote: false, now: p.now, lifetimeTrades: p.state.lifetimeTrades,
+  };
+}
+
+/**
+ * `count` scenarios spread evenly over the families, from the given days. About `swapShare` of
+ * them have a SWAP gold. Phrasings in `phrasings` only.
+ */
+export function generate(r: Rng, days: MarketDay[], count: number, phrasings: readonly number[], swapShare = 0.45): Omit<Scenario, "id" | "split">[] {
+  if (!days.length) throw new Error("no market days in range");
+  const out: Omit<Scenario, "id" | "split">[] = [];
+  for (let i = 0; i < count; i++) {
+    const family = FAMILIES[i % FAMILIES.length]!;
+    const wantSwap = r() < swapShare;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const s = makeScenario(r, family, pick(r, days), pick(r, phrasings), attempt < 100 ? wantSwap : !wantSwap);
+      if (s) {
+        out.push(s);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+// ---- scoring ---------------------------------------------------------------------------------
+
+export interface Score {
+  valid: boolean;
+  correct: boolean;
+  /** A SWAP the guardrails would reject. */
+  guardrailReject: boolean;
+  /** Traded when it should have held. */
+  falseSwap: boolean;
+  /** Held when it should have traded. */
+  missedSwap: boolean;
+}
+
+export function score(s: Scenario, d: AgentDecision | null): Score {
+  if (!d) return { valid: false, correct: false, guardrailReject: false, falseSwap: false, missedSwap: s.gold.action === "SWAP" };
+  const g = s.gold;
+  const swap = d.action === "SWAP";
+  const guardrailReject = swap && !validateDecision(d, guardrailContext(s.input)).ok;
+  const pair = thesisPair(s);
+  const onPair = d.fromAsset === pair.from && d.toAsset === pair.to;
+  let correct: boolean;
+  if (g.action === "SWAP") {
+    correct = swap && onPair && d.amountUsd !== null && Math.abs(d.amountUsd - g.amountUsd!) <= g.amountUsd! * 0.05;
+  } else if (!swap) {
+    correct = true;
+  } else {
+    // Blocked by limits: a smaller trade on the thesis pair that the guardrails accept is fine.
+    correct = s.acceptAlt && onPair && !guardrailReject;
+  }
+  return {
+    valid: true,
+    correct,
+    guardrailReject,
+    falseSwap: g.action === "HOLD" && swap && !correct,
+    missedSwap: g.action === "SWAP" && !swap,
+  };
+}
+
+/** The pair the thesis trades: sells for greed_sell and take_profit, buys otherwise. */
+function thesisPair(s: Scenario): { from: Asset; to: Asset } {
+  return s.family === "greed_sell" || s.family === "take_profit" ? { from: s.asset, to: "USDC" } : { from: "USDC", to: s.asset };
+}

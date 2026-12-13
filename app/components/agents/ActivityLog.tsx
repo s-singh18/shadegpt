@@ -9,10 +9,12 @@ import type { ArchivedReceipt } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
 import { NEAR_NETWORK } from "@/lib/client/wallet";
 import { explorerTxUrl } from "@/lib/client/testnetSetup";
-import { Card, FilterGroup, InfoTip, Mono, Pager, Pill, ago, fmtUnits, usePaged, usd } from "../ui";
+import { Beacon, Card, FilterGroup, Heartbeat, InfoTip, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
 import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
 const PER_PAGE = 25;
+/** How many recent evaluations the collapsed header's heartbeat strip shows. */
+const PEEK_TICKS = 16;
 /** Below this, a run of holds is cheaper to read as individual rows than as a fold. */
 const RUN_MIN = 3;
 
@@ -67,6 +69,7 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
       id="activity"
       collapsible
       title="Encrypted activity log"
+      peek={mine && mine.length > 0 ? <ActivityPeek receipts={mine} /> : undefined}
       titleAside={
         <InfoTip label="What these entries are">
           <span className="block">
@@ -144,6 +147,29 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
   );
 }
 
+/** The collapsed header's live view: a heartbeat of recent outcomes and a light for the latest one. */
+function ActivityPeek({ receipts }: { receipts: ArchivedReceipt[] }) {
+  useNow(15_000); // keeps "2m ago" fresh while collapsed
+  const latest = receipts[0]!;
+  const ticks = receipts
+    .slice(0, PEEK_TICKS)
+    .reverse()
+    .map((r) => ({ id: r.id, tone: TONE[r.status] }));
+  const status = latest.status.replace("_", " ");
+  return (
+    <>
+      <Heartbeat ticks={ticks} label={`Last ${ticks.length} evaluations, oldest to newest`} />
+      <span className="whitespace-nowrap font-mono text-[11px] uppercase text-faint" title={`${receipts.length} entries in this log`}>
+        <span className="text-text">{receipts.length.toLocaleString("en-US")}</span> logs
+      </span>
+      <span className="flex items-center gap-2 font-mono text-[11px] uppercase text-faint">
+        <Beacon tone={TONE[latest.status] === "dim" ? "good" : TONE[latest.status]} flashKey={latest.id} label={`Latest: ${status}, ${ago(latest.at)}`} />
+        <span className="whitespace-nowrap">{ago(latest.at)}</span>
+      </span>
+    </>
+  );
+}
+
 function ReceiptRow({ r }: { r: ArchivedReceipt }) {
   return (
     <details>
@@ -206,6 +232,8 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
                   <span className="text-faint"> · signed by </span>
                   <Mono>{r.attestation.llm.signingAddress}</Mono>
                 </>
+              ) : r.attestation.llm.provider === "local" ? (
+                <span className="text-faint"> · local dev model, not in a TEE and not attested</span>
               ) : (
                 <span className="text-faint"> · no inference signature</span>
               )}

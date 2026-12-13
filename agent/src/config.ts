@@ -17,7 +17,7 @@ export interface AgentConfig {
   dstackSocket: string;
   dataDir: string;
   rootKeyHex: string | null;
-  engine: "mock" | "nearai" | "phala";
+  engine: "mock" | "nearai" | "phala" | "local";
   nearAi: {
     baseUrl: string;
     apiKey: string;
@@ -53,6 +53,16 @@ export interface AgentConfig {
      * v2.1. "2": accept v2 as a floor; v2.1 is still used whenever the keyset lists it.
      */
     e2ee: "off" | "2.1" | "2";
+  };
+  /**
+   * A local OpenAI-compatible server (Ollama, LM Studio, mlx_lm.server) for trying open-weight and
+   * fine-tuned models. Dev only: no TEE, no attestation, prompt in cleartext. The base URL must be
+   * loopback so the prompt never leaves the machine.
+   */
+  local: {
+    baseUrl: string;
+    model: string;
+    maxTokens: number;
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   market: "mock" | "live" | "testnet";
@@ -97,6 +107,19 @@ export function reasoningEffort(env: NodeJS.ProcessEnv, name: string): Reasoning
     throw new Error(`${name} must be one of ${REASONING_EFFORTS.join(", ")} or empty (got "${raw}")`);
   }
   return raw as ReasoningEffort;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopback(url: string): boolean {
+  const host = hostOf(url);
+  return host === "localhost" || host === "[::1]" || host === "::1" || (host !== null && /^127(\.\d{1,3}){3}$/.test(host));
 }
 
 /**
@@ -158,7 +181,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     dstackSocket: env.DSTACK_SOCKET || "/var/run/dstack.sock",
     dataDir: env.AGENT_DATA_DIR || "./data",
     rootKeyHex: env.AGENT_ROOT_KEY || null,
-    engine: oneOf(env, "ENGINE", ["mock", "nearai", "phala"] as const, "mock"),
+    engine: oneOf(env, "ENGINE", ["mock", "nearai", "phala", "local"] as const, "mock"),
     nearAi: {
       baseUrl: env.NEARAI_BASE_URL || "https://cloud-api.near.ai/v1",
       apiKey: env.NEARAI_API_KEY || "",
@@ -194,6 +217,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       // Off while NEAR AI is the engine under test. Turn on ("2.1") after a live Phala tick.
       e2ee: oneOf(env, "PHALA_E2EE", ["off", "2.1", "2"] as const, "off"),
     },
+    local: {
+      // Ollama's OpenAI-compatible endpoint. LM Studio is http://127.0.0.1:1234/v1; run mlx_lm.server on --port 8090, since 8080 is AGENT_PORT.
+      baseUrl: (env.LOCAL_BASE_URL || "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
+      model: env.LOCAL_MODEL || "qwen3:4b-instruct",
+      maxTokens: num(env, "LOCAL_MAX_TOKENS", 1500),
+    },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
     market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
@@ -216,6 +245,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.engine === "mock") bad.push("ENGINE=mock");
     if (cfg.market === "mock") bad.push("MARKET=mock");
     if (cfg.signals === "mock") bad.push("SIGNALS=mock");
+    if (cfg.engine === "local") bad.push("ENGINE=local (no TEE; the prompt goes to a local model in cleartext)");
     if (cfg.engine === "nearai" && !cfg.nearAi.e2ee) bad.push("NEARAI_E2EE=0 (the prompt would leave the enclave in cleartext)");
     if (cfg.engine === "phala" && cfg.phala.e2ee === "2") bad.push("PHALA_E2EE=2 (v2 lets a party in the middle swap the reply key; use 2.1)");
     if (cfg.accountKeyCheck === "off") bad.push("ACCOUNT_KEY_CHECK=off");
@@ -225,6 +255,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   if (!cfg.internalToken) throw new Error("INTERNAL_TOKEN is required");
   if (cfg.engine === "nearai" && !cfg.nearAi.apiKey) throw new Error("ENGINE=nearai needs NEARAI_API_KEY");
   if (cfg.engine === "phala" && !cfg.phala.apiKey) throw new Error("ENGINE=phala needs PHALA_AI_API_KEY");
+  if (cfg.engine === "local" && !isLoopback(cfg.local.baseUrl)) {
+    throw new Error(`LOCAL_BASE_URL must be a loopback address, so the prompt never leaves this machine (got "${cfg.local.baseUrl}")`);
+  }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
   if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live or MARKET=testnet");

@@ -184,6 +184,8 @@ describe("store", () => {
     expect(agentWork().strategies[0]!.memoryEnvelope).toEqual(env);
     forgetStrategyMemory(ACCOUNT, s.id);
     expect(agentWork().strategies[0]!.memoryEnvelope).toBeNull();
+    // Forget pauses the agent so it can't rebuild what was just cleared; the user resumes it.
+    expect(agentWork().strategies[0]!.status).toBe("paused");
   });
 
   it("Forget clears the enclave's checkpoint too, and beats the tick already in flight", () => {

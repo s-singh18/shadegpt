@@ -8,7 +8,9 @@
     "start": "node dist/main.mjs",
     "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/main.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ft:build": "tsx finetune/build.ts",
+    "ft:eval": "tsx --env-file-if-exists=.env finetune/eval.ts"
   },
   "dependencies": {
     "@nearai/inference-sdk": "^0.4.0",

@@ -39,7 +39,7 @@ export const QuoteSummary = z.object({
 export type QuoteSummary = z.infer<typeof QuoteSummary>;
 
 export const LlmAttestation = z.object({
-  provider: z.enum(["near-ai", "phala", "mock"]),
+  provider: z.enum(["near-ai", "phala", "local", "mock"]),
   modelId: z.string(),
   chatId: z.string().nullable(),
   /** Per-response signature from the provider: NEAR AI's over request/response hashes, or Phala's ACI receipt signature. */
