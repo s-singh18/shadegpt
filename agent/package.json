@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "ft:build": "tsx finetune/build.ts",
-    "ft:eval": "tsx --env-file-if-exists=.env finetune/eval.ts"
+    "ft:eval": "tsx --env-file-if-exists=.env finetune/eval.ts",
+    "ft:ticktest": "tsx --env-file-if-exists=.env finetune/ticktest.ts"
   },
   "dependencies": {
     "@nearai/inference-sdk": "^0.4.0",
