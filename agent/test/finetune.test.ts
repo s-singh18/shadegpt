@@ -1,7 +1,7 @@
 // The fine-tuning dataset's gold labels and scorer, on synthetic market days (no network).
-import { validateDecision } from "@shade/shared";
+import { parseDecision, validateDecision } from "@shade/shared";
 import { describe, expect, it } from "vitest";
-import { FAMILIES, type MarketDay, type Scenario, generate, guardrailContext, rng, score } from "../finetune/scenarios";
+import { FAMILIES, type MarketDay, type Scenario, compare, generate, guardrailContext, rng, score, traceAction, trainingAnswer } from "../finetune/scenarios";
 
 const days: MarketDay[] = Array.from({ length: 200 }, (_, i) => {
   const fg = 5 + ((i * 37) % 90);
@@ -51,6 +51,52 @@ describe("fine-tuning scenarios", () => {
     expect(score(holdGold, { ...swapGold.gold })).toMatchObject({ correct: false, falseSwap: true });
     expect(score(swapGold, { ...holdGold.gold })).toMatchObject({ correct: false, missedSwap: true });
     expect(score(swapGold, null)).toMatchObject({ valid: false, correct: false, missedSwap: true });
+  });
+
+  describe("v3 training reasoning (trace)", () => {
+    it("is present on every scenario and fits the schema's reasoning limit", () => {
+      for (const s of all) {
+        expect(s.trace).toBeTruthy();
+        expect(s.trace!.length).toBeLessThanOrEqual(1200);
+      }
+    });
+
+    it("states every comparison with the boolean it actually has", () => {
+      let n = 0;
+      for (const s of all) {
+        for (const m of s.trace!.matchAll(/(-?[\d.]+) (<=|>=|<|>) (-?[\d.]+) is (true|false)/g)) {
+          expect(compare(Number(m[1]), m[2] as "<", Number(m[3])), `${s.id}: ${m[0]}`).toBe(m[4] === "true");
+          n++;
+        }
+      }
+      expect(n).toBeGreaterThan(all.length);
+    });
+
+    it("ends in a verdict that matches the gold action", () => {
+      for (const s of all) {
+        expect(traceAction(s.trace!), `${s.id}\n${s.trace}`).toBe(s.gold.action);
+        const lines = s.trace!.split("\n");
+        expect(lines.at(-1)).toMatch(/^Decision: /);
+        // Every check passes exactly when the gold trades.
+        expect(lines.slice(0, -1).some((l) => / is false →|→ blocked\./.test(l))).toBe(s.gold.action === "HOLD");
+      }
+    });
+
+    it("writes reasoning first in the training answer, which still parses as a decision", () => {
+      for (const s of all.slice(0, 50)) {
+        const raw = trainingAnswer(s);
+        expect(Object.keys(JSON.parse(raw))[0]).toBe("reasoning");
+        expect(parseDecision(raw)).toMatchObject({ action: s.gold.action, reasoning: s.trace });
+      }
+    });
+
+    it("leaves gold untouched, so the scenario files keep their pre-v3 bytes", () => {
+      for (const s of all.slice(0, 50)) {
+        const { trace: _t, ...rest } = s;
+        expect(Object.keys(rest)).toEqual(["family", "phrasing", "date", "asset", "input", "gold", "acceptAlt", "id", "split"]);
+        expect(s.gold.reasoning).not.toContain("Decision:");
+      }
+    });
   });
 
   it("accepts a smaller trade the guardrails allow when limits block the thesis trade, and only that", () => {

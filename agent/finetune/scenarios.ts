@@ -7,7 +7,7 @@
 // It does not teach market prediction, and the gold labels are only as good as these rules.
 //
 // Pure and seeded: the same market data and seed always give the same scenarios.
-import { type AgentDecision, type Amounts, type Asset, type GuardrailContext, type Levers, type RiskPreset, defaultLevers, portfolioValueUsd, validateDecision } from "@shade/shared";
+import { type AgentDecision, type Amounts, type Asset, type GuardrailContext, type Levers, type RiskPreset, defaultLevers, effectiveMaxTradeUsd, portfolioValueUsd, validateDecision } from "@shade/shared";
 import type { PromptInput } from "../src/llm/prompt";
 import type { StrategyState } from "../src/state";
 
@@ -44,6 +44,12 @@ export interface Scenario {
    * trade on the same pair that passes the guardrails is also a correct answer.
    */
   acceptAlt: boolean;
+  /**
+   * Training reasoning only: every check written out as "value op threshold is true/false" before
+   * the verdict, using the numbers as the prompt shows them. Never written to the scenario files,
+   * so they (and the eval set's hash) stay as they were before v3.
+   */
+  trace?: string;
 }
 
 // ---- seeded randomness -----------------------------------------------------------------------
@@ -243,7 +249,133 @@ export function makeScenario(r: Rng, family: Family, day: MarketDay, phrasing: n
     }
   }
   if ((gold.action === "SWAP") !== wantSwap) return null;
-  return { family, phrasing, date: day.date, asset, input, gold, acceptAlt };
+  const trace = traceChecks({ family, asset, input, th, k, h, from, to, amt, selling });
+  return { family, phrasing, date: day.date, asset, input, gold, acceptAlt, trace };
+}
+
+// ---- training reasoning ----------------------------------------------------------------------
+
+interface TraceInput {
+  family: Family;
+  asset: Asset;
+  input: PromptInput;
+  th: number;
+  k: number;
+  h: number;
+  from: Asset;
+  to: Asset;
+  amt: number;
+  selling: boolean;
+}
+
+type Op = "<" | ">" | "<=" | ">=";
+type Check = { text: string; ok: boolean; fail: string };
+
+export const compare = (a: number, op: Op, b: number) => (op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b);
+/** "27 < 30 is true", with the boolean computed, never written by hand. */
+const stmt = (a: number, op: Op, b: number) => {
+  const ok = compare(a, op, b);
+  return { ok, text: `${a} ${op} ${b} is ${ok}` };
+};
+
+/**
+ * The v3 reasoning: one line per check, in a fixed form, then the verdict. The model writes this
+ * before anything that implies HOLD or SWAP, so the comparison is on the page before the decision.
+ * Makes no rng calls, so adding it leaves the generated scenarios unchanged.
+ */
+function traceChecks(t: TraceInput): string {
+  const { family, asset, input: p, th, k, h, from, to, amt, selling } = t;
+  const checks: Check[] = [];
+  const fg = p.signals[0]!.values.index as number;
+  const condition = (c: { ok: boolean; text: string }, needs: string, is: string) =>
+    checks.push({ ok: c.ok, fail: "condition not met", text: `Thesis needs ${needs}. ${is}. ${c.text} → condition ${c.ok ? "met" : "not met"}.` });
+
+  // Thesis condition, from the numbers the prompt shows.
+  if (family === "take_profit") {
+    const pos = p.state.positions[asset]!;
+    const mark = p.balances[asset] * p.prices[asset];
+    const pnl = round(((mark - pos.costUsd) / pos.costUsd) * 100);
+    condition(stmt(pnl, ">=", th), `${asset} profit of at least ${th}%`, `${asset} pnl_pct is ${pnl}`);
+  } else if (family === "price_dip") {
+    const px = round(p.prices[asset], 4);
+    condition(stmt(px, "<", th), `${asset} price below $${th}`, `${asset} price is $${px}`);
+  } else if (family === "greed_sell") {
+    condition(stmt(fg, ">", th), `Fear & Greed above ${th}`, `Fear & Greed is ${fg}`);
+  } else {
+    condition(stmt(fg, "<", th), `Fear & Greed below ${th}`, `Fear & Greed is ${fg}`);
+  }
+
+  // The thesis's own limits.
+  if (family === "capped") {
+    const n = p.state.lifetimeTrades;
+    const c = stmt(n, "<", k);
+    checks.push({ ok: c.ok, fail: "cap reached", text: `Trades so far: ${n}. Allowed: ${k}. ${c.text} → ${c.ok ? "under the cap" : "cap reached"}.` });
+  } else if (family === "spaced") {
+    const last = p.state.trades.at(-1);
+    if (!last) checks.push({ ok: true, fail: "", text: "No earlier buys → spacing ok." });
+    else {
+      // As the prompt shows it: seconds_ago, rounded.
+      const secs = Math.max(0, Math.round((p.now - last.at) / 1000));
+      const hrs = Math.floor(secs / 3600);
+      const c = stmt(hrs, ">=", h);
+      checks.push({ ok: c.ok, fail: "too soon", text: `Last buy: ${secs} seconds ago = ${hrs} hours. Minimum gap: ${h} hours. ${c.text} → ${c.ok ? "spacing ok" : "too soon"}.` });
+    }
+  }
+
+  // The trade itself, only once the thesis says to trade. Each explicit line is kept only when it
+  // agrees with validateDecision; anything else the guardrails reject is quoted in their words.
+  if (checks.every((c) => c.ok)) {
+    const swap: AgentDecision = { action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8, thesisConditionsMet: [], reasoning: "", memoryNote: null, suggestPause: null };
+    const v = validateDecision(swap, guardrailContext(p)).violations;
+    const hit = (...rules: string[]) => v.some((x) => rules.includes(x.rule));
+    const shown = new Set<string>();
+    const max = effectiveMaxTradeUsd(p.levers);
+    const size = stmt(amt, "<=", max);
+    if (size.ok === !hit("max_trade", "autopilot_cap")) {
+      checks.push({ ok: size.ok, fail: "trade too large", text: `Trade size: $${amt}. Max trade: $${max}. ${size.text} → ${size.ok ? "ok" : "too large"}.` });
+      shown.add("max_trade").add("autopilot_cap");
+    }
+    if (selling) {
+      const held = round(p.balances[asset] * p.prices[asset]);
+      const c = stmt(held, ">=", amt);
+      if (c.ok === !hit("insufficient_balance")) {
+        checks.push({ ok: c.ok, fail: `not enough ${asset}`, text: `${asset} holding: $${held}. Needed: $${amt}. ${c.text} → ${c.ok ? "ok" : `not enough ${asset}`}.` });
+        shown.add("insufficient_balance");
+      }
+    } else {
+      const spendable = Math.max(0, round(p.balances.USDC - p.levers.reserveFloorUsdc));
+      const c = stmt(spendable, ">=", amt);
+      if (c.ok === !hit("reserve_floor", "insufficient_balance")) {
+        checks.push({ ok: c.ok, fail: "not enough spendable USDC", text: `Spendable USDC: ${spendable}. Needed: ${amt}. ${c.text} → ${c.ok ? "ok" : "not enough spendable USDC"}.` });
+        shown.add("reserve_floor").add("insufficient_balance");
+      }
+    }
+    for (const x of v) if (!shown.has(x.rule)) checks.push({ ok: false, fail: "blocked by limits", text: `${x.message} → blocked.` });
+  }
+
+  const failed = [...new Set(checks.filter((c) => !c.ok).map((c) => c.fail))];
+  const verdict = failed.length ? `Decision: HOLD, ${failed.join(" and ")}.` : `Decision: SWAP $${amt} ${from} → ${to}.`;
+  return [...checks.map((c) => c.text), verdict].join("\n");
+}
+
+/** The trace's verdict, for checking it against the gold action. */
+export function traceAction(trace: string): "HOLD" | "SWAP" | null {
+  const m = /^Decision: (HOLD|SWAP)\b/m.exec(trace);
+  return m ? (m[1] as "HOLD" | "SWAP") : null;
+}
+
+/**
+ * Key order of the trained answer: the written-out checks first, then the verdict fields. A model
+ * writes left to right, so whatever comes first decides the rest; v2 put thesisConditionsMet first
+ * and its first token (`[]`) already meant HOLD. parseDecision ignores key order. (Ollama's
+ * json_schema grammar may still force the schema's order.)
+ */
+const ANSWER_ORDER = ["reasoning", "thesisConditionsMet", "action", "fromAsset", "toAsset", "amountUsd", "confidence", "memoryNote", "suggestPause"] as const;
+
+/** The assistant message a scenario trains on: the gold decision, with the trace as its reasoning. */
+export function trainingAnswer(s: Pick<Scenario, "gold" | "trace">): string {
+  const d: AgentDecision = { ...s.gold, reasoning: s.trace ?? s.gold.reasoning };
+  return JSON.stringify(Object.fromEntries(ANSWER_ORDER.map((key) => [key, d[key] ?? null])));
 }
 
 /** The guardrail context for a scenario, as the agent would build it before any quote. */

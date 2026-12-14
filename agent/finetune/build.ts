@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildMessages } from "../src/llm/prompt";
-import { HELD_OUT_PHRASING, type MarketDay, PHRASINGS, type Scenario, generate, rng } from "./scenarios";
+import { HELD_OUT_PHRASING, type MarketDay, PHRASINGS, type Scenario, generate, rng, traceAction, trainingAnswer } from "./scenarios";
 
 const TRAIN_END = "2025-01-01";
 const EVAL_START = "2025-07-01";
@@ -80,16 +80,14 @@ function writeJsonl(file: string, rows: unknown[]) {
   writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
 
-/**
- * Key order of the trained answer: the comparison first, then the action. A model writes left to
- * right, so with `action` first it commits to HOLD or SWAP before it has written out the numbers.
- * parseDecision ignores key order. (Ollama's json_schema grammar may still force the schema's order.)
- */
-const ANSWER_ORDER = ["thesisConditionsMet", "reasoning", "action", "fromAsset", "toAsset", "amountUsd", "confidence", "memoryNote", "suggestPause"] as const;
-const answer = (d: Scenario["gold"]) => JSON.stringify(Object.fromEntries(ANSWER_ORDER.map((k) => [k, d[k] ?? null])));
-
 /** The chat example mlx_lm.lora trains on: the agent's exact prompt, then the gold decision. */
-const chat = (s: Scenario) => ({ messages: [...buildMessages(s.input), { role: "assistant", content: answer(s.gold) }] });
+const chat = (s: Scenario) => ({ messages: [...buildMessages(s.input), { role: "assistant", content: trainingAnswer(s) }] });
+
+/** Scenario files keep their pre-v3 shape: the trace exists only in the training answers. */
+const stripTrace = (xs: Scenario[]) => xs.map(({ trace: _trace, ...rest }) => rest);
+
+/** A trace whose verdict disagrees with the gold (display rounding at a threshold) would teach a contradiction. */
+const agrees = (s: Scenario) => s.trace === undefined || traceAction(s.trace) === s.gold.action;
 
 async function main() {
   const days = await marketDays();
@@ -109,11 +107,13 @@ async function main() {
   const evalSet = tag(generate(r, evalDays, Number(args.eval), all), "eval");
 
   mkdirSync(path.join(DIR, "mlx"), { recursive: true });
-  writeJsonl(path.join(DIR, "scenarios-train.jsonl"), train);
-  writeJsonl(path.join(DIR, "scenarios-valid.jsonl"), valid);
-  writeJsonl(path.join(DIR, "scenarios-eval.jsonl"), evalSet);
-  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), train.map(chat));
-  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), valid.map(chat));
+  writeJsonl(path.join(DIR, "scenarios-train.jsonl"), stripTrace(train));
+  writeJsonl(path.join(DIR, "scenarios-valid.jsonl"), stripTrace(valid));
+  writeJsonl(path.join(DIR, "scenarios-eval.jsonl"), stripTrace(evalSet));
+  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), train.filter(agrees).map(chat));
+  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), valid.filter(agrees).map(chat));
+  const disagree = [train, valid, evalSet].map((xs) => xs.filter((s) => !agrees(s)).length);
+  console.log(`trace disagrees with gold: train ${disagree[0]}, valid ${disagree[1]}, eval ${disagree[2]} (dropped from the mlx files)`);
 
   const share = (xs: Scenario[]) => `${xs.length} (${Math.round((100 * xs.filter((x) => x.gold.action === "SWAP").length) / Math.max(1, xs.length))}% SWAP)`;
   console.log(`market days: ${days.length} (${days[0]?.date} → ${days.at(-1)?.date}); train ${trainDays.length} before ${TRAIN_END}, eval ${evalDays.length} from ${EVAL_START}`);
