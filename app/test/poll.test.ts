@@ -1,7 +1,7 @@
 // The shared poller behind the account and agent screens: one timer and one request per resource,
 // however many components read it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pollState, reloadPoll, resetPollers, subscribePoll } from "@/lib/client/poll";
+import { keepPolling, pollState, reloadPoll, reloadUntil, resetPollers, subscribePoll } from "@/lib/client/poll";
 
 /** A loader that counts its calls and resolves with whatever the test queues. */
 function loader<T>() {
@@ -112,5 +112,50 @@ describe("shared poller", () => {
     expect(calls).toEqual(["fetch", "fetch"]);
     expect(pollState("receipts:r").data).toBe("after-forget");
     off();
+  });
+
+  it("reloadUntil re-reads until the condition holds (a chain read lagging finality)", async () => {
+    const l = loader<number>();
+    let balance = 1;
+    l.answer(() => balance);
+    const off = subscribePoll("setup:a", l.fn, 60_000, () => {});
+    await flush();
+    const done = reloadUntil<number>("setup:a", (b) => b === 3, { tries: 5, delayMs: 1_000 });
+    await flush();
+    balance = 2;
+    await vi.advanceTimersByTimeAsync(1_000);
+    balance = 3;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(done).resolves.toBe(true);
+    expect(pollState("setup:a").data).toBe(3);
+    off();
+  });
+
+  it("reloadUntil gives up after its tries and says so", async () => {
+    const l = loader<number>();
+    l.answer(() => 1);
+    const off = subscribePoll("setup:a", l.fn, 60_000, () => {});
+    await flush();
+    const done = reloadUntil<number>("setup:a", (b) => b === 2, { tries: 3, delayMs: 1_000 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(done).resolves.toBe(false);
+    expect(l.fn).toHaveBeenCalledTimes(4); // the first subscribe + 3 tries
+    off();
+  });
+
+  it("keepPolling revives a stopped key with its own loader, and returns null for an unknown key", async () => {
+    const l = loader<number>();
+    l.answer(() => 1);
+    const off = subscribePoll("approvals:a", l.fn, 5_000, () => {});
+    await flush();
+    off();
+    const watcher = vi.fn();
+    const stop = keepPolling("approvals:a", watcher);
+    expect(stop).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(l.fn.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(watcher).toHaveBeenCalled();
+    stop!();
+    expect(keepPolling("never:seen", () => {})).toBeNull();
   });
 });

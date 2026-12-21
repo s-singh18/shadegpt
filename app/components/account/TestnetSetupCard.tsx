@@ -13,7 +13,11 @@
 import { type ReactNode, useState } from "react";
 import { TESTNET_ASSETS, TESTNET_TOKENS, type TestnetAsset, fromUnits } from "@shade/shared";
 import { useSharedTestnetSetup } from "./TestnetSetupProvider";
+import { useAction } from "@/lib/client/action";
+import { pollKeys } from "@/lib/client/hooks";
+import { reloadPoll, reloadUntil } from "@/lib/client/poll";
 import { authorizeRecovery } from "@/lib/client/recovery";
+import { toast, watchUntil } from "@/lib/client/toast";
 import {
   ACTIVATION_NEAR,
   DEFAULT_FUNDING_NEAR,
@@ -25,15 +29,13 @@ import {
   planSwapNearForUsdc,
   readOwnUsdc,
   quoteNearForUsdc,
-  readSetupStatus,
-  waitForAccount,
   RPC_URL,
 } from "@/lib/client/testnetSetup";
 import { NEAR_NETWORK } from "@/lib/client/wallet";
 import { useApp } from "../Providers";
 import { MASK } from "./Holdings";
 import { TradingHoldings } from "./TradingHoldings";
-import { Button, Card, ErrorNote, InfoTip, Mono, Pill, fmtUnits } from "../ui";
+import { Button, Card, ErrorNote, InfoTip, Loading, Mono, Pill, fmtUnits } from "../ui";
 
 export { RPC_URL };
 
@@ -77,16 +79,15 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
     requireWallet,
     refreshEnclave,
   } = useApp();
-  const { data: status, error: loadError, reload } = useSharedTestnetSetup();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { data: status, error: loadError } = useSharedTestnetSetup();
+  // One action at a time: only the clicked button spins, the others wait disabled.
+  const { run, busy } = useAction();
   const [fundAsset, setFundAsset] = useState<TestnetAsset>("NEAR");
   const [funding, setFunding] = useState(String(DEFAULT_FUNDING_NEAR));
   // Set when the activation transfer goes out, cleared by a timer: finality lags the wallet.
   const [recentlySent, setRecentlySent] = useState(false);
   const [copied, setCopied] = useState(false);
   const [swapNear, setSwapNear] = useState("1");
-  const [swapNote, setSwapNote] = useState<string | null>(null);
   const [swapError, setSwapError] = useState<string | null>(null);
   const tradingKey = enclave?.agentTradingKey ?? null;
 
@@ -100,46 +101,33 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
     !!enclave?.recoveryAuthKid &&
     enclave.recoveryAuthKid === enclave.report.kid;
 
-  // `show` is where this step's failure is reported: the swap box keeps its own, so an error
-  // there is visible next to the button that caused it rather than at the foot of the card.
-  async function step(fn: () => Promise<void>, show: (m: string | null) => void = setError) {
-    setBusy(true);
-    show(null);
-    try {
-      await fn();
-    } catch (e) {
-      show((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const setupKey = accountId ? pollKeys.setup(accountId) : null;
+  // Both holdings panels: your wallet (the drawer's headline) and the trading account. Same rpcUrl
+  // and account ids as their useAccountHoldings calls, so these are the keys those hooks poll.
+  const reloadHoldings = (s: SetupStatus) => () =>
+    Promise.all([accountId ? reloadPoll(pollKeys.holdings(RPC_URL, accountId)) : null, reloadPoll(pollKeys.holdings(RPC_URL, s.tradingAccountId))]);
+
+  // The agent adds the recovery key on its next run, so "activated" isn't the end of it. One watch
+  // id for both the activate and the authorize buttons, so the two never stack spinners.
+  const watchRecoveryKey = () => {
+    if (!setupKey) return;
+    watchUntil<SetupStatus>({
+      key: setupKey,
+      id: "recovery-key",
+      check: (d) => (d?.phase === "active" ? "ok" : null),
+      pending: "Waiting for the agent to add your recovery key",
+      pendingBody: "On its next run, in about a minute.",
+      success: () => ({ title: "Recovery key added, your agent can trade", body: "Add funds to the trading account to start." }),
+      timeoutMessage: "The agent hasn't added your key yet",
+    });
+  };
 
   const authorize = (s: SetupStatus) =>
-    step(async () => {
-      const w = await requireWallet();
-      if (!accountId || !enclavePubKey)
-        throw new Error("The enclave isn't verified. Reload and try again.");
-      await authorizeRecovery({
-        wallet: w,
-        accountId,
-        tradingAccountId: s.tradingAccountId,
-        enclavePubKey,
-        ownerFullAccessKeys: s.ownerFullAccessKeys,
-      });
-      await refreshEnclave();
-    });
-
-  const activate = (s: SetupStatus) =>
-    step(async () => {
-      if (!accountId || !enclavePubKey || !tradingKey) return;
-      const w = await requireWallet();
-      if (w.accountId !== tradingKey.accountId)
-        throw new Error(
-          `Your wallet is ${w.accountId}, but this trading account is for ${tradingKey.accountId}.`,
-        );
-      const plan = planActivation(accountId, s);
-      // Authorize first: if the wallet's key can't be added, nothing should be sent.
-      if (!authorized && s.phase !== "active") {
+    run(
+      "authorize",
+      async () => {
+        const w = await requireWallet();
+        if (!accountId || !enclavePubKey) throw new Error("The enclave isn't verified. Reload and try again.");
         await authorizeRecovery({
           wallet: w,
           accountId,
@@ -147,57 +135,129 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
           enclavePubKey,
           ownerFullAccessKeys: s.ownerFullAccessKeys,
         });
-        await refreshEnclave();
-      }
-      if (plan.length) {
-        await w.runSetup(plan);
-        if (!s.exists) {
-          setRecentlySent(true);
-          setTimeout(() => setRecentlySent(false), RESEND_GUARD_MS);
+      },
+      { reload: [refreshEnclave], success: "Recovery key authorized", errorTitle: "Couldn't authorize your recovery key", then: watchRecoveryKey },
+    );
+
+  const activate = (s: SetupStatus) =>
+    run(
+      "activate",
+      async () => {
+        if (!accountId || !enclavePubKey || !tradingKey) throw new Error("The enclave isn't verified. Reload and try again.");
+        const w = await requireWallet();
+        if (w.accountId !== tradingKey.accountId)
+          throw new Error(`Your wallet is ${w.accountId}, but this trading account is for ${tradingKey.accountId}.`);
+        const plan = planActivation(accountId, s);
+        // Authorize first: if the wallet's key can't be added, nothing should be sent.
+        if (!authorized && s.phase !== "active") {
+          await authorizeRecovery({
+            wallet: w,
+            accountId,
+            tradingAccountId: s.tradingAccountId,
+            enclavePubKey,
+            ownerFullAccessKeys: s.ownerFullAccessKeys,
+          });
+          // Now, not only after the transfer: if the wallet then refuses it, the card should
+          // still show the authorization as done rather than ask for it again.
+          await refreshEnclave();
         }
-        await waitForAccount(() =>
-          readSetupStatus(RPC_URL, accountId, tradingKey),
-        );
-      }
-      await reload();
-    });
+        if (plan.length) {
+          await w.runSetup(plan);
+          if (!s.exists) {
+            setRecentlySent(true);
+            setTimeout(() => setRecentlySent(false), RESEND_GUARD_MS);
+          }
+        }
+      },
+      {
+        // Reads at finality trail the wallet by a few blocks, and a status that still says
+        // "unfunded" right after sending would invite a second activation transfer.
+        reload: [
+          () => (setupKey ? reloadUntil<SetupStatus>(setupKey, (d) => !!d?.exists && d.storage.every((r) => r.registered)) : Promise.resolve()),
+          refreshEnclave,
+        ],
+        success: "Trading account activated",
+        errorTitle: "Activation didn't go through",
+        // Finishing storage on an account that already has your key needs no second stage.
+        then: () => {
+          if (s.phase !== "active") watchRecoveryKey();
+        },
+      },
+    );
 
-  const topUp = (s: SetupStatus) =>
-    step(async () => {
-      if (!amountOk) return;
-      const w = await requireWallet();
-      await w.runSetup(planAssetFunding(s, fundAsset, amount));
-      await reload();
-    });
+  const topUp = (s: SetupStatus) => {
+    if (!amountOk) return;
+    const asset = fundAsset;
+    const amt = amount;
+    // What should move once the transfer lands: native NEAR on the trading account, or the USDC
+    // leaving your own account (the setup status doesn't read the trading account's USDC).
+    const before = asset === "NEAR" ? s.balanceNear : s.ownerUsdcUnits;
+    const moved = (d: SetupStatus | null) => !!d && (asset === "NEAR" ? d.balanceNear : d.ownerUsdcUnits) !== before;
+    return run(
+      "topUp",
+      async () => {
+        const w = await requireWallet();
+        await w.runSetup(planAssetFunding(s, asset, amt));
+      },
+      {
+        // In order: the holdings read only after the setup poll shows the transfer at finality.
+        reload: [
+          async () => {
+            if (setupKey) await reloadUntil<SetupStatus>(setupKey, moved);
+            await reloadHoldings(s)();
+          },
+        ],
+        success: `Added ${fmtUnits(amt)} ${asset}`,
+        errorTitle: "Couldn't add funds",
+      },
+    );
+  };
 
-  const buyUsdc = (s: SetupStatus) =>
-    step(async () => {
-      const near = Number(swapNear);
-      if (!(near > 0) || !accountId || !tradingKey) return;
-      setSwapNote(null);
-      // Quote and build first: both are reads, and a failure here must not open the wallet with
-      // nothing to sign.
-      const quote = await quoteNearForUsdc(RPC_URL, near);
-      const plan = planSwapNearForUsdc(s, near, quote.minAmountOut);
-      const w = await requireWallet();
-      await w.runSetup(plan);
-      // Finality lags the wallet, and a refunded swap looks like a success, so watch the
-      // balance. One balance read per poll, not the whole status: public RPCs rate-limit, and a
-      // 429 comes back without CORS headers, which the browser reports as "Failed to fetch".
-      let after = s.ownerUsdcUnits;
-      for (let i = 0; i < 5 && after === s.ownerUsdcUnits; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
-        after = await readOwnUsdc(RPC_URL, accountId);
-      }
-      setSwapNote(
-        after === null
-          ? "Sent. Couldn't read your balance back just now; reload in a moment to see it."
-          : after === s.ownerUsdcUnits
-            ? "Sent, but your USDC balance hasn't changed yet. Reload in a moment; if it stays put, check the transaction on NearBlocks."
-            : `Swapped. You hold ${fmtUnits(fromUnits(after, TESTNET_TOKENS.USDC.decimals))} USDC — add it to the trading account above.`,
-      );
-      await reload();
-    }, setSwapError);
+  const buyUsdc = async (s: SetupStatus) => {
+    const near = Number(swapNear);
+    if (!(near > 0) || !accountId || !tradingKey) return;
+    setSwapError(null);
+    const r = await run(
+      "swap",
+      async () => {
+        // Quote and build first: both are reads, and a failure here must not open the wallet with
+        // nothing to sign.
+        const quote = await quoteNearForUsdc(RPC_URL, near);
+        const plan = planSwapNearForUsdc(s, near, quote.minAmountOut);
+        const w = await requireWallet();
+        await w.runSetup(plan);
+        // Finality lags the wallet, and a refunded swap looks like a success, so watch the
+        // balance. One balance read per poll, not the whole status: public RPCs rate-limit, and a
+        // 429 comes back without CORS headers, which the browser reports as "Failed to fetch".
+        let after = s.ownerUsdcUnits;
+        for (let i = 0; i < 5 && after === s.ownerUsdcUnits; i++) {
+          await new Promise((res) => setTimeout(res, 3000));
+          after = await readOwnUsdc(RPC_URL, accountId);
+        }
+        return after;
+      },
+      {
+        reload: [...(setupKey ? [setupKey] : []), reloadHoldings(s)],
+        // Only a balance that moved counts as swapped; the other two outcomes are warnings below.
+        success: (after) => (after !== null && after !== s.ownerUsdcUnits ? "Swapped to USDC" : null),
+        successBody: (after) =>
+          after === null ? undefined : `You hold ${fmtUnits(fromUnits(after, TESTNET_TOKENS.USDC.decimals))} USDC. Add it to the trading account above.`,
+        then: (after) => {
+          if (after === null)
+            toast.push({ tone: "warn", title: "Sent", body: "Couldn't read your balance back just now. Reload in a moment to see it." });
+          else if (after === s.ownerUsdcUnits)
+            toast.push({
+              tone: "warn",
+              title: "Sent, but the balance hasn't changed yet",
+              body: "Reload in a moment. If it stays put, check the transaction on NearBlocks.",
+            });
+        },
+        // Shown next to the swap button that caused it, not at the foot of the card.
+        errorToast: false,
+      },
+    );
+    if (r && !r.ok && !r.cancelled) setSwapError(r.error);
+  };
 
   const copy = (id: string) => {
     void navigator.clipboard.writeText(id).then(() => {
@@ -351,7 +411,7 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
 
           <div id="fund-trading-account" className="scroll-mt-4">
             {!status ? (
-              <p className="text-dim">Checking your account…</p>
+              <Loading label="Checking your account…" />
             ) : status.phase === "unfunded" || !storageDone ? (
               <div className="space-y-2">
                 <div className="relative flex items-center gap-2 text-xs">
@@ -369,11 +429,12 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
                 </div>
                 <Button
                   onClick={() => void activate(status)}
+                  loading={busy === "activate"}
                   disabled={
-                    busy || (status.phase === "unfunded" && recentlySent)
+                    !!busy || (status.phase === "unfunded" && recentlySent)
                   }
                 >
-                  {busy
+                  {busy === "activate"
                     ? "Confirm in wallet…"
                     : recentlySent && status.phase === "unfunded"
                       ? "Waiting for the network…"
@@ -402,9 +463,10 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
                     </p>
                     <Button
                       onClick={() => void authorize(status)}
-                      disabled={busy}
+                      loading={busy === "authorize"}
+                      disabled={!!busy}
                     >
-                      {busy
+                      {busy === "authorize"
                         ? "Confirm in wallet…"
                         : "Authorize your recovery key"}
                     </Button>
@@ -467,10 +529,14 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
                       />
                       <span className="text-dim">NEAR from your account</span>
                     </label>
-                    <Button variant="ghost" onClick={() => void buyUsdc(status)} disabled={busy || !(Number(swapNear) > 0)}>
-                      {busy ? "Working…" : "Swap to USDC"}
+                    <Button
+                      variant="ghost"
+                      onClick={() => void buyUsdc(status)}
+                      loading={busy === "swap"}
+                      disabled={!!busy || !(Number(swapNear) > 0)}
+                    >
+                      {busy === "swap" ? "Working…" : "Swap to USDC"}
                     </Button>
-                    {swapNote && <p className="text-xs text-dim">{swapNote}</p>}
                     <ErrorNote error={swapError} />
                   </div>
                 )}
@@ -488,15 +554,17 @@ export function TestnetSetupCard({ flat, hidden = false }: { flat?: boolean; hid
                 <Button
                   variant={status.ready ? "ghost" : "primary"}
                   onClick={() => void topUp(status)}
-                  disabled={busy || !amountOk || status.foreignKeys.length > 0}
+                  loading={busy === "topUp"}
+                  disabled={!!busy || !amountOk || status.foreignKeys.length > 0}
                 >
-                  {busy ? "Confirm in wallet…" : "Add funds"}
+                  {busy === "topUp" ? "Confirm in wallet…" : "Add funds"}
                 </Button>
               </div>
             )}
           </div>
 
-          <ErrorNote error={error ?? loadError} />
+          {/* Action failures arrive as toasts; this is the status poll's own error. */}
+          <ErrorNote error={loadError} />
         </div>
       )}
     </Card>

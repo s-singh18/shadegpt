@@ -26,7 +26,11 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   await page.getByRole("button", { name: "Seal & activate" }).click();
   await expect(page).toHaveURL(/\/agents\/[0-9a-f-]{36}$/);
   const agentUrl = page.url();
+  // The list is reloaded before navigating, so the new agent's page renders straight away (no
+  // "No agent here." flash) and the alert pops up over it.
   await expect(page.getByTestId("agent-metrics")).toBeVisible();
+  await expect(page.getByText("No agent here.")).toHaveCount(0);
+  await expect(page.getByTestId("toast").filter({ hasText: "Agent sealed and activated" })).toBeVisible();
   await page.goto("/agents/mine");
   await expect(page.getByTestId("strategy-list")).toContainText(`${CANARY} name`);
 
@@ -40,6 +44,8 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   // Executed on a later tick: the history and the agent's log show it, and the account sidebar
   // shows the new position.
   await expect(page.getByText("executed").first()).toBeVisible({ timeout: 30_000 });
+  // The second-stage alert: the watcher saw the approval move to executed on the agent's tick.
+  await expect(page.getByTestId("toast").filter({ hasText: "Trade executed" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("receipt-list")).toContainText("simulated", { timeout: 20_000 });
   await page.getByTestId("account-button").click();
   // This run is mainnet (NEXT_PUBLIC_NEAR_NETWORK unset), so the drawer shows the agent's sealed
@@ -76,7 +82,8 @@ test("account sidebar opens from the header, with holdings, the trading account 
   // Titled "Agent trading account" on testnet, where the agent trades an account the user funds, and
   // "Trading access" on mainnet, where it signs intents on the user's own account.
   await expect(drawer.getByText(/Agent trading account|Trading access/)).toBeVisible();
-  await expect(drawer.getByText(accountId)).toBeVisible();
+  // By role: the "Connected" alert names the account too, and it renders inside the open drawer.
+  await expect(drawer.getByRole("button", { name: accountId })).toBeVisible();
 
   // The left edge drags to resize, between the default width and 45% of the window.
   await page.setViewportSize({ width: 1600, height: 900 });

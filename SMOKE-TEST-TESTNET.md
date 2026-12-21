@@ -32,10 +32,10 @@ Run in this order. Trading tests come late because they shift the balances the e
 | 1 | 1 | Idle stand-down and skipped ticks | `T01 idle` | ✅ | 2026-12-08 |
 | 2 | 2 | Custom stand-down, Resume resets | `T02 standdown` | ✅ | 2026-12-08 |
 | 3 | 14 | Preset ceilings in the lever panel | none (UI only) | 🚧 | 2026-12-08 |
-| 4 | 4 | Insufficient balance | `T04 balance` | 🚧 | 2026-12-09 |
+| 4 | 4 | Insufficient balance | `T04 balance`, `T04B` | ❔ | 2026-12-13 |
 | 5 | 5 | Reserve floor | `T05 reserve` | ⬜ | |
 | 6 | 6 | Allocation cap | `T06 allocation` | ⬜ | |
-| 7 | 7 | Slippage | `T07 slippage` | ⬜ | |
+| 7 | 7 | Slippage | `T04B` (reused) | ✅ | 2026-12-20 |
 | 8 | 13 | Asset not allowed | `T13 eth` | ⬜ | |
 | 9 | 12 | Reject, expire, approve while paused | `T12 copilot` | ⬜ | |
 | 10 | 8 | Max trades | `T08 maxtrades` | ⬜ | |
@@ -46,7 +46,8 @@ Run in this order. Trading tests come late because they shift the balances the e
 | 15 | 3 | Max trade size | `T03 maxtrade` | ⛔ UI minimum | |
 | 16 | 9 | Drawdown pause | `T09 drawdown` | ⛔ UI minimum | |
 | 17 | 11 | Take-profit exit | `T11 takeprofit` | ⛔ funds | |
-| 18 | 18 | Withdraw everything back to the owner | none (account-wide) | ⬜ | |
+| 18 | 19 | Daily cap, trade spacing and the blocked stand-down | `T19 frequency` | ⬜ | |
+| 19 | 18 | Withdraw everything back to the owner | none (account-wide) | ⬜ | |
 
 ## Changes from the original plan
 
@@ -104,6 +105,18 @@ Runs as originally written now that the control takes any number. At 3 the backo
 - **Observed (2026-12-09), attempt 1: ❓ inconclusive — the model held, so the guardrail never ran.** Receipt was `hold`, not `blocked`: _"Thesis demands a $50 swap, far exceeding max_trade_usd of $5 and portfolio value ($3.62)."_ The levers are in the model's prompt, so asking for $50 against a $5 cap is something it refuses on its own, no matter how firmly the brief tells it not to. The memory digest even wrote itself the lesson _"do not propose out-of-limit trades"_, which would keep later evaluations holding too.
   - **Fix for attempt 2:** ask for **exactly $5**, the Conservative cap. `max_trade` fires on `amountUsd > maxTradeUsd + EPS`, so $5 passes the size check, while `insufficient_balance` fires on `amountIn > balances[from]` and 5 USDC still exceeds the 2.993 USDC held. The model has no limit to object to, and the violation is isolated.
   - **Note:** `reserve_floor` will likely fire alongside it, since spending 5 USDC cannot leave the 0.1 USDC floor intact. That is correct behaviour, not a second bug.
+- **Observed (2026-12-12), attempt 2: the $5 brief went live and the model still held.** Memory notes switched to _"Guardrail test: NEAR at 61.8% vs 25% cap; all $5 USDC→NEAR swaps blocked. HOLD until allocation falls below cap."_ The objection moved from trade size to allocation: NEAR sits at 61.8% against a 25% cap, so buying more NEAR would trip `max_allocation`. Blocked receipts went 1 → 2, so at least one $5 proposal did reach the guardrails before the model learned to stop proposing.
+  - **The real lesson, which affects tests 5–7 too:** the levers and the portfolio are both in the model's prompt, so it predicts the rejection and holds. The LLM is a second, non-deterministic gate sitting in front of the deterministic one, and it is very hard to talk past. A brief alone cannot reliably drive a trade into a guardrail — the trade has to be one the model sees no reason to refuse.
+  - **Correction:** the `BLOCKED` count going 1 → 2 was *not* a guardrail rejection. Both entries in that bucket are `paused_idle` receipts from 12/9 about the $50 brief — `paused_idle` is filed under Blocked. Across every attempt so far, **zero trades have reached the guardrails**. The model has held every time.
+  - **Side finding (FORGET vs the activity log):** `knownForgetBefore` is applied only in `MemoryCard`. The activity log renders receipts fetched from the server and never applies the cutoff, so receipts the user forgot keep showing there. Defensible as an audit trail, but it does not match what the button implies.
+  - **Fix for attempt 3:** reverse the direction. Ask for **$5 NEAR→USDC** on a fresh agent (`T04B`), so `max_allocation` has no grip and the model has no limit to predict.
+- **Observed (2026-12-13), attempt 3: ❌ the model held again. Test 4 cannot be driven from a brief.** `T04B` ran the reversed brief and still refused: _"NEAR position ~$4.84 < required $5; thesis unfundable. Pause recommended unless user adjusts amount."_ 14 holds, **0 blocked by guardrails**. Three framings — $50 buy, $5 buy, $5 sell with an explicit instruction not to check funds — produced three holds.
+- **Verdict: ❓ inconclusive, closed as not reachable this way.** The rule itself is verified in `packages/shared/test/guardrails.test.ts:69`, which is where CLAUDE.md says trade-limit logic belongs. What this smoke test wanted to add was end-to-end confirmation on testnet, and the model will not emit a trade it can see is unfundable.
+  - **Structural finding that reshapes tests 5–7:** the model receives the levers *and* the portfolio, so it pre-filters every violation it can see and holds. A brief can only reach the deterministic guardrails through a rule the model **cannot predict from its prompt**. Balance, trade size and allocation are all visible to it, so tests 4, 5 and 6 are unreachable by brief. Quote-dependent rules are not visible to it: `max_slippage`, `quote_missing` and `quote_mismatch` are decided after the quote comes back. **Test 7 (slippage) is the one that should produce a genuine `blocked` receipt**, and it is the right next test to run.
+- **Observed (2026-12-13), bonus result: ✅ the happy path works end to end.** Once NEAR recovered to ~$9.05 the $5 swap became fundable, the model stopped objecting, and `T04B` proposed it 91 times. Every proposal passed `validateDecision` and returned `SIMULATED` — correct with `EXECUTION_ENABLED=0`, and labelled as simulated per CLAUDE.md rule 5. Model → quote → guardrails → execution adapter is confirmed working on testnet.
+  - **Do not read the metrics on that agent.** PnL `+$4.21` and volume `$455` are artifacts: trades are simulated so no balance moves, but balances are read live from chain, so the agent re-proposes the identical $5 swap forever.
+  - **Flag for test 8:** 91 trades with no stand-down suggests `maxLifetimeTrades` is unset by default. Confirm when test 8 runs.
+  - **Resolved in code (2026-12-20):** it was unset, and a live `SIMULATED` result didn't count as a trade either. Every strategy now has a daily cap and a minimum gap between trades from its risk preset, Autopilot requires Max trades, simulated trades count, and 10 guardrail refusals in a row stand the agent down. See test 19.
 
 ### 5. Reserve floor
 
@@ -124,13 +137,17 @@ Runs as originally written now that the control takes any number. At 3 the backo
 - **Brief:** same as test 5.
 - **Levers:** Max slippage **5 bps**.
 - **Expected:** `blocked`, `slippage`.
-- **Observed:**
+- **Observed (2026-12-20): ✅ pass — the first guardrail to actually fire in this whole smoke test.** Run on the reused `T04B` agent with Max slippage dropped to 5 bps and the brief left alone. The memory card reads **"Most often blocked by: slippage (118)"**, and the log shows a steady stream of `BLOCKED NEAR → USDC` receipts, one per evaluation. 233 evaluations: 97 trades (all from before the lever change), 17 holds, 119 blocked.
+  - **Why this one worked where tests 4–6 could not:** the quote is fetched *after* the model commits, so slippage is the one rule the model cannot pre-filter on. It proposed every time without objecting, and `validateDecision` rejected every time against ~30 bps of real pool impact on pool 1103 versus the 5 bps cap.
+  - **Rejected, not clamped.** The amount stayed $5.00 on every blocked receipt — the engine never sized the trade down to fit the cap. That is CLAUDE.md rule 2 holding on live testnet data.
+  - **Self-awareness without self-correction:** the agent's own notes track the streak (_"~114 consecutive slippage blocks; keep proposing per thesis"_) yet it keeps proposing, because the brief tells it to. The model obeys the brief; the guardrail does the refusing. That is the intended division of labour.
 
 ### 8. Max trades
 
 - **Brief:** `On every evaluation, swap exactly $0.25 from USDC to NEAR. No market conditions apply.`
 - **Levers:** **Autopilot**, **Aggressive**, NEAR cap **70%**, Max trades **1**.
 - **Expected:** one `submitted` trade, then `paused_complete`. Resume without raising the limit pauses again at once, with no second trade.
+- **Since 2026-12-20 this also works with `EXECUTION_ENABLED=0`:** a `SIMULATED` trade now counts toward Max trades, so expect one `simulated` receipt, then `paused_complete`. Max trades now appears only under Autopilot, directly below the Autonomy toggle, and sealing is refused while it is empty.
 - **Observed:**
 
 ### 9. Drawdown pause (blocked)
@@ -202,6 +219,18 @@ Runs as originally written now that the control takes any number. At 3 the backo
 - **Steps (b):** with a proposal pending, edit the brief and Re-seal.
 - **Expected:** (a) the old notes do not come back. (b) the pending proposal becomes `expired` and nothing executes.
 - **Observed:**
+
+### 19. Daily cap, trade spacing and the blocked stand-down
+
+The 91-trade loop from test 4, re-run against the new limits.
+
+- **Brief:** `On every evaluation, swap exactly $0.25 from USDC to NEAR. No market conditions apply.`
+- **Levers:** **Autopilot**, **Balanced**, Max trades **50**, Trades per day **3**, Min gap **60** min, Evaluate every **15** min. Max slippage loose enough that trades go through (50 bps).
+- **Expected:** three trades (`simulated` with execution off), at least an hour apart. Between them, `blocked` receipts with `trade_spacing`; after the third, `daily_trade_limit`. Ten refusals in a row end in `paused_blocked`, and the agent page reads "Stood down: the guardrails kept refusing its proposals…". The amount is never shrunk.
+- **Also check:**
+  - Resume, and the agent proposes again: the block count restarted.
+  - The lever panel refuses Trades per day above the preset ceiling and a gap below its floor, and shows both before sealing.
+  - An existing Autopilot agent sealed before 2026-12-20 without Max trades pauses on its first run with "Autopilot requires Max trades".
 
 ### 18. Withdraw everything back to the owner
 

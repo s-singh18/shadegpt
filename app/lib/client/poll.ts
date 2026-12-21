@@ -104,6 +104,32 @@ export function subscribePoll(key: string, load: () => Promise<unknown>, interva
   };
 }
 
+/**
+ * Keep an already-known key polling while `listener` is attached, even after every component
+ * reading it has unmounted. Uses the loader and interval the key was registered with, so a watcher
+ * that outlives a closed drawer or a navigation still sees fresh data. Returns null when nothing
+ * has ever subscribed to the key (there is no loader to run).
+ */
+export function keepPolling(key: string, listener: () => void): (() => void) | null {
+  const p = pollers.get(key);
+  if (!p) return null;
+  return subscribePoll(key, p.load, p.intervalMs, listener);
+}
+
+/**
+ * Reload until `done` holds for the fresh data, up to `tries` times, `delayMs` apart. For chain
+ * reads that lag a confirmed transaction (finality), where one reload often still sees the old
+ * value. Resolves with whether it held; never throws.
+ */
+export async function reloadUntil<T>(key: string, done: (data: T | null) => boolean, { tries = 6, delayMs = 2500 } = {}): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, delayMs));
+    await reloadPoll(key);
+    if (done(pollState<T>(key).data)) return true;
+  }
+  return false;
+}
+
 /** Test hook: forget every poller and stop its timer. */
 export function resetPollers(): void {
   for (const p of pollers.values()) if (p.timer) clearInterval(p.timer);

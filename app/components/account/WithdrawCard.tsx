@@ -11,10 +11,12 @@
 // The sweep takes two or three of the agent's runs: unwrap wrapped NEAR, send USDC, send native
 // NEAR. Each step is read from the chain first, so a stalled withdrawal resumes rather than
 // restarting, and that is why this shows progress rather than one spinner.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { TESTNET_TOKENS, WITHDRAW_NEAR_FLOOR } from "@shade/shared";
-import { api } from "@/lib/client/api";
-import { useAccountHoldings } from "@/lib/client/hooks";
+import { useAction } from "@/lib/client/action";
+import { type WithdrawStatus, pollKeys, useAccountHoldings, useWithdrawStatus } from "@/lib/client/hooks";
+import { reloadPoll, reloadUntil } from "@/lib/client/poll";
+import { watchUntil } from "@/lib/client/toast";
 import { RPC_URL, type SetupStatus, planOwnerUsdcRegistration } from "@/lib/client/testnetSetup";
 import { requestWithdraw } from "@/lib/client/withdraw";
 import { useApp } from "../Providers";
@@ -23,33 +25,19 @@ import { MASK } from "./Holdings";
 import { chainAmounts } from "./ChainHoldings";
 import { useSharedTestnetSetup } from "./TestnetSetupProvider";
 
-type Status = { requestId: string; status: string; note: string; updatedAt: number } | null;
-
 export function WithdrawCard({ flat, hidden = false }: { flat?: boolean; hidden?: boolean }) {
   const { accountId, enclavePubKey, requireWallet } = useApp();
-  const { data: status, reload } = useSharedTestnetSetup();
+  const { data: status } = useSharedTestnetSetup();
   const { data: holdings } = useAccountHoldings(RPC_URL, status?.exists ? status.tradingAccountId : null);
-  const [withdrawal, setWithdrawal] = useState<Status>(null);
+  // The agent's progress on an open withdrawal. The row is deleted once it is done, so null after
+  // a pending one means finished, not "never asked". This subscription is also what the
+  // completion watcher below polls through.
+  const { data: withdrawData } = useWithdrawStatus();
+  const withdrawal = withdrawData?.withdrawal ?? null;
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Poll the agent's progress while a withdrawal is open. The row is deleted once it is done, so
-  // null after a pending one means finished, not "never asked".
-  useEffect(() => {
-    let live = true;
-    const read = () =>
-      api
-        .withdrawStatus()
-        .then((r) => live && setWithdrawal(r.withdrawal))
-        .catch(() => {});
-    read();
-    const t = setInterval(read, 15_000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, []);
+  const { run, busy } = useAction();
+  // Shown inside the confirm modal, next to the button that failed.
+  const [modalError, setModalError] = useState<string | null>(null);
 
   if (!status) return null;
 
@@ -61,41 +49,71 @@ export function WithdrawCard({ flat, hidden = false }: { flat?: boolean; hidden?
   const needsUsdcRegistration = (usdc ?? 0) > 0 && !status.ownerUsdcRegistered;
   const pending = withdrawal?.status === "pending";
 
-  async function step(fn: () => Promise<void>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const register = () => {
+    if (!accountId) return;
+    const setupKey = pollKeys.setup(accountId);
+    return run(
+      "register",
+      async () => {
+        const w = await requireWallet();
+        await w.runSetup(planOwnerUsdcRegistration(accountId));
+      },
+      {
+        // The registration lands at finality a few blocks after the wallet returns.
+        reload: [() => reloadUntil<SetupStatus>(setupKey, (d) => !!d?.ownerUsdcRegistered)],
+        success: "Registered for USDC",
+        errorTitle: "Couldn't register for USDC",
+      },
+    );
+  };
 
-  const register = () =>
-    step(async () => {
-      if (!accountId) return;
-      const w = await requireWallet();
-      await w.runSetup(planOwnerUsdcRegistration(accountId));
-      await reload();
-    });
-
-  const withdraw = (s: SetupStatus) =>
-    step(async () => {
-      const w = await requireWallet();
-      if (!accountId || !enclavePubKey) throw new Error("The enclave isn't verified. Reload and try again.");
-      await requestWithdraw({
-        wallet: w,
-        accountId,
-        tradingAccountId: s.tradingAccountId,
-        enclavePubKey,
-        ownerFullAccessKeys: s.ownerFullAccessKeys,
-      });
-      setConfirming(false);
-      const r = await api.withdrawStatus();
-      setWithdrawal(r.withdrawal);
-    });
+  const withdraw = async (s: SetupStatus) => {
+    if (!accountId) return;
+    const withdrawKey = pollKeys.withdraw(accountId);
+    setModalError(null);
+    const r = await run(
+      "withdraw",
+      async () => {
+        const w = await requireWallet();
+        if (!enclavePubKey) throw new Error("The enclave isn't verified. Reload and try again.");
+        await requestWithdraw({
+          wallet: w,
+          accountId,
+          tradingAccountId: s.tradingAccountId,
+          enclavePubKey,
+          ownerFullAccessKeys: s.ownerFullAccessKeys,
+        });
+      },
+      {
+        reload: [withdrawKey],
+        success: "Withdrawal requested",
+        successBody: "The agent sends it back over its next two or three runs.",
+        // The modal shows the error beside its button.
+        errorToast: false,
+        then: () => {
+          setConfirming(false);
+          // The sweep runs over several agent runs; the server deletes the row when it is done.
+          watchUntil<{ withdrawal: WithdrawStatus }>({
+            key: withdrawKey,
+            id: "withdraw",
+            check: (d) => (!d ? null : d.withdrawal === null ? "ok" : d.withdrawal.status === "failed" ? "fail" : null),
+            pending: "Withdrawing",
+            pendingBody: "The agent sends everything back over its next few runs.",
+            success: () => ({ title: "Withdrawal complete", body: "The funds are back in your wallet." }),
+            failure: (d) => ({ title: "Withdrawal failed", body: d?.withdrawal?.note || undefined }),
+            timeoutMessage: "The withdrawal is still running",
+            // Balances on both sides moved, and the trading account's NEAR in the setup status too.
+            onSettled: () => {
+              void reloadPoll(pollKeys.holdings(RPC_URL, accountId));
+              void reloadPoll(pollKeys.holdings(RPC_URL, s.tradingAccountId));
+              void reloadPoll(pollKeys.setup(accountId));
+            },
+          });
+        },
+      },
+    );
+    if (r && !r.ok && !r.cancelled) setModalError(r.error);
+  };
 
   const body = (
     <div className="space-y-3">
@@ -148,8 +166,8 @@ export function WithdrawCard({ flat, hidden = false }: { flat?: boolean; hidden?
           <p className="text-xs text-dim">
             Your account isn&apos;t registered on the {LABEL_USDC}, so it can&apos;t receive USDC yet. Registering is a one-off storage deposit you pay, on your own account.
           </p>
-          <Button variant="ghost" disabled={busy} onClick={register}>
-            {busy ? "…" : "Register my account for USDC"}
+          <Button variant="ghost" loading={busy === "register"} disabled={!!busy} onClick={() => void register()}>
+            Register my account for USDC
           </Button>
         </div>
       )}
@@ -159,19 +177,24 @@ export function WithdrawCard({ flat, hidden = false }: { flat?: boolean; hidden?
       ) : empty && !pending ? (
         <p className="text-xs text-faint">Nothing to withdraw: the account holds only the {WITHDRAW_NEAR_FLOOR} NEAR kept back to keep it alive.</p>
       ) : (
-        <Button variant="primary" disabled={busy || pending || needsUsdcRegistration} onClick={() => setConfirming(true)} data-testid="withdraw-button">
+        <Button variant="primary" disabled={!!busy || pending || needsUsdcRegistration} onClick={() => setConfirming(true)} data-testid="withdraw-button">
           {pending ? "Withdrawal in progress…" : "Withdraw everything"}
         </Button>
       )}
-
-      <ErrorNote error={error} />
     </div>
   );
 
   return (
     <>
       {flat ? body : <Card title="Withdraw">{body}</Card>}
-      <Modal open={confirming} title="Withdraw everything?" onClose={() => setConfirming(false)}>
+      <Modal
+        open={confirming}
+        title="Withdraw everything?"
+        onClose={() => {
+          setConfirming(false);
+          setModalError(null);
+        }}
+      >
           <div className="space-y-3 text-xs">
             <p>
               Everything in the trading account goes back to <span className="font-mono text-accent">{accountId}</span>:{" "}
@@ -183,14 +206,14 @@ export function WithdrawCard({ flat, hidden = false }: { flat?: boolean; hidden?
             </p>
             <p className="text-dim">Your agents keep running and will hold on a near-zero balance until you fund the account again.</p>
             <div className="flex gap-2">
-              <Button variant="primary" disabled={busy} onClick={() => withdraw(status)} data-testid="withdraw-confirm">
-                {busy ? "Signing…" : "Sign the request"}
+              <Button variant="primary" loading={busy === "withdraw"} disabled={!!busy} onClick={() => void withdraw(status)} data-testid="withdraw-confirm">
+                {busy === "withdraw" ? "Signing…" : "Sign the request"}
               </Button>
-              <Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+              <Button variant="ghost" disabled={!!busy} onClick={() => setConfirming(false)}>
                 Cancel
               </Button>
             </div>
-            <ErrorNote error={error} />
+            <ErrorNote error={modalError} />
           </div>
       </Modal>
     </>

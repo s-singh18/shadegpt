@@ -5,11 +5,12 @@
 // Most evaluations hold, so a flat list buries the trades. The log filters by outcome, pages, and
 // folds a run of consecutive holds into a single expandable row.
 import { useMemo, useState } from "react";
+import { useApp } from "../Providers";
 import type { ArchivedReceipt } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
 import { NEAR_NETWORK } from "@/lib/client/wallet";
 import { explorerTxUrl } from "@/lib/client/testnetSetup";
-import { Beacon, Card, FilterGroup, Heartbeat, InfoTip, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
+import { Beacon, Button, Card, Modal, FilterGroup, Heartbeat, InfoTip, Loading, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
 import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
 const PER_PAGE = 25;
@@ -46,11 +47,40 @@ function gist(text: string): string {
   return clause.length > 90 ? `${clause.slice(0, 89)}…` : clause;
 }
 
+/**
+ * "Clear" hides everything up to now from this view. It is a display cutoff kept in this browser, not a
+ * deletion: the agent's memory (see Memory → Forget) is built from the same receipts and is untouched.
+ */
+const clearedKey = (accountId: string | null, strategyId: string) => `shade:log-cleared:${accountId}:${strategyId}`;
+function readCleared(key: string): number {
+  try {
+    return Number(localStorage.getItem(key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function ActivityLog({ strategyId }: { strategyId: string }) {
+  const { accountId } = useApp();
   const { data: all } = useReceipts();
   const [bucket, setBucket] = useState<Bucket>("all");
+  const key = clearedKey(accountId, strategyId);
+  const [clearedAt, setClearedAt] = useState(() => readCleared(key));
+  const [confirming, setConfirming] = useState(false);
 
-  const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId), [all, strategyId]);
+  const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId && r.at > clearedAt), [all, strategyId, clearedAt]);
+
+  function clearLog() {
+    const at = Date.now();
+    try {
+      localStorage.setItem(key, String(at));
+    } catch {
+      // Storage blocked: the clear still holds for this page view.
+    }
+    setClearedAt(at);
+    setPage(0);
+    setConfirming(false);
+  }
   // Counts come from the whole strategy's history, so they don't shift as you page.
   const counts = useMemo(() => {
     const base = Object.fromEntries(BUCKETS.map((b) => [b.value, 0])) as Record<Bucket, number>;
@@ -69,6 +99,11 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
       id="activity"
       collapsible
       title="Encrypted activity log"
+      action={
+        <Button variant="ghost" disabled={!mine?.length} onClick={() => setConfirming(true)}>
+          Clear
+        </Button>
+      }
       peek={mine && mine.length > 0 ? <ActivityPeek receipts={mine} /> : undefined}
       titleAside={
         <InfoTip label="What these entries are">
@@ -91,8 +126,22 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
         </InfoTip>
       }
     >
+      <Modal open={confirming} onClose={() => setConfirming(false)} title="Clear the activity log?">
+        <div className="space-y-4 text-sm">
+          <p className="text-dim">
+            This empties the log below for this agent. New evaluations will appear as they happen. It only hides entries in this
+            browser; the agent&apos;s memory is unchanged. To wipe that too, use Forget under Memory.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button onClick={clearLog}>Clear log</Button>
+          </div>
+        </div>
+      </Modal>
       {!mine ? (
-        <p className="text-sm text-dim">Loading…</p>
+        <Loading className="text-sm" />
       ) : mine.length === 0 ? (
         <p className="text-sm text-dim">No activity yet. The agent evaluates on a shared schedule.</p>
       ) : (

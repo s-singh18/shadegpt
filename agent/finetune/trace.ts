@@ -1,0 +1,335 @@
+// v4 training reasoning: a thesis is written down as a small spec (its own rules), and one tracer
+// turns any spec into the reasoning the model trains on:
+//
+//   Rules: (1) Fear & Greed below 30. (2) SOL price below $150. Trade: buy SOL with $50 of USDC.
+//   (1) Fear & Greed is 25. 25 < 30 is true → met.
+//   (2) SOL price is $160. 160 < 150 is false → not met.
+//   Decision: HOLD, rule 2 not met.
+//
+// No fixed set of checks: the rules come from the thesis, then each is checked against the data,
+// then the verdict. Every number is read the way the prompt shows it (prompt.ts rounding), and every
+// "a op b is true/false" is computed here, never written by hand, so the tests can recompute them.
+// Gold for the v4 families comes from the same evaluation, and every gold SWAP passes validateDecision.
+import { type AgentDecision, type Asset, type GuardrailContext, allocationPct, effectiveMaxTradeUsd, validateDecision } from "@shade/shared";
+import type { PromptInput } from "../src/llm/prompt";
+
+export type Coin = Exclude<Asset, "USDC">;
+export type Op = "<" | ">" | "<=" | ">=";
+export type Side = "buy" | "sell";
+export type Metric = { k: "fg" } | { k: "chg" } | { k: "px"; a: Coin } | { k: "pnl"; a: Coin } | { k: "alloc"; a: Coin };
+export type Cond =
+  | { k: "cmp"; m: Metric; op: Op; v: number }
+  /** Fear & Greed classification is one of these labels. */
+  | { k: "label"; labels: string[] }
+  /** Fewer than `max` trades so far: of one side of `a` (from recent_trades), or of any kind (lifetime_trades). */
+  | { k: "count"; side: Side | "any"; a: Coin; max: number }
+  /** At least `hours` full hours since the last trade (or no trades yet). */
+  | { k: "gap"; hours: number }
+  /** The last trade of `a` was one of these (none: no trade of `a` yet). */
+  | { k: "last"; a: Coin; is: (Side | "none")[] };
+/** usd: a fixed amount. pct: percent of spendable USDC (buy) or of the holding's value (sell). */
+export type Size = { k: "usd"; usd: number } | { k: "pct"; pct: number };
+export interface Branch {
+  when: Cond[];
+  side: Side;
+  a: Coin;
+  size: Size;
+}
+/** One branch: a trade and the conditions for it. Several: the first branch whose conditions hold. `also` gates any trade. */
+export interface Spec {
+  branches: Branch[];
+  also: Cond[];
+}
+
+export interface Traced {
+  trace: string;
+  gold: AgentDecision;
+  /** Limits block the thesis trade: a smaller trade on the same pair the guardrails accept is also right. */
+  acceptAlt: boolean;
+  /** The pair of the branch that applied, or null when none did. */
+  pair: { from: Asset; to: Asset } | null;
+}
+
+export const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+export const compare = (a: number, op: Op, b: number) => (op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b);
+/** "27 < 30 is true", with the boolean computed. */
+const stmt = (a: number, op: Op, b: number) => {
+  const ok = compare(a, op, b);
+  return { ok, text: `${a} ${op} ${b} is ${ok}` };
+};
+
+/** The guardrail context for a prompt, as the agent would build it before any quote. */
+// The guardrails as the model can see them from its prompt. Each scenario is one evaluation, not a
+// run of trades, so the frequency rules (daily cap, spacing) are left out, and so is the rule
+// that Autopilot needs Max trades: in production such a strategy stands down before the model
+// runs, so no prompt ever reaches it. Leaving them out keeps the gold decisions, and so the
+// scenario files, unchanged.
+export function guardrailContext(p: PromptInput): GuardrailContext {
+  const levers = p.levers.autonomy === "autopilot" && p.levers.maxLifetimeTrades === undefined ? { ...p.levers, maxLifetimeTrades: Number.MAX_SAFE_INTEGER } : p.levers;
+  return {
+    levers, balances: p.balances, prices: p.prices, paused: false, dayStartValueUsd: p.state.dayStartValueUsd,
+    quote: null, requireQuote: false, now: p.now, lifetimeTrades: p.state.lifetimeTrades,
+    tradesToday: 0, lastTradeAt: null, exit: false,
+  };
+}
+
+// ---- what the prompt shows -------------------------------------------------------------------
+
+export interface Shown {
+  fg: number;
+  chg: number;
+  cls: string;
+  px: (a: Coin) => number;
+  alloc: (a: Coin) => number;
+  pnl: (a: Coin) => number | null;
+  value: (a: Coin) => number;
+  spendable: number;
+  lifetime: number;
+  /** recent_trades as shown: newest first, at most 10. */
+  recent: { from: Asset; to: Asset; usd: number; secs: number }[];
+}
+
+export function shown(p: PromptInput): Shown {
+  const fg = p.signals.find((s) => s.source === "fearGreed")!.values;
+  const alloc = allocationPct(p.balances, p.prices);
+  return {
+    fg: fg.index as number,
+    chg: fg.change1d as number,
+    cls: fg.classification as string,
+    px: (a) => round(p.prices[a], 4),
+    alloc: (a) => round(alloc[a], 1),
+    pnl: (a) => {
+      const pos = p.state.positions[a];
+      const mark = p.balances[a] * p.prices[a];
+      return p.balances[a] > 0 && pos && pos.costUsd > 0 ? round(((mark - pos.costUsd) / pos.costUsd) * 100) : null;
+    },
+    value: (a) => (p.balances[a] > 0 ? round(p.balances[a] * p.prices[a]) : 0),
+    spendable: Math.max(0, round(p.balances.USDC - p.levers.reserveFloorUsdc)),
+    lifetime: p.state.lifetimeTrades,
+    recent: [...p.state.trades].reverse().slice(0, 10).map((t) => ({ from: t.fromAsset, to: t.toAsset, usd: round(t.amountUsd), secs: Math.max(0, Math.round((p.now - t.at) / 1000)) })),
+  };
+}
+
+const sideOf = (t: { from: Asset; to: Asset }, a: Coin): Side | null => (t.from === "USDC" && t.to === a ? "buy" : t.from === a && t.to === "USDC" ? "sell" : null);
+export const metricValue = (m: Metric, s: Shown): number | null =>
+  m.k === "fg" ? s.fg : m.k === "chg" ? s.chg : m.k === "px" ? s.px(m.a) : m.k === "pnl" ? s.pnl(m.a) : s.alloc(m.a);
+
+// ---- rule text and checks --------------------------------------------------------------------
+
+const WORD: Record<Op, string> = { "<": "below", ">": "above", "<=": "at or below", ">=": "at or above" };
+const cap = (t: string) => t[0]!.toUpperCase() + t.slice(1);
+const quoteOr = (xs: string[]) => xs.map((x) => `"${x}"`).join(" or ");
+
+export function ruleText(c: Cond): string {
+  switch (c.k) {
+    case "cmp": {
+      const w = WORD[c.op];
+      const m = c.m;
+      return m.k === "fg" ? `Fear & Greed ${w} ${c.v}` : m.k === "chg" ? `Fear & Greed change1d ${w} ${c.v}` : m.k === "px" ? `${m.a} price ${w} $${c.v}` : m.k === "pnl" ? `${m.a} pnl_pct ${w} ${c.v}` : `${m.a} allocation ${w} ${c.v}%`;
+    }
+    case "label":
+      return `classification is ${quoteOr(c.labels)}`;
+    case "count":
+      return c.side === "any" ? `fewer than ${c.max} trades so far` : `fewer than ${c.max} ${c.a} ${c.side}s so far`;
+    case "gap":
+      return `at least ${c.hours} hours since the last trade`;
+    case "last":
+      return `last ${c.a} trade was ${c.is.map((x) => (x === "none" ? "none yet" : `a ${x}`)).join(" or ")}`;
+  }
+}
+
+function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
+  const done = (ok: boolean) => `→ ${ok ? "met" : "not met"}.`;
+  switch (c.k) {
+    case "cmp": {
+      const x = metricValue(c.m, s);
+      const m = c.m;
+      if (x === null) return { ok: false, text: `No ${(m as { a: Coin }).a} position, so no pnl_pct ${done(false)}` };
+      const label = m.k === "fg" ? "Fear & Greed is" : m.k === "chg" ? "Fear & Greed change1d is" : m.k === "px" ? `${m.a} price is $` : m.k === "pnl" ? `${m.a} pnl_pct is` : `${m.a} allocation is`;
+      const shownX = m.k === "px" ? `${label}${x}` : m.k === "alloc" ? `${label} ${x}%` : `${label} ${x}`;
+      const st = stmt(x, c.op, c.v);
+      return { ok: st.ok, text: `${shownX}. ${st.text} ${done(st.ok)}` };
+    }
+    case "label": {
+      const ok = c.labels.includes(s.cls);
+      return { ok, text: ok ? `Classification is "${s.cls}" ${done(true)}` : `Classification is "${s.cls}", not ${quoteOr(c.labels)} ${done(false)}` };
+    }
+    case "count": {
+      const n = c.side === "any" ? s.lifetime : s.recent.filter((t) => sideOf(t, c.a) === c.side).length;
+      const st = stmt(n, "<", c.max);
+      const what = c.side === "any" ? "lifetime_trades is" : `${c.a} ${c.side}s in recent_trades:`;
+      return { ok: st.ok, text: `${what} ${n}. ${st.text} ${done(st.ok)}` };
+    }
+    case "gap": {
+      const last = s.recent[0];
+      if (!last) return { ok: true, text: `No trades yet ${done(true)}` };
+      const hrs = Math.floor(last.secs / 3600);
+      const st = stmt(hrs, ">=", c.hours);
+      return { ok: st.ok, text: `Last trade ${last.secs} seconds ago = ${hrs} hours. ${st.text} ${done(st.ok)}` };
+    }
+    case "last": {
+      const last = s.recent.find((t) => sideOf(t, c.a) !== null);
+      if (!last) {
+        const ok = c.is.includes("none");
+        return { ok, text: `No ${c.a} trades yet ${done(ok)}` };
+      }
+      const side = sideOf(last, c.a)!;
+      const ok = c.is.includes(side);
+      return { ok, text: `Last ${c.a} trade: ${last.from} → ${last.to}, a ${side} ${done(ok)}` };
+    }
+  }
+}
+
+function actionText(b: Branch): string {
+  if (b.size.k === "usd") return b.side === "buy" ? `buy ${b.a} with $${b.size.usd} of USDC` : `sell $${b.size.usd} of ${b.a} for USDC`;
+  return b.side === "buy" ? `buy ${b.a} with ${b.size.pct}% of spendable USDC` : `sell ${b.size.pct}% of the ${b.a} holding for USDC`;
+}
+
+const list = (ns: number[]) => (ns.length === 1 ? `rule ${ns[0]}` : `rules ${ns.slice(0, -1).join(", ")} and ${ns.at(-1)}`);
+
+// ---- limits ----------------------------------------------------------------------------------
+
+/**
+ * The trade against the limits. Each explicit line is kept only when it agrees with
+ * validateDecision; anything else the guardrails reject is quoted in their words.
+ */
+export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number): { lines: string[]; fails: string[] } {
+  const swap: AgentDecision = { action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8, thesisConditionsMet: [], reasoning: "", memoryNote: null, suggestPause: null };
+  const v = validateDecision(swap, guardrailContext(p)).violations;
+  const hit = (...rules: string[]) => v.some((x) => rules.includes(x.rule));
+  const lines: string[] = [];
+  const fails: string[] = [];
+  const shownRules = new Set<string>();
+  const max = effectiveMaxTradeUsd(p.levers);
+  const size = stmt(amt, "<=", max);
+  if (size.ok === !hit("max_trade", "autopilot_cap")) {
+    lines.push(`Trade size: $${amt}. Max trade: $${max}. ${size.text} → ${size.ok ? "ok" : "too large"}.`);
+    if (!size.ok) fails.push("trade too large");
+    shownRules.add("max_trade").add("autopilot_cap");
+  }
+  if (from !== "USDC") {
+    const held = round(p.balances[from] * p.prices[from]);
+    const c = stmt(held, ">=", amt);
+    if (c.ok === !hit("insufficient_balance")) {
+      lines.push(`${from} holding: $${held}. Needed: $${amt}. ${c.text} → ${c.ok ? "ok" : `not enough ${from}`}.`);
+      if (!c.ok) fails.push(`not enough ${from}`);
+      shownRules.add("insufficient_balance");
+    }
+  } else {
+    const spendable = Math.max(0, round(p.balances.USDC - p.levers.reserveFloorUsdc));
+    const c = stmt(spendable, ">=", amt);
+    if (c.ok === !hit("reserve_floor", "insufficient_balance")) {
+      lines.push(`Spendable USDC: ${spendable}. Needed: ${amt}. ${c.text} → ${c.ok ? "ok" : "not enough spendable USDC"}.`);
+      if (!c.ok) fails.push("not enough spendable USDC");
+      shownRules.add("reserve_floor").add("insufficient_balance");
+    }
+  }
+  for (const x of v) {
+    if (shownRules.has(x.rule)) continue;
+    lines.push(`${x.message} → blocked.`);
+    fails.push("blocked by limits");
+  }
+  return { lines, fails: [...new Set(fails)] };
+}
+
+// ---- the tracer ------------------------------------------------------------------------------
+
+const holdDecision = (reasoning: string, suggestPause: AgentDecision["suggestPause"] = null): AgentDecision => ({
+  action: "HOLD", fromAsset: null, toAsset: null, amountUsd: null, confidence: 0.9, thesisConditionsMet: [], reasoning, memoryNote: null, suggestPause,
+});
+
+/** Rules first, then each rule checked against the data, then the verdict, and the gold it implies. */
+export function traceSpec(spec: Spec, p: PromptInput): Traced {
+  const s = shown(p);
+  const lines: string[] = [];
+  const single = spec.branches.length === 1;
+  const failed: number[] = [];
+  const metTexts: string[] = [];
+  let capHit: number | null = null;
+  const note = (c: Cond, ok: boolean) => {
+    if (ok) metTexts.push(cap(ruleText(c)));
+    if (!ok && c.k === "count") capHit = c.max;
+  };
+
+  let chosen: Branch | null = null;
+  if (single) {
+    const b = spec.branches[0]!;
+    const conds = [...b.when, ...spec.also];
+    lines.push(`Rules: ${conds.map((c, i) => `(${i + 1}) ${cap(ruleText(c))}.`).join(" ")} Trade: ${actionText(b)}.`);
+    conds.forEach((c, i) => {
+      const r = checkText(c, s);
+      note(c, r.ok);
+      if (!r.ok) failed.push(i + 1);
+      lines.push(`(${i + 1}) ${r.text}`);
+    });
+    if (!failed.length) chosen = b;
+  } else {
+    const n = spec.branches.length;
+    const rules = spec.branches.map((b, i) => `(${i + 1}) If ${b.when.map(ruleText).join(" and ")}: ${actionText(b)}.`);
+    rules.push(...spec.also.map((c, j) => `(${n + j + 1}) ${cap(ruleText(c))}.`));
+    lines.push(`Rules: ${rules.join(" ")} Otherwise hold.`);
+    spec.branches.forEach((b, i) => {
+      const rs = b.when.map((c) => checkText(c, s));
+      const ok = rs.every((r) => r.ok);
+      if (ok && !chosen) {
+        chosen = b;
+        b.when.forEach((c) => note(c, true));
+      }
+      lines.push(`(${i + 1}) ${rs.map((r) => r.text).join(" ")}`);
+    });
+    spec.also.forEach((c, j) => {
+      const r = checkText(c, s);
+      note(c, r.ok);
+      if (!r.ok) failed.push(n + j + 1);
+      lines.push(`(${n + j + 1}) ${r.text}`);
+    });
+    if (!chosen) {
+      lines.push(`Decision: HOLD, no trade rule is met.`);
+      return { trace: lines.join("\n"), gold: holdDecision(lines.join("\n")), acceptAlt: false, pair: null };
+    }
+    lines.push(`Rule ${spec.branches.indexOf(chosen) + 1} applies.`);
+  }
+
+  const pause = capHit !== null ? { reason: `Trade limit of ${capHit} reached.` } : null;
+  if (failed.length || !chosen) {
+    lines.push(`Decision: HOLD, ${list(failed)} not met.`);
+    const trace = lines.join("\n");
+    return { trace, gold: holdDecision(trace, pause), acceptAlt: false, pair: null };
+  }
+
+  const b: Branch = chosen;
+  const from: Asset = b.side === "buy" ? "USDC" : b.a;
+  const to: Asset = b.side === "buy" ? b.a : "USDC";
+  let amt: number;
+  if (b.size.k === "usd") amt = b.size.usd;
+  else {
+    const base = b.side === "buy" ? s.spendable : s.value(b.a);
+    amt = round((b.size.pct / 100) * base);
+    lines.push(`Size: ${b.size.pct}% of ${b.side === "buy" ? "spendable_usdc" : `${b.a} value_usd`} ${base} = ${amt}.`);
+    if (amt < 1) {
+      lines.push(`Decision: HOLD, $${amt} is too small to trade.`);
+      const trace = lines.join("\n");
+      return { trace, gold: holdDecision(trace), acceptAlt: false, pair: { from, to } };
+    }
+  }
+  const lim = limitChecks(p, from, to, amt);
+  lines.push(...lim.lines);
+  if (lim.fails.length) {
+    lines.push(`Decision: HOLD, ${lim.fails.join(" and ")}.`);
+    const trace = lines.join("\n");
+    return { trace, gold: holdDecision(trace), acceptAlt: true, pair: { from, to } };
+  }
+  lines.push(`Decision: SWAP $${amt} ${from} → ${to}.`);
+  const trace = lines.join("\n");
+  const gold: AgentDecision = {
+    action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8,
+    thesisConditionsMet: metTexts.slice(0, 10).map((t) => t.slice(0, 200)), reasoning: trace, memoryNote: null, suggestPause: null,
+  };
+  return { trace, gold, acceptAlt: false, pair: { from, to } };
+}
+
+/** The trace's verdict, for checking it against the gold action. */
+export function traceAction(trace: string): "HOLD" | "SWAP" | null {
+  const m = /^Decision: (HOLD|SWAP)\b/m.exec(trace);
+  return m ? (m[1] as "HOLD" | "SWAP") : null;
+}

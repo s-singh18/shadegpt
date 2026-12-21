@@ -3,42 +3,80 @@
 // that signature, re-quotes and re-runs every guardrail before it signs the intent.
 import { NEP413_RECIPIENT, approvalMessage, toB64 } from "@shade/shared";
 import { useState } from "react";
-import { api } from "@/lib/client/api";
-import { type OpenedApproval, useApprovals } from "@/lib/client/hooks";
+import { useAction } from "@/lib/client/action";
+import { type ApprovalStatus, api } from "@/lib/client/api";
+import { type OpenedApproval, pollKeys, useApprovals } from "@/lib/client/hooks";
+import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Pill, ago, fmtUnits, usd, useNow } from "../ui";
+import { Button, Card, ErrorNote, Loading, Pill, ago, fmtUnits, usd, useNow } from "../ui";
 
 function Countdown({ until, now }: { until: number; now: number }) {
   const s = Math.max(0, Math.round((until - now) / 1000));
   return <span className="font-mono tabular-nums">{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</span>;
 }
 
-function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDone: () => void }) {
-  const { requireWallet } = useApp();
-  const [busy, setBusy] = useState(false);
+const DID_NOT_EXECUTE: Partial<Record<ApprovalStatus, string>> = {
+  failed: "The enclave re-checked it and didn't trade. The activity log says why.",
+  expired: "It expired before the agent's next run.",
+  rejected: "It was rejected before the agent ran.",
+};
+
+/** After an approval, wait for the agent's next run to execute it (or refuse it). */
+function watchExecution(accountId: string, id: string) {
+  watchUntil<OpenedApproval[]>({
+    key: pollKeys.approvals(accountId),
+    id: `execute:${id}`,
+    check: (list) => {
+      const status = list?.find((x) => x.id === id)?.status;
+      if (status === "executed") return "ok";
+      return status && status in DID_NOT_EXECUTE ? "fail" : null;
+    },
+    pending: "Waiting for the agent to execute the trade",
+    success: () => ({ title: "Trade executed" }),
+    failure: (list) => {
+      const status = list?.find((x) => x.id === id)?.status;
+      return { title: "Trade didn't execute", body: status ? DID_NOT_EXECUTE[status] : undefined };
+    },
+  });
+}
+
+function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDone: () => Promise<void> }) {
+  const { accountId, requireWallet } = useApp();
+  const { run, busy } = useAction();
+  // Approve has two waits: the wallet's signature, then our API.
+  const [phase, setPhase] = useState<"signing" | "submitting">("signing");
   const [error, setError] = useState<string | null>(null);
   const r = a.request;
   if (!r) return <li className="py-3 text-sm text-dim">Sealed proposal (not readable in this browser)</li>;
   const pending = a.status === "pending" && a.expiresAt > now;
 
   const decide = async (decision: "approve" | "reject") => {
-    setBusy(true);
     setError(null);
-    try {
-      let signed = null;
-      if (decision === "approve") {
-        const w = await requireWallet();
-        const nonce = crypto.getRandomValues(new Uint8Array(32));
-        const s = await w.signMessage({ message: approvalMessage(r.id, r.proposalHash), recipient: NEP413_RECIPIENT, nonce });
-        signed = { publicKey: s.publicKey, signature: s.signature, nonce: toB64(nonce) };
-      }
-      await api.decide(a.id, decision, signed);
-      onDone();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    setPhase("signing");
+    const res = await run(
+      decision,
+      async () => {
+        let signed = null;
+        if (decision === "approve") {
+          const w = await requireWallet();
+          const nonce = crypto.getRandomValues(new Uint8Array(32));
+          const s = await w.signMessage({ message: approvalMessage(r.id, r.proposalHash), recipient: NEP413_RECIPIENT, nonce });
+          signed = { publicKey: s.publicKey, signature: s.signature, nonce: toB64(nonce) };
+          setPhase("submitting");
+        }
+        await api.decide(a.id, decision, signed);
+      },
+      {
+        reload: [onDone],
+        success: decision === "approve" ? "Approved. Executes on the agent's next run" : "Proposal rejected",
+        // The card shows the error next to the proposal it belongs to.
+        errorToast: false,
+        then: () => {
+          if (decision === "approve" && accountId) watchExecution(accountId, a.id);
+        },
+      },
+    );
+    if (res && !res.ok && !res.cancelled) setError(res.error);
   };
 
   return (
@@ -64,10 +102,10 @@ function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDo
       </div>
       {pending && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="good" disabled={busy} onClick={() => void decide("approve")}>
-            {busy ? "Waiting for wallet…" : "Approve & sign"}
+          <Button variant="good" loading={busy === "approve"} disabled={!!busy} onClick={() => void decide("approve")}>
+            {busy === "approve" ? (phase === "signing" ? "Confirm in wallet…" : "Submitting…") : "Approve & sign"}
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => void decide("reject")}>
+          <Button variant="ghost" loading={busy === "reject"} disabled={!!busy} onClick={() => void decide("reject")}>
             Reject
           </Button>
           <span className="text-xs text-faint">
@@ -94,13 +132,13 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
     <div className="space-y-6">
       <Card collapsible title={`Awaiting approval (${pending.length})`}>
         {!data ? (
-          <p className="text-sm text-dim">Loading…</p>
+          <Loading className="text-sm" />
         ) : pending.length === 0 ? (
           <p className="text-sm text-dim">Nothing to approve. In Copilot mode this agent puts its proposals here for you to sign.</p>
         ) : (
           <ul className="divide-y divide-line">
             {pending.map((a) => (
-              <ApprovalCard key={a.id} a={a} now={now} onDone={() => void reload()} />
+              <ApprovalCard key={a.id} a={a} now={now} onDone={reload} />
             ))}
           </ul>
         )}
@@ -109,7 +147,7 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
         <Card collapsible title="Approval history">
           <ul className="divide-y divide-line">
             {history.map((a) => (
-              <ApprovalCard key={a.id} a={a} now={now} onDone={() => void reload()} />
+              <ApprovalCard key={a.id} a={a} now={now} onDone={reload} />
             ))}
           </ul>
         </Card>

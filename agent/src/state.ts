@@ -56,10 +56,12 @@ export const StrategyState = z.object({
   day: z.string().nullable(),
   dayStartValueUsd: z.number().nullable(),
   /**
-   * Set when the agent paused the strategy itself: drawdown, idle (held too many times in a row)
-   * or complete (lifetime trade limit reached). Cleared when the user resumes.
+   * Set when the agent paused the strategy itself: drawdown, idle (held too many times in a row),
+   * complete (lifetime trade limit reached), blocked (guardrails refused too many proposals in a
+   * row, or Autopilot has no Max trades) or failing (too many failed executions in a row).
+   * Cleared when the user resumes.
    */
-  pausedReason: z.enum(["drawdown", "complete", "idle"]).nullable(),
+  pausedReason: z.enum(["drawdown", "complete", "idle", "blocked", "failing"]).nullable(),
   lastEvalAt: z.number().nullable(),
   /** Cost basis of positions the agent opened, for take-profit / stop-loss. */
   positions: z.object({ NEAR: Position.optional(), ETH: Position.optional(), SOL: Position.optional(), USDC: Position.optional() }),
@@ -71,6 +73,16 @@ export const StrategyState = z.object({
   trades: z.array(Trade).max(TRADE_HISTORY_LIMIT).default([]),
   /** Every executed trade ever, not capped like `trades`. Authoritative for "at most N trades". */
   lifetimeTrades: z.number().int().min(0).default(0),
+  /** Trades executed (or simulated) on tradesDay, for the daily cap. */
+  tradesToday: z.number().int().min(0).default(0),
+  /** UTC day tradesToday counts. Separate from `day`, which is the drawdown baseline's day. */
+  tradesDay: z.string().nullable().default(null),
+  /** When the last trade executed (or was simulated), for the minimum gap between trades. */
+  lastTradeAt: z.number().nullable().default(null),
+  /** Guardrail refusals in a row (holds neither add to nor reset it). Drives the blocked stand-down. */
+  consecutiveBlocked: z.number().int().min(0).default(0),
+  /** Failed executions in a row. Drives the failing stand-down. */
+  consecutiveFailed: z.number().int().min(0).default(0),
   /** Recent evaluations that did not execute, oldest first. */
   outcomes: z.array(Outcome).max(OUTCOME_HISTORY_LIMIT).default([]),
   /** The model's own carry-over notes, oldest first. */
@@ -98,6 +110,11 @@ export function freshState(): StrategyState {
     positions: {},
     trades: [],
     lifetimeTrades: 0,
+    tradesToday: 0,
+    tradesDay: null,
+    lastTradeAt: null,
+    consecutiveBlocked: 0,
+    consecutiveFailed: 0,
     outcomes: [],
     notes: [],
     consecutiveHolds: 0,

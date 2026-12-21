@@ -4,11 +4,12 @@
 // the agent trading account that lets agents trade, and funding. Balances are decrypted in this
 // browser only.
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAction } from "@/lib/client/action";
 import { useAccountHoldings, useSnapshot } from "@/lib/client/hooks";
 import { NEAR_NETWORK } from "@/lib/client/wallet";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
-import { Drawer, InfoTip, cx, fmtUnits, usd } from "../ui";
+import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
 import { AgentKeyCard } from "./AgentKeyCard";
 import { DepositCard } from "./DepositCard";
 import { chainTotalUsd } from "./ChainHoldings";
@@ -154,6 +155,7 @@ function AccountDrawer({
   const walletUsd = testnet ? chainTotalUsd(wallet.data) : null;
   const [hidden, toggleHidden] = useHideBalances();
   const [copied, setCopied] = useState(false);
+  const { run, busy } = useAction();
   const bodyRef = useRef<HTMLDivElement>(null);
   const s = data?.snapshot;
 
@@ -208,7 +210,14 @@ function AccountDrawer({
           </InfoTip>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" onClick={() => void disconnect().then(onClose)} className="rounded-sm border border-line-bright px-3 py-1.5 text-sm hover:border-bad/60 hover:text-bad">
+          <button
+            type="button"
+            onClick={() => void run("signout", disconnect, { success: "Signed out", errorTitle: "Couldn't sign out", then: onClose })}
+            disabled={!!busy}
+            aria-busy={busy === "signout" || undefined}
+            className="inline-flex items-center gap-2 rounded-sm border border-line-bright px-3 py-1.5 text-sm hover:border-bad/60 hover:text-bad disabled:cursor-progress disabled:opacity-80"
+          >
+            {busy === "signout" && <Spinner />}
             Sign out
           </button>
         </div>

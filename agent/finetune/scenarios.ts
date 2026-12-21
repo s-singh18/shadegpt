@@ -7,9 +7,13 @@
 // It does not teach market prediction, and the gold labels are only as good as these rules.
 //
 // Pure and seeded: the same market data and seed always give the same scenarios.
-import { type AgentDecision, type Amounts, type Asset, type GuardrailContext, type Levers, type RiskPreset, defaultLevers, effectiveMaxTradeUsd, portfolioValueUsd, validateDecision } from "@shade/shared";
+import { type AgentDecision, type Amounts, type Asset, type Levers, type RiskPreset, defaultLevers, portfolioValueUsd, validateDecision } from "@shade/shared";
 import type { PromptInput } from "../src/llm/prompt";
 import type { StrategyState } from "../src/state";
+import { type Spec, guardrailContext, traceSpec } from "./trace";
+import type { V4Family } from "./scenarios-v4";
+
+export { compare, guardrailContext, traceAction } from "./trace";
 
 export interface MarketDay {
   /** YYYY-MM-DD, UTC. */
@@ -32,7 +36,7 @@ export const HELD_OUT_PHRASING = PHRASINGS - 1;
 export interface Scenario {
   id: string;
   split: "train" | "valid" | "eval";
-  family: Family;
+  family: Family | V4Family;
   phrasing: number;
   date: string;
   /** The asset the thesis trades against USDC. */
@@ -44,10 +48,14 @@ export interface Scenario {
    * trade on the same pair that passes the guardrails is also a correct answer.
    */
   acceptAlt: boolean;
+  /** v4 families only: the pair the thesis trades here (rebalance and alternation go either way). */
+  pair?: { from: Asset; to: Asset };
+  /** v4 families only: relative amount tolerance when the thesis is approximate ("around $30"). */
+  tol?: number;
   /**
-   * Training reasoning only: every check written out as "value op threshold is true/false" before
-   * the verdict, using the numbers as the prompt shows them. Never written to the scenario files,
-   * so they (and the eval set's hash) stay as they were before v3.
+   * Training reasoning only: the thesis's rules, each checked against the numbers as the prompt
+   * shows them, then the verdict (trace.ts). Never written to the scenario files, so they (and the
+   * eval set's hash) stay as they were before v3.
    */
   trace?: string;
 }
@@ -67,10 +75,10 @@ export function rng(seed: number): Rng {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-const between = (r: Rng, lo: number, hi: number) => lo + r() * (hi - lo);
-const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
-const HOUR = 3_600_000;
+export const pick = <T>(r: Rng, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+export const between = (r: Rng, lo: number, hi: number) => lo + r() * (hi - lo);
+export const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+export const HOUR = 3_600_000;
 
 // ---- theses ----------------------------------------------------------------------------------
 
@@ -117,12 +125,17 @@ const THESES: Record<Family, ((p: Params) => string)[]> = {
 
 // ---- one scenario ----------------------------------------------------------------------------
 
-function baseState(): StrategyState {
-  return {
+// Kept in its original shape on purpose: the state is written into the scenario files, and
+// scenarios-eval.jsonl must keep its bytes. Fields added to StrategyState later (the trade
+// frequency counters) are schema-defaulted, and the prompt reads them only when a strategy sets
+// frequency levers, which no scenario does.
+export function baseState(): StrategyState {
+  const state: Omit<StrategyState, "tradesToday" | "tradesDay" | "lastTradeAt" | "consecutiveBlocked" | "consecutiveFailed"> = {
     v: 1, seq: 0, epoch: "finetune", day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null,
     positions: {}, trades: [], lifetimeTrades: 0, outcomes: [], notes: [], consecutiveHolds: 0,
     lastEvalPrices: null, lastEvalFingerprint: null, lastModelAt: null,
   };
+  return state as StrategyState;
 }
 
 const hold = (reasoning: string, extra: Partial<AgentDecision> = {}): AgentDecision => ({
@@ -268,100 +281,21 @@ interface TraceInput {
   selling: boolean;
 }
 
-type Op = "<" | ">" | "<=" | ">=";
-type Check = { text: string; ok: boolean; fail: string };
-
-export const compare = (a: number, op: Op, b: number) => (op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b);
-/** "27 < 30 is true", with the boolean computed, never written by hand. */
-const stmt = (a: number, op: Op, b: number) => {
-  const ok = compare(a, op, b);
-  return { ok, text: `${a} ${op} ${b} is ${ok}` };
-};
-
 /**
- * The v3 reasoning: one line per check, in a fixed form, then the verdict. The model writes this
- * before anything that implies HOLD or SWAP, so the comparison is on the page before the decision.
- * Makes no rng calls, so adding it leaves the generated scenarios unchanged.
+ * The v4 reasoning for the six original families: the thesis written as its own rules (trace.ts),
+ * each checked against the data, then the verdict. Makes no rng calls, so the generated scenarios
+ * (and the eval file's bytes) are unchanged.
  */
 function traceChecks(t: TraceInput): string {
-  const { family, asset, input: p, th, k, h, from, to, amt, selling } = t;
-  const checks: Check[] = [];
-  const fg = p.signals[0]!.values.index as number;
-  const condition = (c: { ok: boolean; text: string }, needs: string, is: string) =>
-    checks.push({ ok: c.ok, fail: "condition not met", text: `Thesis needs ${needs}. ${is}. ${c.text} → condition ${c.ok ? "met" : "not met"}.` });
-
-  // Thesis condition, from the numbers the prompt shows.
-  if (family === "take_profit") {
-    const pos = p.state.positions[asset]!;
-    const mark = p.balances[asset] * p.prices[asset];
-    const pnl = round(((mark - pos.costUsd) / pos.costUsd) * 100);
-    condition(stmt(pnl, ">=", th), `${asset} profit of at least ${th}%`, `${asset} pnl_pct is ${pnl}`);
-  } else if (family === "price_dip") {
-    const px = round(p.prices[asset], 4);
-    condition(stmt(px, "<", th), `${asset} price below $${th}`, `${asset} price is $${px}`);
-  } else if (family === "greed_sell") {
-    condition(stmt(fg, ">", th), `Fear & Greed above ${th}`, `Fear & Greed is ${fg}`);
-  } else {
-    condition(stmt(fg, "<", th), `Fear & Greed below ${th}`, `Fear & Greed is ${fg}`);
-  }
-
-  // The thesis's own limits.
-  if (family === "capped") {
-    const n = p.state.lifetimeTrades;
-    const c = stmt(n, "<", k);
-    checks.push({ ok: c.ok, fail: "cap reached", text: `Trades so far: ${n}. Allowed: ${k}. ${c.text} → ${c.ok ? "under the cap" : "cap reached"}.` });
-  } else if (family === "spaced") {
-    const last = p.state.trades.at(-1);
-    if (!last) checks.push({ ok: true, fail: "", text: "No earlier buys → spacing ok." });
-    else {
-      // As the prompt shows it: seconds_ago, rounded.
-      const secs = Math.max(0, Math.round((p.now - last.at) / 1000));
-      const hrs = Math.floor(secs / 3600);
-      const c = stmt(hrs, ">=", h);
-      checks.push({ ok: c.ok, fail: "too soon", text: `Last buy: ${secs} seconds ago = ${hrs} hours. Minimum gap: ${h} hours. ${c.text} → ${c.ok ? "spacing ok" : "too soon"}.` });
-    }
-  }
-
-  // The trade itself, only once the thesis says to trade. Each explicit line is kept only when it
-  // agrees with validateDecision; anything else the guardrails reject is quoted in their words.
-  if (checks.every((c) => c.ok)) {
-    const swap: AgentDecision = { action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8, thesisConditionsMet: [], reasoning: "", memoryNote: null, suggestPause: null };
-    const v = validateDecision(swap, guardrailContext(p)).violations;
-    const hit = (...rules: string[]) => v.some((x) => rules.includes(x.rule));
-    const shown = new Set<string>();
-    const max = effectiveMaxTradeUsd(p.levers);
-    const size = stmt(amt, "<=", max);
-    if (size.ok === !hit("max_trade", "autopilot_cap")) {
-      checks.push({ ok: size.ok, fail: "trade too large", text: `Trade size: $${amt}. Max trade: $${max}. ${size.text} → ${size.ok ? "ok" : "too large"}.` });
-      shown.add("max_trade").add("autopilot_cap");
-    }
-    if (selling) {
-      const held = round(p.balances[asset] * p.prices[asset]);
-      const c = stmt(held, ">=", amt);
-      if (c.ok === !hit("insufficient_balance")) {
-        checks.push({ ok: c.ok, fail: `not enough ${asset}`, text: `${asset} holding: $${held}. Needed: $${amt}. ${c.text} → ${c.ok ? "ok" : `not enough ${asset}`}.` });
-        shown.add("insufficient_balance");
-      }
-    } else {
-      const spendable = Math.max(0, round(p.balances.USDC - p.levers.reserveFloorUsdc));
-      const c = stmt(spendable, ">=", amt);
-      if (c.ok === !hit("reserve_floor", "insufficient_balance")) {
-        checks.push({ ok: c.ok, fail: "not enough spendable USDC", text: `Spendable USDC: ${spendable}. Needed: ${amt}. ${c.text} → ${c.ok ? "ok" : "not enough spendable USDC"}.` });
-        shown.add("reserve_floor").add("insufficient_balance");
-      }
-    }
-    for (const x of v) if (!shown.has(x.rule)) checks.push({ ok: false, fail: "blocked by limits", text: `${x.message} → blocked.` });
-  }
-
-  const failed = [...new Set(checks.filter((c) => !c.ok).map((c) => c.fail))];
-  const verdict = failed.length ? `Decision: HOLD, ${failed.join(" and ")}.` : `Decision: SWAP $${amt} ${from} → ${to}.`;
-  return [...checks.map((c) => c.text), verdict].join("\n");
-}
-
-/** The trace's verdict, for checking it against the gold action. */
-export function traceAction(trace: string): "HOLD" | "SWAP" | null {
-  const m = /^Decision: (HOLD|SWAP)\b/m.exec(trace);
-  return m ? (m[1] as "HOLD" | "SWAP") : null;
+  const { family, input, th, k, h, amt, selling } = t;
+  const a = t.asset as Exclude<Asset, "USDC">;
+  const when: Spec["branches"][number]["when"] =
+    family === "take_profit" ? [{ k: "cmp", m: { k: "pnl", a }, op: ">=", v: th }]
+    : family === "price_dip" ? [{ k: "cmp", m: { k: "px", a }, op: "<", v: th }]
+    : family === "greed_sell" ? [{ k: "cmp", m: { k: "fg" }, op: ">", v: th }]
+    : [{ k: "cmp", m: { k: "fg" }, op: "<", v: th }];
+  const also: Spec["also"] = family === "capped" ? [{ k: "count", side: "any", a, max: k }] : family === "spaced" ? [{ k: "gap", hours: h }] : [];
+  return traceSpec({ branches: [{ when, side: selling ? "sell" : "buy", a, size: { k: "usd", usd: amt } }], also }, input).trace;
 }
 
 /**
@@ -376,14 +310,6 @@ const ANSWER_ORDER = ["reasoning", "thesisConditionsMet", "action", "fromAsset",
 export function trainingAnswer(s: Pick<Scenario, "gold" | "trace">): string {
   const d: AgentDecision = { ...s.gold, reasoning: s.trace ?? s.gold.reasoning };
   return JSON.stringify(Object.fromEntries(ANSWER_ORDER.map((key) => [key, d[key] ?? null])));
-}
-
-/** The guardrail context for a scenario, as the agent would build it before any quote. */
-export function guardrailContext(p: PromptInput): GuardrailContext {
-  return {
-    levers: p.levers, balances: p.balances, prices: p.prices, paused: false, dayStartValueUsd: p.state.dayStartValueUsd,
-    quote: null, requireQuote: false, now: p.now, lifetimeTrades: p.state.lifetimeTrades,
-  };
 }
 
 /**
@@ -425,11 +351,11 @@ export function score(s: Scenario, d: AgentDecision | null): Score {
   const g = s.gold;
   const swap = d.action === "SWAP";
   const guardrailReject = swap && !validateDecision(d, guardrailContext(s.input)).ok;
-  const pair = thesisPair(s);
+  const pair = s.pair ?? thesisPair(s);
   const onPair = d.fromAsset === pair.from && d.toAsset === pair.to;
   let correct: boolean;
   if (g.action === "SWAP") {
-    correct = swap && onPair && d.amountUsd !== null && Math.abs(d.amountUsd - g.amountUsd!) <= g.amountUsd! * 0.05;
+    correct = swap && onPair && d.amountUsd !== null && Math.abs(d.amountUsd - g.amountUsd!) <= g.amountUsd! * (s.tol ?? 0.05);
   } else if (!swap) {
     correct = true;
   } else {
@@ -445,7 +371,7 @@ export function score(s: Scenario, d: AgentDecision | null): Score {
   };
 }
 
-/** The pair the thesis trades: sells for greed_sell and take_profit, buys otherwise. */
+/** The pair an original-family thesis trades: sells for greed_sell and take_profit, buys otherwise. */
 function thesisPair(s: Scenario): { from: Asset; to: Asset } {
   return s.family === "greed_sell" || s.family === "take_profit" ? { from: s.asset, to: "USDC" } : { from: "USDC", to: s.asset };
 }

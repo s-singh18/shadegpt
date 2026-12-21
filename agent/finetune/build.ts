@@ -3,17 +3,22 @@
 //      market-data mirror; api.binance.com refuses US IPs), cached in data/raw/
 //   2. generate scenarios, split by time: training days before TRAIN_END, eval days from EVAL_START,
 //      with a gap between so nothing about the eval period leaks into training
-//   3. write data/scenarios-{train,valid,eval}.jsonl, for the eval script, and
-//      data/mlx/{train,valid}.jsonl in the chat format mlx_lm.lora reads.
+//   3. write data/scenarios-{train,valid,eval}.jsonl (the six original families) and
+//      data/scenarios-v4-{train,valid}.jsonl + data/scenarios-eval-v2.jsonl (the v4 families, from
+//      their own seed so the original eval file keeps its bytes), for the eval script, and
+//      data/mlx/{train,valid}.jsonl, both sets mixed, in the chat format mlx_lm.lora reads.
 //
 // Only public market data goes in. Never add users' strategies, memory or receipts here.
 //
-//   pnpm --filter @shade/agent ft:build [--train 3600] [--eval 300] [--seed 7] [--refresh]
+//   pnpm --filter @shade/agent ft:build [--train 3600] [--eval 300] [--seed 7]
+//     [--v4-train 3600] [--v4-eval 400] [--v4-seed 404] [--refresh]
+// --train, --eval and --seed must stay at their defaults for scenarios-eval.jsonl to keep its bytes.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildMessages } from "../src/llm/prompt";
 import { HELD_OUT_PHRASING, type MarketDay, PHRASINGS, type Scenario, generate, rng, traceAction, trainingAnswer } from "./scenarios";
+import { V4_FRAMES, V4_HELD_OUT_FRAME, generateV4 } from "./scenarios-v4";
 
 const TRAIN_END = "2025-01-01";
 const EVAL_START = "2025-07-01";
@@ -25,6 +30,9 @@ const { values: args } = parseArgs({
     train: { type: "string", default: "3600" },
     eval: { type: "string", default: "300" },
     seed: { type: "string", default: "7" },
+    "v4-train": { type: "string", default: "3600" },
+    "v4-eval": { type: "string", default: "400" },
+    "v4-seed": { type: "string", default: "404" },
     refresh: { type: "boolean", default: false },
   },
 });
@@ -106,18 +114,42 @@ async function main() {
   // Eval: every phrasing, including the one training never sees.
   const evalSet = tag(generate(r, evalDays, Number(args.eval), all), "eval");
 
+  // v4: its own rng, so nothing above changes. Same time split; the last frame is eval-only.
+  const r4 = rng(Number(args["v4-seed"]));
+  const nTrain4 = Number(args["v4-train"]);
+  const seen4 = Array.from({ length: V4_FRAMES - 1 }, (_, i) => i);
+  const all4 = Array.from({ length: V4_FRAMES }, (_, i) => i);
+  const train4All = generateV4(r4, trainDays, Math.round(nTrain4 * 1.05), seen4);
+  const train4 = tag(train4All.slice(0, nTrain4), "train").map((s) => ({ ...s, id: `v4-${s.id}` }));
+  const valid4 = tag(train4All.slice(nTrain4), "valid").map((s) => ({ ...s, id: `v4-${s.id}` }));
+  const eval4 = tag(generateV4(r4, evalDays, Number(args["v4-eval"]), all4), "eval").map((s) => ({ ...s, id: `v2-${s.id}` }));
+
   mkdirSync(path.join(DIR, "mlx"), { recursive: true });
   writeJsonl(path.join(DIR, "scenarios-train.jsonl"), stripTrace(train));
   writeJsonl(path.join(DIR, "scenarios-valid.jsonl"), stripTrace(valid));
   writeJsonl(path.join(DIR, "scenarios-eval.jsonl"), stripTrace(evalSet));
-  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), train.filter(agrees).map(chat));
-  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), valid.filter(agrees).map(chat));
-  const disagree = [train, valid, evalSet].map((xs) => xs.filter((s) => !agrees(s)).length);
-  console.log(`trace disagrees with gold: train ${disagree[0]}, valid ${disagree[1]}, eval ${disagree[2]} (dropped from the mlx files)`);
+  writeJsonl(path.join(DIR, "scenarios-v4-train.jsonl"), stripTrace(train4));
+  writeJsonl(path.join(DIR, "scenarios-v4-valid.jsonl"), stripTrace(valid4));
+  writeJsonl(path.join(DIR, "scenarios-eval-v2.jsonl"), stripTrace(eval4));
+  // Both sets in one shuffled file (a separate rng, so the scenarios above don't move).
+  const mix = (xs: Scenario[], seed: number) => {
+    const rs = rng(seed);
+    const out = xs.filter(agrees).map(chat);
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(rs() * (i + 1));
+      [out[i], out[j]] = [out[j]!, out[i]!];
+    }
+    return out;
+  };
+  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), mix([...train, ...train4], 1));
+  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), mix([...valid, ...valid4], 2));
+  const disagree = [train, valid, evalSet, train4, eval4].map((xs) => xs.filter((s) => !agrees(s)).length);
+  console.log(`trace disagrees with gold: train ${disagree[0]}, valid ${disagree[1]}, eval ${disagree[2]}, v4 train ${disagree[3]}, v4 eval ${disagree[4]} (dropped from the mlx files)`);
 
   const share = (xs: Scenario[]) => `${xs.length} (${Math.round((100 * xs.filter((x) => x.gold.action === "SWAP").length) / Math.max(1, xs.length))}% SWAP)`;
   console.log(`market days: ${days.length} (${days[0]?.date} → ${days.at(-1)?.date}); train ${trainDays.length} before ${TRAIN_END}, eval ${evalDays.length} from ${EVAL_START}`);
   console.log(`train ${share(train)}, valid ${share(valid)}, eval ${share(evalSet)}; eval phrasing ${HELD_OUT_PHRASING} is unseen in training`);
+  console.log(`v4 train ${share(train4)}, valid ${share(valid4)}, eval-v2 ${share(eval4)}; eval-v2 frame ${V4_HELD_OUT_FRAME} is unseen in training`);
   console.log(`wrote ${path.relative(process.cwd(), DIR)}/`);
 }
 

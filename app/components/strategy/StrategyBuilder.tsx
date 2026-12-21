@@ -3,18 +3,22 @@
 // Financial strategies are encrypted twice in this browser: once to the attested enclave key (so the
 // agent can run them) and once to your own receipt key (so you can read and edit them later). Our
 // server only ever receives the two ciphertexts.
-import { type Levers, Levers as LeversSchema, type SealedEnvelope, StrategyPayload, aad, defaultLevers, fromB64, seal } from "@shade/shared";
+import { type Levers, Levers as LeversSchema, type SealedEnvelope, StrategyPayload, aad, defaultLevers, fromB64, seal, sealViolations, withFrequencyLimits } from "@shade/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import type { AgentListing } from "@/lib/catalog";
+import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
-import { type OpenedStrategy, useSnapshot } from "@/lib/client/hooks";
+import { type OpenedStrategy, pollKeys, useSnapshot } from "@/lib/client/hooks";
+import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
 import { PreviewLevers } from "../agents/levers/PreviewLevers";
 import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
 import { GuardrailPreview } from "./GuardrailPreview";
 import { LeverPanel } from "./LeverPanel";
+
+type SnapshotData = NonNullable<ReturnType<typeof useSnapshot>["data"]>;
 
 const FINANCIAL_EXAMPLES = [
   "Accumulate SOL on dips when market sentiment turns fearful (Fear & Greed under 30). Take profit at 15%.",
@@ -91,8 +95,9 @@ export function FinancialStrategyForm({
 
   const [name, setName] = useState(existing?.payload?.name ?? template?.name ?? "My agent");
   const [thesis, setThesis] = useState(existing?.payload?.thesis ?? template?.examplePrompt ?? "");
-  const [levers, setLevers] = useState<Levers>(existing?.payload?.levers ?? defaultLevers("conservative"));
-  const [saving, setSaving] = useState(false);
+  // Frequency limits written out explicitly, so the panel shows them and the agent's prompt carries them.
+  const [levers, setLevers] = useState<Levers>(() => withFrequencyLimits(existing?.payload?.levers ?? defaultLevers("conservative")));
+  const { run, busy } = useAction();
   const [error, setError] = useState<string | null>(null);
   const [sealedPreview, setSealedPreview] = useState<SealedEnvelope | null>(null);
 
@@ -100,40 +105,53 @@ export function FinancialStrategyForm({
   const problems = [
     ...(thesis.trim().length < 10 ? ["Write a brief of at least 10 characters."] : []),
     ...(leverCheck.success ? [] : leverCheck.error.issues.map((i) => i.message)),
+    ...sealViolations(levers).map((v) => `${v}.`),
   ];
   const templateId = existing?.payload?.templateId ?? (linkTemplate ? template?.id : undefined);
   const examples = template ? [template.examplePrompt, ...FINANCIAL_EXAMPLES] : FINANCIAL_EXAMPLES;
 
   async function save() {
     if (!accountId || !receiptKey || !enclavePubKey) return;
-    setSaving(true);
     setError(null);
-    try {
-      const id = existing?.id ?? crypto.randomUUID();
-      const payload = StrategyPayload.parse({
-        v: 1,
-        strategyId: id,
-        accountId,
-        name: name.trim() || "Agent",
-        thesis: thesis.trim(),
-        agentType: "financial",
-        ...(templateId ? { templateId } : {}),
-        levers,
-        receiptPubKey: receiptKey.publicKeyB64,
-        createdAt: existing?.payload?.createdAt ?? Date.now(),
-      });
-      const a = aad.strategy(id, accountId);
-      const envelope = seal(enclavePubKey, a, payload);
-      const userEnvelope = seal(fromB64(receiptKey.publicKeyB64), a, payload);
-      setSealedPreview(envelope);
-      await api.saveStrategy({ id, envelope, userEnvelope });
-      if (existing) router.refresh();
-      else router.push(`/agents/${id}`);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    const id = existing?.id ?? crypto.randomUUID();
+    // The newest snapshot in hand, so "picked up your changes" waits for the agent's runs after this save.
+    const baselineAt = snap?.snapshot?.at ?? 0;
+    const res = await run(
+      "seal",
+      async () => {
+        const payload = StrategyPayload.parse({
+          v: 1,
+          strategyId: id,
+          accountId,
+          name: name.trim() || "Agent",
+          thesis: thesis.trim(),
+          agentType: "financial",
+          ...(templateId ? { templateId } : {}),
+          levers,
+          receiptPubKey: receiptKey.publicKeyB64,
+          createdAt: existing?.payload?.createdAt ?? Date.now(),
+        });
+        const a = aad.strategy(id, accountId);
+        const envelope = seal(enclavePubKey, a, payload);
+        const userEnvelope = seal(fromB64(receiptKey.publicKeyB64), a, payload);
+        setSealedPreview(envelope);
+        await api.saveStrategy({ id, envelope, userEnvelope });
+      },
+      {
+        // A new agent must be in the list before we navigate to it, or its page shows "No agent here."
+        reload: [pollKeys.strategies(accountId)],
+        success: existing ? "Changes sealed" : "Agent sealed and activated",
+        errorToast: false,
+        then: () => {
+          if (existing) watchPickup(accountId, id, baselineAt);
+          else {
+            router.push(`/agents/${id}`);
+            watchFirstRun(accountId, id);
+          }
+        },
+      },
+    );
+    if (res && !res.ok && !res.cancelled) setError(res.error);
   }
 
   return (
@@ -166,8 +184,8 @@ export function FinancialStrategyForm({
               </ul>
             )}
             <ErrorNote error={error} />
-            <Button className="w-full" disabled={!enclaveOk || !receiptKey || problems.length > 0 || saving} onClick={() => void save()}>
-              {saving ? "Sealing…" : existing ? "Re-seal & save" : templateId ? "Hire & activate" : "Seal & activate"}
+            <Button className="w-full" loading={busy === "seal"} disabled={!enclaveOk || !receiptKey || problems.length > 0 || !!busy} onClick={() => void save()}>
+              {busy === "seal" ? "Sealing…" : existing ? "Re-seal & save" : templateId ? "Hire & activate" : "Seal & activate"}
             </Button>
             <p className="text-xs text-faint">
               Encrypted in this browser with X25519 + AES-256-GCM. Our server stores the ciphertext and your account id, nothing else.
@@ -183,6 +201,39 @@ export function FinancialStrategyForm({
       </aside>
     </div>
   );
+}
+
+/** A new agent appears in the snapshot only once the enclave has read it, so lastEvalAt being set is its first run. */
+function watchFirstRun(accountId: string, id: string) {
+  watchUntil<SnapshotData>({
+    key: pollKeys.snapshot(accountId),
+    id: `first-run:${id}`,
+    check: (d) => (d?.snapshot?.strategies.find((s) => s.id === id)?.lastEvalAt ? "ok" : null),
+    pending: "Waiting for the agent's first check",
+    pendingBody: "The enclave picks up new agents on its next run.",
+    success: () => ({ title: "Agent ran its first check" }),
+  });
+}
+
+/**
+ * The agent re-reads every strategy on each run and seals a fresh snapshot at the end of it. The
+ * first snapshot after the save can come from a run that started before the save landed, so wait
+ * for a second one. lastEvalAt is no use here: it only moves when the agent's eval interval is
+ * due (15 minutes by default), well past the watcher's timeout.
+ */
+function watchPickup(accountId: string, id: string, baselineAt: number) {
+  const runs = new Set<number>();
+  watchUntil<SnapshotData>({
+    key: pollKeys.snapshot(accountId),
+    id: `pickup:${id}:${Date.now()}`,
+    check: (d) => {
+      const at = d?.snapshot?.at;
+      if (at && at > baselineAt) runs.add(at);
+      return runs.size >= 2 ? "ok" : null;
+    },
+    pending: "Waiting for the agent to pick up your changes",
+    success: () => ({ title: "Agent picked up your changes" }),
+  });
 }
 
 /** Security and content agents: brief and levers are shown, but they can't be deployed yet. */

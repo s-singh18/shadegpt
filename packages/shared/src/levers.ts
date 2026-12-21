@@ -21,12 +21,16 @@ export interface PresetCeilings {
   /** Default stop-loss / take-profit the preset fills in. */
   stopLossPct: number;
   takeProfitPct: number;
+  /** Most trades a strategy may execute per UTC day. Applies even when the lever is unset. */
+  maxTradesPerDay: number;
+  /** Shortest gap between two trades, in minutes: a floor the lever may raise, never lower. */
+  minTradeGapMin: number;
 }
 
 export const RISK_PRESETS: Record<RiskPreset, PresetCeilings> = {
-  conservative: { maxTradeUsd: 5, maxAllocationPct: 25, maxDailyDrawdownPct: 3, maxSlippageBps: 50, stopLossPct: 5, takeProfitPct: 10 },
-  balanced: { maxTradeUsd: 1000, maxAllocationPct: 40, maxDailyDrawdownPct: 7, maxSlippageBps: 100, stopLossPct: 10, takeProfitPct: 15 },
-  aggressive: { maxTradeUsd: 5000, maxAllocationPct: 70, maxDailyDrawdownPct: 15, maxSlippageBps: 300, stopLossPct: 20, takeProfitPct: 30 },
+  conservative: { maxTradeUsd: 5, maxAllocationPct: 25, maxDailyDrawdownPct: 3, maxSlippageBps: 50, stopLossPct: 5, takeProfitPct: 10, maxTradesPerDay: 3, minTradeGapMin: 240 },
+  balanced: { maxTradeUsd: 1000, maxAllocationPct: 40, maxDailyDrawdownPct: 7, maxSlippageBps: 100, stopLossPct: 10, takeProfitPct: 15, maxTradesPerDay: 10, minTradeGapMin: 60 },
+  aggressive: { maxTradeUsd: 5000, maxAllocationPct: 70, maxDailyDrawdownPct: 15, maxSlippageBps: 300, stopLossPct: 20, takeProfitPct: 30, maxTradesPerDay: 24, minTradeGapMin: 15 },
 };
 
 const pct = z.number().min(0).max(100);
@@ -69,6 +73,13 @@ const LeversShape = z.object({
   pauseAfterConsecutiveHolds: z.number().int().min(0).max(10_000).default(15),
   /** Hard limit on trades this strategy may ever execute. Absent = unlimited. Enforced in guardrails. */
   maxLifetimeTrades: z.number().int().min(1).max(10_000).optional(),
+  // Frequency limits. Optional so older sealed strategies still parse: absent means the preset's
+  // value applies (see effectiveMaxTradesPerDay / effectiveMinTradeGapMin), so no strategy is
+  // ever without them.
+  /** Most trades per UTC day. May be tightened below the preset ceiling, never loosened. */
+  maxTradesPerDay: z.number().int().min(1).max(1000).optional(),
+  /** Minutes between trades. May be raised above the preset floor, never lowered. */
+  minTradeGapMin: z.number().int().min(0).max(7 * 24 * 60).optional(),
 });
 
 /** Every way these levers loosen their preset. Empty means they're within it. */
@@ -83,9 +94,48 @@ export function presetViolations(l: z.infer<typeof LeversShape>): string[] {
     if (a !== "USDC" && l.maxAllocationPct[a] > c.maxAllocationPct)
       out.push(`maxAllocationPct.${a} above ${l.riskPreset} ceiling ${c.maxAllocationPct}`);
   }
+  if (l.maxTradesPerDay !== undefined && l.maxTradesPerDay > c.maxTradesPerDay)
+    out.push(`maxTradesPerDay above ${l.riskPreset} ceiling ${c.maxTradesPerDay}`);
+  if (l.minTradeGapMin !== undefined && l.minTradeGapMin < c.minTradeGapMin)
+    out.push(`minTradeGapMin below ${l.riskPreset} floor ${c.minTradeGapMin}`);
   if (!l.allowedAssets.includes("USDC")) out.push("allowedAssets must include USDC (the reserve asset)");
   return out;
 }
+
+/**
+ * Checks the browser runs before sealing, kept out of Levers' own refinement on purpose: the
+ * enclave must still open strategies sealed before these rules existed (the guardrails refuse
+ * them instead, with autopilot_no_limit).
+ */
+export function sealViolations(l: Pick<Levers, "autonomy" | "maxLifetimeTrades">): string[] {
+  const out: string[] = [];
+  if (l.autonomy === "autopilot" && l.maxLifetimeTrades === undefined) out.push("Autopilot requires Max trades");
+  return out;
+}
+
+/** The daily trade cap that applies: the lever, or the preset's ceiling when it's unset. */
+export function effectiveMaxTradesPerDay(l: Pick<Levers, "riskPreset" | "maxTradesPerDay">): number {
+  const c = RISK_PRESETS[l.riskPreset].maxTradesPerDay;
+  return Math.min(l.maxTradesPerDay ?? c, c);
+}
+
+/** The minimum gap between trades that applies, in minutes: the lever, never below the preset floor. */
+export function effectiveMinTradeGapMin(l: Pick<Levers, "riskPreset" | "minTradeGapMin">): number {
+  const c = RISK_PRESETS[l.riskPreset].minTradeGapMin;
+  return Math.max(l.minTradeGapMin ?? c, c);
+}
+
+/**
+ * Levers with the frequency limits written out explicitly at their effective values, so the
+ * lever panel shows them and the model's prompt includes them. The browser applies this to every
+ * strategy it seals; it never loosens anything.
+ */
+export function withFrequencyLimits(l: Levers): Levers {
+  return { ...l, maxTradesPerDay: effectiveMaxTradesPerDay(l), minTradeGapMin: effectiveMinTradeGapMin(l) };
+}
+
+/** Starting value for Max trades when the user switches to Autopilot. */
+export const AUTOPILOT_DEFAULT_MAX_TRADES = 10;
 
 export const Levers = LeversShape.superRefine((l, ctx) => {
   for (const message of presetViolations(l)) ctx.addIssue({ code: "custom", message });
@@ -110,6 +160,7 @@ export function defaultLevers(preset: RiskPreset = "conservative"): Levers {
     signals: { fearGreed: true, funding: false },
     evalIntervalMin: 15,
     pauseAfterConsecutiveHolds: 15,
+    // maxTradesPerDay / minTradeGapMin are left unset: the preset's values apply (effective*).
   };
 }
 
@@ -123,6 +174,8 @@ export function applyPreset(l: Levers, preset: RiskPreset): Levers {
     maxTradeUsd: clamp(l.maxTradeUsd, c.maxTradeUsd),
     maxDailyDrawdownPct: clamp(l.maxDailyDrawdownPct, c.maxDailyDrawdownPct),
     maxSlippageBps: clamp(l.maxSlippageBps, c.maxSlippageBps),
+    maxTradesPerDay: l.maxTradesPerDay === undefined ? undefined : clamp(l.maxTradesPerDay, c.maxTradesPerDay),
+    minTradeGapMin: l.minTradeGapMin === undefined ? undefined : Math.max(l.minTradeGapMin, c.minTradeGapMin),
     maxAllocationPct: {
       USDC: l.maxAllocationPct.USDC,
       NEAR: clamp(l.maxAllocationPct.NEAR, c.maxAllocationPct),

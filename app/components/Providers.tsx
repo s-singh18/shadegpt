@@ -16,6 +16,9 @@ import { api } from "@/lib/client/api";
 import { acceptTradingKey, verifyEnclave } from "@/lib/client/enclave";
 import { type ReceiptKey, receiptKey } from "@/lib/client/keystore";
 import { DEV_WALLET, type Wallet, connectSelector, devWallet, restoreSelector } from "@/lib/client/wallet";
+import { isCancellation } from "@/lib/client/action";
+import { toast } from "@/lib/client/toast";
+import { Toaster } from "./Toaster";
 
 export interface EnclaveState {
   report: AttestationReport;
@@ -58,7 +61,12 @@ interface AppState {
   error: string | null;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  refreshEnclave(): Promise<void>;
+  /**
+   * Re-fetch and re-verify the attestation. Polls call it bare: errors are swallowed and the last
+   * verdict stays. `strict` is for a click the user is waiting on: a failed fetch throws, and the
+   * current state comes back even when nothing changed, so the caller can report the verdict.
+   */
+  refreshEnclave(opts?: { strict?: boolean }): Promise<EnclaveState | null>;
   /** Ensure a wallet is connected for signing (after a reload the session may outlive it). */
   requireWallet(): Promise<Wallet>;
 }
@@ -86,15 +94,18 @@ export function Providers({ children }: { children: ReactNode }) {
   // The last raw answer, so a poll that finds nothing new doesn't replace the state. Every consumer
   // of useApp() re-renders when that object changes, and the enclave is polled every 30 s.
   const lastEnclaveSig = useRef<string | null>(null);
-  const refreshEnclave = useCallback(async () => {
+  // The latest state, so a strict refresh that finds nothing new can still hand back the verdict.
+  const enclaveRef = useRef<EnclaveState | null>(null);
+  const refreshEnclave = useCallback(async (opts?: { strict?: boolean }): Promise<EnclaveState | null> => {
     try {
       const e = await api.enclave();
       const sig = JSON.stringify([e, accountId, walletAccountId]);
-      if (sig === lastEnclaveSig.current) return;
+      if (sig === lastEnclaveSig.current) return enclaveRef.current;
       lastEnclaveSig.current = sig;
       if (!e.report) {
+        enclaveRef.current = null;
         setEnclave(null);
-        return;
+        return null;
       }
       const verdict = verifyEnclave(e.report);
       const agentKeyValid = !!(e.agentKey && accountId && verifyAgentKeyStatement(e.agentKey, e.report.identityPubKey, accountId));
@@ -102,7 +113,7 @@ export function Providers({ children }: { children: ReactNode }) {
         ? (e.agentFunctionKeys ?? []).filter((k) => verifyAgentFunctionKeyStatement(k, e.report!.identityPubKey, accountId))
         : [];
       const agentTradingKey = acceptTradingKey(e.agentTradingKey, e.report, verdict, accountId, walletAccountId);
-      setEnclave({
+      const next: EnclaveState = {
         report: e.report,
         verdict,
         updatedAt: e.updatedAt,
@@ -111,9 +122,14 @@ export function Providers({ children }: { children: ReactNode }) {
         agentFunctionKeys,
         agentTradingKey,
         recoveryAuthKid: e.recoveryAuthKid ?? null,
-      });
-    } catch {
+      };
+      enclaveRef.current = next;
+      setEnclave(next);
+      return next;
+    } catch (err) {
+      if (opts?.strict) throw err;
       // keep the last verdict; the badge shows its age
+      return enclaveRef.current;
     }
   }, [accountId, walletAccountId]);
 
@@ -145,7 +161,11 @@ export function Providers({ children }: { children: ReactNode }) {
     if (!accountId) return;
     receiptKey(accountId).then(
       (key) => setRkState({ accountId, key }),
-      (e: Error) => setError(e.message),
+      (e: Error) => {
+        setError(e.message);
+        // Only Gate and Landing render `error`; on any other page this would fail silently.
+        toast.push({ tone: "bad", title: "Couldn't set up this browser's key", body: e.message });
+      },
     );
   }, [accountId]);
 
@@ -164,15 +184,20 @@ export function Providers({ children }: { children: ReactNode }) {
     const r = await api.verify({ ...signed, nonce: c.nonce });
     setWallet(w);
     setAccountId(r.accountId);
+    return r.accountId;
   }, []);
 
   const connect = useCallback(async () => {
     setConnecting(true);
     setError(null);
     try {
-      await signInWith(DEV_WALLET ? devWallet() : await connectSelector());
+      const id = await signInWith(DEV_WALLET ? devWallet() : await connectSelector());
+      toast.push({ tone: "good", title: "Connected", body: id });
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error)?.message || String(e);
+      setError(msg);
+      // The Header has no ErrorNote, so without a toast a failed connect there looks like nothing happened.
+      toast.push(isCancellation(msg) ? { tone: "warn", title: "Cancelled", body: "Nothing was signed." } : { tone: "bad", title: "Couldn't connect", body: msg });
     } finally {
       setConnecting(false);
     }
@@ -219,5 +244,10 @@ export function Providers({ children }: { children: ReactNode }) {
     }),
     [ready, accountId, wallet, deposits, rk, enclave, enclaveOk, enclavePubKey, connecting, error, connect, disconnect, refreshEnclave, requireWallet],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <Toaster />
+    </Ctx.Provider>
+  );
 }

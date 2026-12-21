@@ -1,14 +1,18 @@
 "use client";
 // What an owner sees about their agent. Financial numbers are computed in this browser from the
 // agent's own sealed receipts; nothing here comes from our server in plaintext.
-import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
+import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
-import { type OpenedStrategy, useApprovals, useReceipts, useSnapshot } from "@/lib/client/hooks";
+import { type OpenedStrategy, pollKeys, useApprovals, useReceipts, useSnapshot } from "@/lib/client/hooks";
 import { forgetStrategy } from "@/lib/client/memory";
+import { reloadPoll } from "@/lib/client/poll";
+import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Pill, ago, cx, usd } from "../ui";
+import { Button, Card, Pill, ago, cx, usd } from "../ui";
+
+type SnapshotData = NonNullable<ReturnType<typeof useSnapshot>["data"]>;
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: "good" | "bad" }) {
   return (
@@ -46,10 +50,13 @@ const PAUSE_REASON: Record<string, string> = {
   idle: "Stood down: it held too many times in a row. Resume when you want it to look again.",
   complete: "Complete: it reached its Max trades limit. Raise the limit before resuming, or it pauses again.",
   drawdown: "Paused by the daily drawdown limit.",
+  blocked:
+    "Stood down: the guardrails kept refusing its proposals (or it is on Autopilot without Max trades). Check the activity log, adjust the levers or the brief, then resume.",
+  failing: "Stood down: execution failed several times in a row. Check your trading account's balances, then resume.",
 };
 
 /** Why the agent paused itself, or the model's advice to pause. Read from sealed data in this browser. */
-function PauseNote({ id, status, onPause }: { id: string; status: string; onPause: () => void }) {
+function PauseNote({ id, status, onPause, loading, disabled }: { id: string; status: string; onPause: () => void; loading: boolean; disabled: boolean }) {
   const { data: receipts } = useReceipts();
   const { data: snap } = useSnapshot();
   const reason = snap?.snapshot?.strategies.find((s) => s.id === id)?.pausedReason ?? null;
@@ -65,7 +72,7 @@ function PauseNote({ id, status, onPause }: { id: string; status: string; onPaus
       <span className="flex-1">
         <span className="text-warn">The agent suggests pausing:</span> {suggestion}
       </span>
-      <Button variant="ghost" onClick={onPause}>
+      <Button variant="ghost" loading={loading} disabled={disabled} onClick={onPause}>
         Pause
       </Button>
     </div>
@@ -82,26 +89,78 @@ function PlaceholderStats({ type }: { type: AgentType }) {
   );
 }
 
+/**
+ * After a resume, wait for the agent's next run to show it running. A run that started before the
+ * resume reached the server still reports it paused, so a pause with a reason only counts as the
+ * agent pausing itself again from the second newer snapshot on.
+ */
+function watchResume(accountId: string, id: string, baselineAt: number) {
+  const runs = new Set<number>();
+  watchUntil<SnapshotData>({
+    key: pollKeys.snapshot(accountId),
+    id: `resume:${id}:${Date.now()}`,
+    check: (d) => {
+      const s = d?.snapshot;
+      if (!s || s.at <= baselineAt) return null;
+      runs.add(s.at);
+      const h = s.strategies.find((x) => x.id === id);
+      if (!h) return null;
+      if (!h.paused) return "ok";
+      return h.pausedReason && runs.size >= 2 ? "fail" : null;
+    },
+    pending: "Waiting for the agent's next run",
+    success: () => ({ title: "Agent resumed" }),
+    failure: (d) => {
+      const reason = d?.snapshot?.strategies.find((x) => x.id === id)?.pausedReason;
+      return { title: "Agent paused itself again", body: (reason && PAUSE_REASON[reason]) || "Check the activity log for why." };
+    },
+    // The agent also marks the strategy paused on the server; show that now rather than on the next poll.
+    onSettled: (outcome) => {
+      if (outcome === "fail") void reloadPoll(pollKeys.strategies(accountId)).catch(() => {});
+    },
+  });
+}
+
 /** Metrics plus the owner's controls: pause, resume, delete. */
 export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
   const type = agent.payload?.agentType ?? "financial";
   const router = useRouter();
   const { accountId } = useApp();
   const { data: approvals } = useApprovals();
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState(agent.status);
-  // Forget pauses the agent from the Memory card; follow the server's status when it changes.
-  useEffect(() => setStatus(agent.status), [agent.status]);
+  const { data: snap } = useSnapshot();
+  const { run, busy } = useAction();
+  // Straight from the strategies poll: every action reloads it before its toast, so there is no
+  // optimistic copy to keep in step (Forget on the Memory card pauses the agent too).
+  const status = agent.status;
   const pending = approvals?.filter((a) => a.status === "pending" && a.request?.strategyId === agent.id).length ?? 0;
+  const strategiesKey = accountId ? [pollKeys.strategies(accountId)] : [];
 
-  const act = async (fn: () => Promise<unknown>, after?: () => void) => {
-    setError(null);
-    try {
-      await fn();
-      after?.();
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  const pause = (name: string) =>
+    void run(name, () => api.setStrategyStatus(agent.id, "paused"), { reload: strategiesKey, success: "Agent paused", errorTitle: "Couldn't pause the agent" });
+
+  const resume = () => {
+    const baselineAt = snap?.snapshot?.at ?? 0;
+    void run("resume", () => api.setStrategyStatus(agent.id, "active"), {
+      reload: strategiesKey,
+      success: "Resuming on next run",
+      errorTitle: "Couldn't resume the agent",
+      then: () => {
+        if (accountId) watchResume(accountId, agent.id, baselineAt);
+      },
+    });
+  };
+
+  const terminate = () => {
+    if (!confirm("Terminate this agent and delete all its receipts and memory?")) return;
+    void run(
+      "terminate",
+      async () => {
+        await api.deleteStrategy(agent.id);
+        if (accountId) await forgetStrategy(accountId, agent.id, { deleted: true }).catch(() => {});
+      },
+      // Reload first so My agents no longer lists it; this page says "terminated" while we navigate.
+      { reload: strategiesKey, success: "Agent terminated", errorTitle: "Couldn't terminate the agent", then: () => router.push("/agents/mine") },
+    );
   };
 
   return (
@@ -121,32 +180,19 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
         </div>
       }
     >
-      <ErrorNote error={error} />
-      <PauseNote id={agent.id} status={status} onPause={() => void act(() => api.setStrategyStatus(agent.id, "paused"), () => setStatus("paused"))} />
+      <PauseNote id={agent.id} status={status} loading={busy === "pause-suggestion"} disabled={!!busy} onPause={() => pause("pause-suggestion")} />
       {type === "financial" ? <FinancialStats id={agent.id} /> : <PlaceholderStats type={type} />}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-dashed border-line pt-3">
         {status === "active" ? (
-          <Button variant="ghost" onClick={() => void act(() => api.setStrategyStatus(agent.id, "paused"), () => setStatus("paused"))}>
+          <Button variant="ghost" loading={busy === "pause"} disabled={!!busy} onClick={() => pause("pause")}>
             Pause
           </Button>
         ) : (
-          <Button variant="good" onClick={() => void act(() => api.setStrategyStatus(agent.id, "active"), () => setStatus("active"))}>
+          <Button variant="good" loading={busy === "resume"} disabled={!!busy} onClick={resume}>
             Resume
           </Button>
         )}
-        <Button
-          variant="danger"
-          onClick={() => {
-            if (confirm("Terminate this agent and delete all its receipts and memory?"))
-              void act(
-                async () => {
-                  await api.deleteStrategy(agent.id);
-                  if (accountId) await forgetStrategy(accountId, agent.id, { deleted: true }).catch(() => {});
-                },
-                () => router.push("/agents/mine"),
-              );
-          }}
-        >
+        <Button variant="danger" loading={busy === "terminate"} disabled={!!busy} onClick={terminate}>
           Terminate
         </Button>
       </div>

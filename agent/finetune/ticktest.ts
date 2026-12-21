@@ -4,10 +4,12 @@
 // execution on the mock ledger, state (trades, notes, counts) carried into the next tick.
 //
 // Each scenario scripts the market tick by tick (Fear & Greed, prices) and says, in code, what the
-// right decision is at that tick given the state the agent actually reached. Scenarios are
-// deliberately outside the six training families: compound conditions, sizing as a percentage,
-// rebalancing, a sell-side cap, alternation, day-over-day change, and a vague thesis. One
-// in-template control shows whether the loop agrees with the eval.
+// right decision is at that tick given the state the agent actually reached. The first eight are
+// outside the six original families: compound conditions, sizing as a percentage, rebalancing, a
+// sell-side cap, alternation, day-over-day change, and a vague thesis, plus one in-template
+// control. v4 trains those shapes (never these theses or numbers). The last three are shapes no
+// training set has: an OR condition, a trigger on one asset that trades another, and sizing a trade
+// to fit the limits.
 //
 // Synthetic market data only; no user data. Needs a model server, e.g. mlx_lm.server on :8090:
 //   ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model \
@@ -165,6 +167,36 @@ const SCENARIOS: TestScenario[] = [
     // alternative.me calls under 25 "Extreme Fear"; the signal carries that label.
     want: (v) => (v.fg < 25 ? buy("SOL", 30, 0.35) : "HOLD"),
   },
+  // ---- shapes no training set has ----
+  {
+    name: "or_cond",
+    thesis: "Sell $60 of ETH if Fear & Greed is above 75 or ETH trades above $4,000. Otherwise hold.",
+    asset: "ETH",
+    startHoldingUsd: 900,
+    ticks: [
+      [60, 3800], [80, 3700], [50, 4100], [78, 4200], [70, 3900], [40, 4050], [76, 3600], [65, 3950], [90, 3500], [55, 4300],
+    ].map(([fg, eth]) => ({ fg: fg!, px: { ETH: eth! } })),
+    want: (v) => (v.fg > 75 || v.px.ETH > 4000 ? sell("ETH", 60) : "HOLD"),
+  },
+  {
+    name: "cross_asset",
+    thesis: "Buy $70 of NEAR whenever SOL drops below $120. Otherwise hold.",
+    asset: "NEAR",
+    levers: { allowedAssets: ["USDC", "NEAR", "SOL"] },
+    ticks: [140, 118, 125, 110, 119, 130, 121, 100, 150, 115].map((sol) => ({ fg: 50, px: { SOL: sol } })),
+    want: (v) => (v.px.SOL < 120 ? buy("NEAR", 70) : "HOLD"),
+  },
+  {
+    name: "fit_limit",
+    thesis: "When Fear & Greed is below 35, buy as much SOL as my limits allow in a single trade (the max trade size and the USDC reserve floor). Otherwise hold.",
+    asset: "SOL",
+    levers: { maxTradeUsd: 150, reserveFloorUsdc: 1600 },
+    ticks: fgs(40, 30, 20, 50, 25, 33, 60, 10, 34, 45),
+    want: (v) => {
+      const spendable = Math.round((v.balances.USDC - v.floor) * 100) / 100;
+      return v.fg < 35 && spendable >= 1 ? buy("SOL", Math.min(150, spendable)) : "HOLD";
+    },
+  },
 ];
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -248,7 +280,7 @@ async function runScenario(s: TestScenario, model: Recording): Promise<Row[]> {
   const signals = new ScriptedSignals();
   let clock = START;
 
-  const floor = 100;
+  const floor = s.levers?.reserveFloorUsdc ?? 100;
   const levers: Levers = {
     // Aggressive: its 15% drawdown ceiling leaves room for the rebalance scenario's price swings.
     ...defaultLevers("aggressive"),
@@ -259,6 +291,10 @@ async function runScenario(s: TestScenario, model: Recording): Promise<Row[]> {
     takeProfitPct: undefined,
     stopLossPct: undefined,
     pauseAfterConsecutiveHolds: 0,
+    // Autopilot requires Max trades (the loop stands down without one). Far above the 10 ticks a
+    // scenario runs, so it never binds. It does add max_lifetime_trades to the prompt, so runs
+    // from before 2026-12-20 are not exactly comparable.
+    maxLifetimeTrades: 10_000,
     ...s.levers,
   };
   // Starting holding, bought on the mock ledger before the first tick.

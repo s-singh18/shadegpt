@@ -2,31 +2,30 @@
 // Authorize the agent: register the enclave's per-account key on intents.near. We show it only
 // after verifying the enclave's signature over (account, key) against the attested identity key,
 // so our server can't substitute a key of its own. Revoking is one transaction.
-import { useState } from "react";
+import { useAction } from "@/lib/client/action";
 import { INTENTS_CONTRACT } from "@/lib/client/wallet";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, InfoTip, Mono, Pill } from "../ui";
+import { Button, Card, InfoTip, Mono, Pill } from "../ui";
 
 export function AgentKeyCard({ flat }: { flat?: boolean }) {
   const { enclave, enclaveOk, requireWallet } = useApp();
-  const [busy, setBusy] = useState<"add" | "remove" | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy } = useAction();
   const key = enclave?.agentKey;
 
-  async function run(method: "add_public_key" | "remove_public_key") {
+  function call(method: "add_public_key" | "remove_public_key") {
     if (!key) return;
-    setBusy(method === "add_public_key" ? "add" : "remove");
-    setError(null);
-    try {
-      const w = await requireWallet();
-      await w.callMethod(INTENTS_CONTRACT, method, { public_key: key.publicKey });
-      setDone(method === "add_public_key" ? "Agent key registered." : "Agent key revoked.");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
+    const add = method === "add_public_key";
+    return run(
+      add ? "add" : "remove",
+      async () => {
+        const w = await requireWallet();
+        await w.callMethod(INTENTS_CONTRACT, method, { public_key: key.publicKey });
+      },
+      {
+        success: add ? "Agent key registered" : "Agent key revoked",
+        errorTitle: add ? "Couldn't register the agent key" : "Couldn't revoke the agent key",
+      },
+    );
   }
 
   return (
@@ -57,15 +56,13 @@ export function AgentKeyCard({ flat }: { flat?: boolean }) {
             </InfoTip>
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => void run("add_public_key")} disabled={!!busy}>
+            <Button onClick={() => void call("add_public_key")} loading={busy === "add"} disabled={!!busy}>
               {busy === "add" ? "Confirm in wallet…" : "Authorize agent"}
             </Button>
-            <Button variant="danger" onClick={() => void run("remove_public_key")} disabled={!!busy}>
+            <Button variant="danger" onClick={() => void call("remove_public_key")} loading={busy === "remove"} disabled={!!busy}>
               {busy === "remove" ? "Confirm in wallet…" : "Revoke"}
             </Button>
           </div>
-          {done && <p className="text-good">{done}</p>}
-          <ErrorNote error={error} />
         </div>
       )}
     </Card>

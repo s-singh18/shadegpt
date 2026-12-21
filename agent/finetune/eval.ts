@@ -2,6 +2,7 @@
 // uses (ENGINE, LOCAL_*, NEARAI_* ... as in agent/.env). Requests run one at a time.
 //
 //   ENGINE=local LOCAL_MODEL=qwen3:4b-instruct pnpm --filter @shade/agent ft:eval --name ollama-4b
+//   pnpm --filter @shade/agent ft:eval --name mlx-v4-eval2 --file scenarios-eval-v2.jsonl   # the v4 families
 //   pnpm --filter @shade/agent ft:eval --compare ollama-4b,mlx-4b-lora
 //
 // Writes runs/<name>.jsonl (one row per scenario) and runs/<name>.summary.json.
@@ -10,7 +11,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { readConfig } from "../src/config";
 import { createDecisionModel } from "../src/llm/engine";
-import { FAMILIES, HELD_OUT_PHRASING, type Scenario, type Score, score } from "./scenarios";
+import { HELD_OUT_PHRASING, type Scenario, type Score, score } from "./scenarios";
 
 const DIR = import.meta.dirname;
 const RUNS = path.join(DIR, "runs");
@@ -20,6 +21,8 @@ const { values: args } = parseArgs({
     name: { type: "string" },
     limit: { type: "string" },
     compare: { type: "string" },
+    /** Scenario file under data/; the v4 families are in scenarios-eval-v2.jsonl. */
+    file: { type: "string", default: "scenarios-eval.jsonl" },
   },
 });
 
@@ -68,7 +71,7 @@ function summarize(name: string, engine: string, model: string, rows: Row[]): Su
     guardrailRejects: rows.filter((r) => r.guardrailReject).length,
     errors: rows.filter((r) => r.error).length,
     msMedian: ms[Math.floor(ms.length / 2)] ?? 0,
-    byFamily: Object.fromEntries(FAMILIES.map((f) => [f, pct(rows.filter((r) => r.family === f), (r) => r.correct)])),
+    byFamily: Object.fromEntries([...new Set(rows.map((r) => r.family))].map((f) => [f, pct(rows.filter((r) => r.family === f), (r) => r.correct)])),
   };
 }
 
@@ -81,7 +84,7 @@ function table(sums: Summary[]) {
   line("accuracy %", (s) => s.accuracy);
   line("  seen phrasings %", (s) => s.accuracySeenPhrasing);
   line("  unseen phrasing %", (s) => s.accuracyUnseenPhrasing);
-  for (const f of FAMILIES) line(`  ${f} %`, (s) => s.byFamily[f] ?? "-");
+  for (const f of new Set(sums.flatMap((s) => Object.keys(s.byFamily)))) line(`  ${f} %`, (s) => s.byFamily[f] ?? "-");
   line("false swaps", (s) => s.falseSwaps);
   line("missed swaps", (s) => s.missedSwaps);
   line("guardrail rejects", (s) => s.guardrailRejects);
@@ -91,7 +94,7 @@ function table(sums: Summary[]) {
 
 async function run() {
   if (!args.name) throw new Error("--name is required (it names the run's output files)");
-  const file = path.join(DIR, "data", "scenarios-eval.jsonl");
+  const file = path.join(DIR, "data", args.file);
   if (!existsSync(file)) throw new Error("no eval set: run ft:build first");
   let scenarios = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Scenario);
   if (args.limit) scenarios = scenarios.slice(0, Number(args.limit));

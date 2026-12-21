@@ -5,9 +5,10 @@
 import { MEMORY_LESSON_LIMIT, buildDigest } from "@shade/shared";
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../Providers";
+import { useAction } from "@/lib/client/action";
 import { useReceipts, useStrategies } from "@/lib/client/hooks";
 import { type ArchivedReceipt, forgetStrategy, knownForgetBefore, memoryReceipts } from "@/lib/client/memory";
-import { Beacon, Button, Card, ErrorNote, InfoTip, Modal, Pager, Pill, ago, cx, useNow, usePaged } from "../ui";
+import { Beacon, Button, Card, ErrorNote, InfoTip, Loading, Modal, Pager, Pill, ago, cx, useNow, usePaged } from "../ui";
 import { TONE } from "./receiptBuckets";
 
 export function MemoryCard({ strategyId }: { strategyId: string }) {
@@ -16,7 +17,7 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
   const { reload: reloadStrategies } = useStrategies();
   const [mine, setMine] = useState<ArchivedReceipt[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useAction();
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
@@ -41,17 +42,23 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
 
   async function forget() {
     if (!accountId) return;
-    setBusy(true);
     setError(null);
-    try {
-      await forgetStrategy(accountId, strategyId);
-      setConfirming(false);
-      await Promise.all([reload(), reloadStrategies()]);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    const res = await run(
+      "forget",
+      async () => {
+        await forgetStrategy(accountId, strategyId);
+        setConfirming(false);
+      },
+      {
+        // Forget also pauses the agent, so the strategies list changes too.
+        reload: [reload, reloadStrategies],
+        success: "Memories forgotten",
+        successBody: "Agent paused until you resume it.",
+        // The modal shows the error itself.
+        errorToast: false,
+      },
+    );
+    if (res && !res.ok && !res.cancelled) setError(res.error);
   }
 
   return (
@@ -70,7 +77,7 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
         </InfoTip>
       }
       action={
-        <Button variant="ghost" disabled={busy || !digest?.receiptsSeen} onClick={() => setConfirming(true)}>
+        <Button variant="ghost" disabled={!!busy || !digest?.receiptsSeen} onClick={() => setConfirming(true)}>
           Forget
         </Button>
       }
@@ -106,19 +113,18 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
             Press Resume under Your agent when you want it to start again.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={!!busy}>
               Cancel
             </Button>
-            <Button onClick={() => void forget()} disabled={busy}>
-              {busy ? "Forgetting…" : "Forget both memories"}
+            <Button onClick={() => void forget()} loading={busy === "forget"} disabled={!!busy}>
+              {busy === "forget" ? "Forgetting…" : "Forget both memories"}
             </Button>
           </div>
           <ErrorNote error={error} />
         </div>
       </Modal>
-      <ErrorNote error={error} />
       {!digest ? (
-        <p className="text-sm text-dim">Loading…</p>
+        <Loading className="text-sm" />
       ) : digest.receiptsSeen === 0 ? (
         <p className="text-sm text-dim">Nothing remembered yet.</p>
       ) : (

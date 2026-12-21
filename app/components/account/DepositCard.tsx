@@ -1,6 +1,7 @@
 "use client";
 import { ASSETS, ASSET_INFO, type Asset } from "@shade/shared";
 import { useState } from "react";
+import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Mono } from "../ui";
@@ -12,7 +13,7 @@ export function DepositCard({ flat }: { flat?: boolean }) {
   const [refund, setRefund] = useState("");
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.deposit>> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useAction();
 
   if (deposits === "mock") {
     return (
@@ -42,20 +43,20 @@ export function DepositCard({ flat }: { flat?: boolean }) {
           onChange={(e) => setRefund(e.target.value)}
         />
         <Button
-          disabled={busy || !(amount > 0) || refund.length < 10}
+          loading={busy === "deposit"}
+          disabled={!!busy || !(amount > 0) || refund.length < 10}
           onClick={async () => {
-            setBusy(true);
             setError(null);
-            try {
-              setResult(await api.deposit({ asset, amount, refundAddress: refund }));
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
+            // The form keeps its own error note beside the fields, so no error toast as well.
+            const r = await run("deposit", () => api.deposit({ asset, amount, refundAddress: refund }), {
+              success: "Deposit address ready",
+              errorToast: false,
+              then: setResult,
+            });
+            if (r && !r.ok && !r.cancelled) setError(r.error);
           }}
         >
-          {busy ? "Getting address…" : "Get deposit address"}
+          {busy === "deposit" ? "Getting address…" : "Get deposit address"}
         </Button>
         <ErrorNote error={error} />
         {result?.mode === "live" && (

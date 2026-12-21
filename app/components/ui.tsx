@@ -100,8 +100,36 @@ export function Card({
   );
 }
 
+/** A small spinning ring in the current text colour. Static under reduced motion. */
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" fill="none" className={cx("inline-block size-[1em] shrink-0 motion-safe:animate-spin", className)}>
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** What a view shows while its data loads. */
+export function Loading({ label = "Loading…", className }: { label?: string; className?: string }) {
+  return (
+    <p role="status" className={cx("flex items-center gap-2 text-dim", className)}>
+      <Spinner />
+      {label}
+    </p>
+  );
+}
+
 type Variant = "primary" | "ghost" | "danger" | "good";
-export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+/** `loading` shows a spinner before the label, disables the button and marks it aria-busy. */
+export function Button({
+  variant = "primary",
+  className,
+  loading = false,
+  disabled,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
   const styles: Record<Variant, string> = {
     primary: "bg-linear-to-b from-[#ffb347] to-accent text-ink pixel-shadow hover:brightness-110",
     ghost: "border border-line-bright text-text hover:border-accent/60 hover:bg-panel-2 hover:text-accent",
@@ -111,12 +139,19 @@ export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAt
   return (
     <button
       {...rest}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cx(
         "whitespace-nowrap rounded-sm px-3.5 py-2 text-sm font-semibold uppercase tracking-wide transition active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-40 disabled:active:translate-none",
+        // A loading button is disabled but should still read as the one doing the work.
+        loading && "inline-flex items-center justify-center gap-2 disabled:cursor-progress disabled:opacity-80",
         styles[variant],
         className,
       )}
-    />
+    >
+      {loading && <Spinner />}
+      {children}
+    </button>
   );
 }
 

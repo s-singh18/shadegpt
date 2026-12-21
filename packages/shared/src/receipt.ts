@@ -103,6 +103,8 @@ export const ReceiptStatus = z.enum([
   "paused_drawdown", // daily drawdown limit hit: agent paused
   "paused_idle", // held pauseAfterConsecutiveHolds times in a row: agent stood down
   "paused_complete", // maxLifetimeTrades reached: agent paused
+  "paused_blocked", // guardrails refused too many proposals in a row (or Autopilot has no Max trades): agent paused
+  "paused_failing", // too many failed executions in a row: agent paused
   "llm_invalid", // model output didn't parse: held
   "error", // something else failed: held
 ]);
