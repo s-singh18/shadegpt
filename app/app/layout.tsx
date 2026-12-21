@@ -4,6 +4,7 @@ import "@near-wallet-selector/modal-ui/styles.css";
 import { AccountDrawerProvider } from "@/components/account/AccountDrawer";
 import { Header } from "@/components/Header";
 import { Providers } from "@/components/Providers";
+import { Sidebar, SidebarProvider } from "@/components/Sidebar";
 import "./globals.css";
 
 // Fonts are downloaded at build time and served from this origin (no third-party requests).
@@ -29,10 +30,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </a>
         <Providers>
           <AccountDrawerProvider>
-            <Header />
-            <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6">
-              {children}
-            </main>
+            <SidebarProvider>
+              {/* Sidebar left (collapsible rail on desktop, drawer on mobile); header and page to its right. */}
+              <div className="flex min-h-dvh">
+                <Sidebar />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <Header />
+                  <main id="main" className="mx-auto w-full max-w-7xl px-4 pb-24 pt-6 sm:px-6">
+                    {children}
+                  </main>
+                </div>
+              </div>
+            </SidebarProvider>
           </AccountDrawerProvider>
         </Providers>
       </body>
