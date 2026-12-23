@@ -15,6 +15,8 @@ export const TONE: Record<ReceiptStatus, Tone> = {
   paused_drawdown: "warn",
   paused_idle: "warn",
   paused_complete: "warn",
+  paused_blocked: "warn",
+  paused_failing: "warn",
   llm_invalid: "warn",
   error: "warn",
 };
@@ -26,7 +28,7 @@ export const BUCKETS: { value: Bucket; label: string; tone: Tone; statuses: Rece
   { value: "all", label: "All", tone: "dim", statuses: [] },
   { value: "trades", label: "Trades", tone: "good", statuses: ["submitted", "simulated"] },
   { value: "holds", label: "Holds", tone: "dim", statuses: ["hold"] },
-  { value: "blocked", label: "Blocked", tone: "bad", statuses: ["blocked", "paused_drawdown", "paused_idle", "paused_complete"] },
+  { value: "blocked", label: "Blocked", tone: "bad", statuses: ["blocked", "paused_drawdown", "paused_idle", "paused_complete", "paused_blocked", "paused_failing"] },
   { value: "approvals", label: "Approvals", tone: "accent", statuses: ["pending_approval", "rejected", "expired"] },
   { value: "failed", label: "Failed", tone: "warn", statuses: ["failed", "error", "llm_invalid"] },
 ];

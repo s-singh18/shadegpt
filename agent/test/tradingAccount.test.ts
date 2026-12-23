@@ -27,7 +27,7 @@ const PRIMARY = "https://rpc.testnet.example";
 const SECOND = "https://near-testnet.drpc.org";
 
 function config(execution: boolean) {
-  return readConfig({ NODE_ENV: "test", MARKET: "testnet", NEAR_RPC_URL: PRIMARY, EXECUTION_ENABLED: execution ? "1" : "0" });
+  return readConfig({ NODE_ENV: "test", CHAIN: "near", MARKET: "testnet", NEAR_RPC_URL: PRIMARY, EXECUTION_ENABLED: execution ? "1" : "0" });
 }
 
 function recoveryAuth(over: Partial<RecoveryAuth> = {}, signer = userSecret): RecoveryAuth {

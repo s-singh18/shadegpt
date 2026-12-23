@@ -3,8 +3,10 @@
 // browser. The modal shows every check, the measurement, and the raw quote so the user can run
 // their own DCAP verification.
 import { useState } from "react";
+import { useAction } from "@/lib/client/action";
 import { ALLOWED_MEASUREMENTS } from "@/lib/client/enclave";
-import { useApp } from "./Providers";
+import { toast } from "@/lib/client/toast";
+import { type EnclaveState, useApp } from "./Providers";
 import { Button, Modal, Mono, Pill, ago } from "./ui";
 
 export function EnclaveBadge() {
@@ -27,6 +29,17 @@ export function EnclaveBadge() {
 export function AttestationModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { enclave, refreshEnclave } = useApp();
   const [copied, setCopied] = useState(false);
+  const { run, busy } = useAction();
+  // Strict, so a failed fetch reaches the error toast instead of being swallowed like a poll's,
+  // and an unchanged answer still comes back to report on.
+  const recheck = () =>
+    run("recheck", () => refreshEnclave({ strict: true }), {
+      errorTitle: "Couldn't re-check the enclave",
+      success: (s) => (s?.verdict.ok ? "Enclave attestation verified" : null),
+      then: (s) => {
+        if (!s?.verdict.ok) toast.push({ tone: "bad", title: "Attestation didn't verify", body: failReason(s) });
+      },
+    });
   return (
     <Modal open={open} onClose={onClose} title="Enclave attestation">
       {!enclave ? (
@@ -103,7 +116,7 @@ export function AttestationModal({ open, onClose }: { open: boolean; onClose: ()
                 {copied ? "Copied" : "Copy raw quote"}
               </Button>
             )}
-            <Button variant="ghost" onClick={() => void refreshEnclave()}>
+            <Button variant="ghost" loading={busy === "recheck"} onClick={() => void recheck()}>
               Re-check
             </Button>
           </div>
@@ -111,4 +124,11 @@ export function AttestationModal({ open, onClose }: { open: boolean; onClose: ()
       )}
     </Modal>
   );
+}
+
+/** The first failed check, as the reason a verdict is not ok. */
+function failReason(s: EnclaveState | null): string {
+  if (!s) return "The agent hasn't reported an attestation.";
+  const c = s.verdict.checks.find((x) => !x.ok);
+  return c ? `${c.name}: ${c.detail}` : "One of the checks failed.";
 }

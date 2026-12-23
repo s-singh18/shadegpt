@@ -8,9 +8,11 @@ import {
   type SignalReading,
   allocationPct,
   effectiveMaxTradeUsd,
+  effectiveMaxTradesPerDay,
+  effectiveMinTradeGapMin,
   portfolioValueUsd,
 } from "@shade/shared";
-import type { StrategyState } from "../state";
+import { type StrategyState, tradesOn, utcDay } from "../state";
 
 export interface PromptInput {
   thesis: string;
@@ -84,6 +86,10 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
   // Ordered stable → volatile: the provider caches the longest matching prompt prefix, so what
   // rarely changes (system rules, thesis, limits, long-term memory) comes first and what changes
   // every call (balances, signals, the clock) comes last.
+  // Frequency limits are shown only when the strategy sets them explicitly (the app does, for every
+  // strategy it seals). Unset, they still apply at their preset values, but the prompt stays
+  // byte-identical to the one the fine-tuning data was built with.
+  const freq = p.levers.maxTradesPerDay !== undefined || p.levers.minTradeGapMin !== undefined;
   const context: Record<string, unknown> = {
     limits: {
       allowed_assets: p.levers.allowedAssets,
@@ -94,11 +100,13 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
       stop_loss_pct: p.levers.stopLossPct ?? null,
       risk_preset: p.levers.riskPreset,
       ...(p.levers.maxLifetimeTrades !== undefined ? { max_lifetime_trades: p.levers.maxLifetimeTrades } : {}),
+      ...(freq ? { max_trades_per_day: effectiveMaxTradesPerDay(p.levers), min_minutes_between_trades: effectiveMinTradeGapMin(p.levers) } : {}),
     },
   };
   if (p.memory) context.long_term = longTerm(p.memory, p.now);
   context.short_term = {
     lifetime_trades: p.state.lifetimeTrades,
+    ...(freq ? { trades_today: tradesOn(p.state, utcDay(p.now)) } : {}),
     recent_trades: [...p.state.trades]
       .reverse()
       .slice(0, 10)

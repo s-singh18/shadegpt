@@ -42,7 +42,7 @@ export interface Quote extends QuoteSummary {
 }
 
 export interface Market {
-  balanceSource: "confidential" | "intents-public" | "testnet-public" | "mock";
+  balanceSource: "confidential" | "intents-public" | "testnet-public" | "vault-public" | "mock";
   balances(accountId: string): Promise<Amounts>;
   prices(): Promise<Amounts>;
   quote(req: QuoteRequest): Promise<Quote>;

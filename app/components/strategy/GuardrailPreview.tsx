@@ -12,7 +12,7 @@ export function GuardrailPreview({ levers, balances, prices }: { levers: Levers;
   const px = prices ?? { USDC: 1, NEAR: 3.2, ETH: 3400, SOL: 165 };
   const r = validateDecision(
     { action: "SWAP", fromAsset: "USDC", toAsset: to, amountUsd: amount, confidence: 1, thesisConditionsMet: [], reasoning: "preview" },
-    { levers, balances: b, prices: px, paused: false, dayStartValueUsd: null, quote: null, requireQuote: false, now: 0, lifetimeTrades: 0 }, // no quote: the clock isn't consulted
+    { levers, balances: b, prices: px, paused: false, dayStartValueUsd: null, quote: null, requireQuote: false, now: 0, lifetimeTrades: 0, tradesToday: 0, lastTradeAt: null, exit: false }, // a fresh strategy: no quote, no trades yet
   );
   return (
     <div className="space-y-3 text-sm">

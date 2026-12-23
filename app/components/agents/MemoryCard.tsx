@@ -2,20 +2,22 @@
 // The agent's long-term memory, as this browser holds it. Built from the agent's own receipts,
 // archived in IndexedDB. A compact digest of it is sealed to the enclave so the agent can learn
 // from its history; the server never sees the contents.
-import { buildDigest } from "@shade/shared";
+import { MEMORY_LESSON_LIMIT, buildDigest } from "@shade/shared";
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../Providers";
-import { useReceipts } from "@/lib/client/hooks";
+import { useAction } from "@/lib/client/action";
+import { useReceipts, useStrategies } from "@/lib/client/hooks";
 import { type ArchivedReceipt, forgetStrategy, knownForgetBefore, memoryReceipts } from "@/lib/client/memory";
-import { Button, Card, ErrorNote, InfoTip, Modal, Pager, Pill, ago, usePaged } from "../ui";
+import { Beacon, Button, Card, ErrorNote, InfoTip, Loading, Modal, Pager, Pill, ago, cx, useNow, usePaged } from "../ui";
 import { TONE } from "./receiptBuckets";
 
 export function MemoryCard({ strategyId }: { strategyId: string }) {
   const { accountId } = useApp();
   const { data: receipts, reload } = useReceipts();
+  const { reload: reloadStrategies } = useStrategies();
   const [mine, setMine] = useState<ArchivedReceipt[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useAction();
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
@@ -40,17 +42,23 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
 
   async function forget() {
     if (!accountId) return;
-    setBusy(true);
     setError(null);
-    try {
-      await forgetStrategy(accountId, strategyId);
-      setConfirming(false);
-      await reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    const res = await run(
+      "forget",
+      async () => {
+        await forgetStrategy(accountId, strategyId);
+        setConfirming(false);
+      },
+      {
+        // Forget also pauses the agent, so the strategies list changes too.
+        reload: [reload, reloadStrategies],
+        success: "Memories forgotten",
+        successBody: "Agent paused until you resume it.",
+        // The modal shows the error itself.
+        errorToast: false,
+      },
+    );
+    if (res && !res.ok && !res.cancelled) setError(res.error);
   }
 
   return (
@@ -58,6 +66,7 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
       id="memory"
       collapsible
       title="Memory"
+      peek={digest && digest.receiptsSeen > 0 ? <MemoryPeek trades={digest.lifetime.trades} lessons={digest.lessons.length} seen={digest.receiptsSeen} lastAt={mine?.[0]?.at} /> : undefined}
       titleAside={
         <InfoTip label="Where this memory lives" side="top">
           <span className="block">
@@ -68,7 +77,7 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
         </InfoTip>
       }
       action={
-        <Button variant="ghost" disabled={busy || !digest?.receiptsSeen} onClick={() => setConfirming(true)}>
+        <Button variant="ghost" disabled={!!busy || !digest?.receiptsSeen} onClick={() => setConfirming(true)}>
           Forget
         </Button>
       }
@@ -99,20 +108,23 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
             A thesis that counts trades — &ldquo;swap five times&rdquo;, &ldquo;at most three a day&rdquo; — starts over from
             zero, so the agent may repeat trades it has already made. Your funds, strategy and levers are untouched.
           </p>
+          <p className="text-dim">
+            Forgetting also <span className="text-text">pauses</span> the agent so it can&apos;t rebuild this memory straight away.
+            Press Resume under Your agent when you want it to start again.
+          </p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
+            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={!!busy}>
               Cancel
             </Button>
-            <Button onClick={() => void forget()} disabled={busy}>
-              {busy ? "Forgetting…" : "Forget both memories"}
+            <Button onClick={() => void forget()} loading={busy === "forget"} disabled={!!busy}>
+              {busy === "forget" ? "Forgetting…" : "Forget both memories"}
             </Button>
           </div>
           <ErrorNote error={error} />
         </div>
       </Modal>
-      <ErrorNote error={error} />
       {!digest ? (
-        <p className="text-sm text-dim">Loading…</p>
+        <Loading className="text-sm" />
       ) : digest.receiptsSeen === 0 ? (
         <p className="text-sm text-dim">Nothing remembered yet.</p>
       ) : (
@@ -169,5 +181,30 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
         </div>
       )}
     </Card>
+  );
+}
+
+/** The collapsed header's live view: lesson slots filling up, trade count, and a light that flares on each new memory. */
+function MemoryPeek({ trades, lessons, seen, lastAt }: { trades: number; lessons: number; seen: number; lastAt?: number }) {
+  useNow(15_000);
+  return (
+    <>
+      <span role="img" aria-label={`${lessons} of ${MEMORY_LESSON_LIMIT} lesson slots used`} title={`${lessons}/${MEMORY_LESSON_LIMIT} lessons`} className="hidden items-center gap-[3px] sm:inline-flex">
+        {Array.from({ length: MEMORY_LESSON_LIMIT }, (_, i) => (
+          <span
+            key={i}
+            aria-hidden
+            className={cx("inline-block size-1.5 rounded-[1px]", i < lessons ? "bg-coin text-coin shadow-[0_0_6px_currentColor]" : "border border-line-bright")}
+          />
+        ))}
+      </span>
+      <span className="flex items-center gap-2 font-mono text-[11px] uppercase text-faint" title={`${trades} trades remembered across ${seen} evaluations`}>
+        <Beacon tone="coin" flashKey={String(seen)} label={`Memory updated ${lastAt ? ago(lastAt) : ""}`} />
+        <span className="whitespace-nowrap">
+          <span className="text-good">{trades}</span>
+          <span aria-hidden>▲</span>
+        </span>
+      </span>
+    </>
   );
 }

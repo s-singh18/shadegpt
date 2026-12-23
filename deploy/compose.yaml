@@ -16,7 +16,9 @@ services:
       target: web
       args:
         NEXT_PUBLIC_ENCLAVE_MEASUREMENTS: ${ENCLAVE_MEASUREMENTS:-}
-        NEXT_PUBLIC_NEAR_NETWORK: ${NEAR_NETWORK:-mainnet}
+        NEXT_PUBLIC_SOLANA_CLUSTER: ${SOLANA_CLUSTER:-devnet}
+        NEXT_PUBLIC_SOLANA_RPC_URL: ${SOLANA_RPC_URL:-}
+        NEXT_PUBLIC_VAULT_PROGRAM_ID: ${SOLANA_VAULT_PROGRAM_ID:-}
         NEXT_PUBLIC_ALLOW_DEV_ENCLAVE: ${ALLOW_DEV_ENCLAVE:-}
     restart: unless-stopped
     env_file: .env

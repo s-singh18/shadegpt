@@ -2,6 +2,7 @@
 // Your holdings, decrypted in this browser from the agent's sealed snapshot. Shared by all your
 // agents: they all trade from this one balance.
 import { ASSETS, ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
+import { SOLANA_ASSET_LIST } from "@/lib/client/solana";
 import type { useSnapshot } from "@/lib/client/hooks";
 import { Pill, ago, fmtUnits, usd } from "../ui";
 
@@ -11,7 +12,18 @@ type SnapshotData = ReturnType<typeof useSnapshot>["data"];
 type Snapshot = NonNullable<NonNullable<SnapshotData>["snapshot"]>;
 
 export function balanceSourceLabel(s: Snapshot["balanceSource"]): string {
-  return s === "confidential" ? "encrypted shard" : s === "mock" ? "mock ledger" : s === "testnet-public" ? "testnet balance (public)" : "intents balance (public)";
+  switch (s) {
+    case "confidential":
+      return "encrypted";
+    case "mock":
+      return "mock ledger";
+    case "vault-public":
+      return "vault balance (public)";
+    case "testnet-public":
+      return "testnet balance (public)";
+    case "intents-public":
+      return "intents balance (public)";
+  }
 }
 
 export function DayChange({ s, hidden }: { s: Snapshot; hidden: boolean }) {
@@ -34,7 +46,7 @@ export function HoldingRow({ asset, amount, price, pct, hidden }: { asset: Asset
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="font-medium">{ASSET_INFO[asset].label}</span>
-          <span className="font-mono text-[10px] uppercase text-faint">{ASSET_INFO[asset].chain}</span>
+          <span className="font-mono text-[10px] uppercase text-faint">spl</span>
         </div>
         <div className="font-mono text-xs text-dim tabular-nums">
           {hidden ? MASK : amount === null ? "—" : fmtUnits(amount)} {asset} · {price === null ? "—" : usd(price)}
@@ -58,6 +70,8 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
   if (!s) return <p className="text-sm text-dim">Waiting for the agent&apos;s first sealed snapshot. It arrives after you activate an agent.</p>;
   const alloc = allocationPct(s.balances, s.prices);
   const held = ASSETS.filter((a) => s.balances[a] > 0);
+  // Every asset this cluster has a mint for, plus anything held that it doesn't (a mock ledger).
+  const shown = ASSETS.filter((a) => SOLANA_ASSET_LIST.includes(a) || s.balances[a] > 0);
   return (
     <div data-testid="balance-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -65,7 +79,7 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
         <Pill tone={s.balanceSource === "confidential" ? "good" : "warn"}>{balanceSourceLabel(s.balanceSource)}</Pill>
       </div>
       <ul className="mt-3 divide-y divide-line">
-        {ASSETS.map((a) => (
+        {shown.map((a) => (
           <HoldingRow key={a} asset={a} amount={s.balances[a]} price={s.prices[a]} pct={alloc[a]} hidden={hidden} />
         ))}
       </ul>

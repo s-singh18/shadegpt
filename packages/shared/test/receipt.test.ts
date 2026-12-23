@@ -66,7 +66,13 @@ describe("LlmAttestation back-compat", () => {
       upstreamSessionId: "sess-1",
       upstreamVerified: true,
     };
-    expect(LlmAttestation.parse(phala)).toEqual({ ...phala, encrypted: false, modelPubKey: null });
+    expect(LlmAttestation.parse(phala)).toEqual({ ...phala, encrypted: false, modelPubKey: null, e2eeVersion: null });
+  });
+
+  it("keeps a Phala E2EE record intact, and defaults its version to null before it existed", () => {
+    expect(LlmAttestation.parse(legacy).e2eeVersion).toBeNull();
+    const got = LlmAttestation.parse({ ...legacy, provider: "phala", encrypted: true, modelPubKey: "5d".repeat(32), e2eeVersion: "2.1" });
+    expect(got).toMatchObject({ encrypted: true, e2eeVersion: "2.1" });
   });
 
   it("rejects a signature kind it does not know", () => {

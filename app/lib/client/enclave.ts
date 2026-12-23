@@ -1,7 +1,13 @@
 // Before anything is encrypted to the agent, the browser checks the enclave's attestation:
 // report_data binds the agent's keys to the TEE quote, and the measured code is on our allowlist.
 // The allowlist and the dev switch are baked in at build time, so our server can't change them.
-import { type AgentTradingKeyStatement, type AttestationReport, type AttestationVerdict, verifyAgentTradingKeyStatement, verifyAttestationReport } from "@shade/shared";
+import {
+  type AgentSolanaDelegateStatement,
+  type AttestationReport,
+  type AttestationVerdict,
+  verifyAgentSolanaDelegateStatement,
+  verifyAttestationReport,
+} from "@shade/shared";
 
 export const ALLOWED_MEASUREMENTS = (process.env.NEXT_PUBLIC_ENCLAVE_MEASUREMENTS ?? "")
   .split(",")
@@ -14,23 +20,23 @@ export function verifyEnclave(report: AttestationReport): AttestationVerdict {
 }
 
 /**
- * Testnet mode: the agent's trading-key statement, if the user may act on it, else null.
+ * The enclave's vault delegate for this account, if the user may name it on chain, else null.
  *
- * Null is load-bearing. The statement names the account the user is about to fund, and its key
- * holds full access there. A valid signature alone proves nothing: the identity key it is checked
- * against comes from the same server-relayed report, so a server that made up both could offer
- * an account of its own. Only a report that passed attestation (`verdict.ok`: TEE quote and
- * measurement allowlist, or an explicitly allowed dev build) makes its identity key worth
- * trusting. The owner must also be the connected wallet's account, not just the server session's.
+ * Null is load-bearing. The owner is about to let this key trade their vault within its caps. A
+ * valid signature alone proves nothing: the identity key it is checked against comes from the same
+ * server-relayed report, so a server that made up both could offer a key of its own. Only a report
+ * that passed attestation (`verdict.ok`: TEE quote and measurement allowlist, or an explicitly
+ * allowed dev build) makes its identity key worth trusting. The owner must also be the connected
+ * wallet's address, not just the server session's.
  */
-export function acceptTradingKey(
-  stmt: AgentTradingKeyStatement | null | undefined,
+export function acceptSolanaDelegate(
+  stmt: AgentSolanaDelegateStatement | null | undefined,
   report: AttestationReport,
   verdict: AttestationVerdict,
   sessionAccountId: string | null,
   walletAccountId: string | null,
-): AgentTradingKeyStatement | null {
+): AgentSolanaDelegateStatement | null {
   if (!stmt || !verdict.ok || !sessionAccountId) return null;
   if (walletAccountId && walletAccountId !== sessionAccountId) return null;
-  return verifyAgentTradingKeyStatement(stmt, report.identityPubKey, sessionAccountId) ? stmt : null;
+  return verifyAgentSolanaDelegateStatement(stmt, report.identityPubKey, sessionAccountId) ? stmt : null;
 }

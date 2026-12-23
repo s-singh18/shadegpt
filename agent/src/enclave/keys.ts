@@ -8,7 +8,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { keyId, nearPublicKey } from "@shade/shared";
+import { keyId, nearPublicKey, solanaAddress } from "@shade/shared";
 import type { AgentConfig } from "../config";
 import { dstackGetKey } from "./dstack";
 
@@ -45,6 +45,12 @@ export interface EnclaveKeys {
    * changes the dstack root and therefore this key and this account, strands no funds.
    */
   tradingKeyFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account ed25519 key the agent signs Solana transactions with. `publicKey` is a base58
+   * Solana address. It is meant to be set as the *delegate* on the user's vault PDA (phase 4), with
+   * on-chain caps: it is never an owner and never holds the user's funds itself.
+   */
+  solanaDelegateFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -57,6 +63,7 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
   const encPublic = x25519.getPublicKey(encSecret);
   const identitySecret = derive(root, "identity-ed25519");
   const cache = new Map<string, { secretKey: Uint8Array; publicKey: string }>();
+  const solanaCache = new Map<string, { secretKey: Uint8Array; publicKey: string }>();
   const cached = (label: string) => {
     let k = cache.get(label);
     if (!k) {
@@ -80,6 +87,17 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
       // Distinct label namespace from agentKeyFor, so the intents key and the per-contract
       // function-call keys can never collide or be substituted for one another.
       return cached(`agent-ed25519:${accountId}:${receiverId}`);
+    },
+    solanaDelegateFor(accountId) {
+      // Its own label namespace and its own cache: a NEAR-formatted key must never be handed out
+      // where a Solana address is expected, or the other way round.
+      let k = solanaCache.get(accountId);
+      if (!k) {
+        const secretKey = derive(root, `agent-solana-delegate-ed25519:${accountId}`);
+        k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
+        solanaCache.set(accountId, k);
+      }
+      return k;
     },
     tradingKeyFor(accountId) {
       // Its own label namespace again: this key carries far more authority than the other two,

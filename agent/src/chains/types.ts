@@ -1,0 +1,23 @@
+// What the tick loop needs from a chain: where balances, prices and quotes come from, how a trade is
+// executed, and the account-model hooks (activation, withdrawal, approval key checks). One backend
+// per deployment, picked by CHAIN; everything above this (guardrails, envelopes, inference,
+// receipts) is chain-agnostic.
+import type { Chain } from "@shade/shared";
+import type { Executor } from "../adapters/execution";
+import type { Market } from "../adapters/market";
+import type { Activator } from "../adapters/tradingAccount";
+import type { Withdrawer } from "../adapters/withdraw";
+
+export interface ChainBackend {
+  chain: Chain;
+  market: Market;
+  executor: Executor;
+  activator: Activator;
+  withdrawer: Withdrawer;
+  /** On-chain check that an approval's signing key belongs to the account. null = not needed or skipped. */
+  hasAccessKey: ((accountId: string, publicKey: string) => Promise<boolean>) | null;
+  /** NEAR testnet only: contracts needing a scoped agent key. */
+  testnetReceivers: string[] | null;
+  /** One line for the boot log. */
+  describe: string;
+}

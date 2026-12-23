@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { CreateAgent } from "@/components/agents/CreateAgent";
 import { Gate } from "@/components/Gate";
 import { PageTitle } from "@/components/game";
+import { Loading } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Create agent" };
 
@@ -13,7 +14,7 @@ export default function NewAgentPage() {
         Pick the kind of work, then give your agent its brief and its limits.
       </PageTitle>
       <Gate>
-        <Suspense fallback={<p className="text-dim">Loading…</p>}>
+        <Suspense fallback={<Loading />}>
           <CreateAgent />
         </Suspense>
       </Gate>

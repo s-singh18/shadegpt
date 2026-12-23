@@ -102,6 +102,12 @@ function applySchema(db: DatabaseSync): void {
       statement          TEXT NOT NULL,     -- funded trading account. Enclave-signed over all
       updated_at         INTEGER NOT NULL   -- three, so the browser can check it before funding.
     ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS agent_solana_delegates (
+      account_id TEXT PRIMARY KEY,          -- Solana: the enclave's delegate key for this
+      delegate   TEXT NOT NULL,             -- account's vault, enclave-signed over (account,
+      statement  TEXT NOT NULL,             -- delegate) so the browser checks it before the
+      updated_at INTEGER NOT NULL           -- owner names it on chain.
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS recovery_auths (
       account_id TEXT PRIMARY KEY,          -- testnet mode: the user's signed authorization of
       kid        TEXT NOT NULL,             -- which key the agent may add to their trading

@@ -2,7 +2,7 @@
 // (GET /api/internal/work) and pushes all results in one batch (POST /api/internal/results).
 // The app never calls into the enclave. Everything user-specific in here is sealed.
 import { z } from "zod";
-import { AgentFunctionKeyStatement, AgentKeyStatement, AgentTradingKeyStatement, AttestationReport } from "./attestation";
+import { AgentFunctionKeyStatement, AgentKeyStatement, AgentSolanaDelegateStatement, AgentTradingKeyStatement, AttestationReport } from "./attestation";
 import { SealedEnvelope, SymEnvelope } from "./envelope";
 import { StrategyStatus } from "./strategy";
 
@@ -88,11 +88,13 @@ export const ResultsBatch = z.object({
   agentTradingKeys: z.array(AgentTradingKeyStatement),
   /** Testnet mode: how each account's withdrawal is going, so the browser can show progress. */
   withdrawals: z.array(WithdrawUpdate).default([]),
+  /** Solana: the enclave's delegate key per account, for the owner to name on their vault. */
+  agentSolanaDelegates: z.array(AgentSolanaDelegateStatement).default([]),
 });
 export type ResultsBatch = z.infer<typeof ResultsBatch>;
 
 export function emptyResults(): ResultsBatch {
-  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [] };
+  return { enclave: null, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [], agentSolanaDelegates: [] };
 }
 
 /** NEP-413 recipient for every signature this app asks for. */

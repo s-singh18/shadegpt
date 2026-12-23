@@ -1,6 +1,6 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
-import { TESTNET_REF_POOL_ID } from "@shade/shared";
+import { CHAINS, type Chain, SOLANA_CLUSTERS, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress } from "@shade/shared";
 
 /** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | null;
@@ -8,6 +8,27 @@ const REASONING_EFFORTS = ["minimal", "low", "medium", "high"] as const;
 
 export interface AgentConfig {
   production: boolean;
+  /**
+   * The chain this deployment trades on: it decides how wallet signatures are checked and which
+   * market, executor and account model the agent uses. One chain per deployment, never per request.
+   * Solana is the default since 2026-12-23. CHAIN=near is deprecated: it still runs the NEAR testnet
+   * backend (chains/near.ts), but the app no longer offers NEAR wallets.
+   */
+  chain: Chain;
+  solana: {
+    rpcUrl: string;
+    cluster: SolanaCluster;
+    /** The shade_vault program (solana/). Defaults to the localnet build's id on localnet; null elsewhere until deployed. */
+    vaultProgramId: string | null;
+    /** Localnet only: a USDC-like mint a developer created, since real USDC doesn't exist there. */
+    usdcMint: string | null;
+    /** Jupiter's API, for quotes and swap instructions (mainnet only). */
+    jupiterUrl: string;
+    /** Pyth Hermes, for prices. */
+    hermesUrl: string;
+    /** Pyth's hosted Hermes needs a key since the Pyth Core upgrade (2026-08-26); a self-hosted one may not. Without either, prices come from Jupiter. */
+    pythApiKey: string | null;
+  };
   appUrl: string;
   internalToken: string;
   tickMs: number;
@@ -17,7 +38,7 @@ export interface AgentConfig {
   dstackSocket: string;
   dataDir: string;
   rootKeyHex: string | null;
-  engine: "mock" | "nearai" | "phala";
+  engine: "mock" | "nearai" | "phala" | "local";
   nearAi: {
     baseUrl: string;
     apiKey: string;
@@ -48,9 +69,25 @@ export interface AgentConfig {
     composeHashes: string[];
     /** Ask the gateway to route only to zero-data-retention providers. */
     zdr: boolean;
+    /**
+     * Field-level ACI E2EE to the gateway TEE's attested key. "off": pinned TLS only. "2.1": require
+     * v2.1. "2": accept v2 as a floor; v2.1 is still used whenever the keyset lists it.
+     */
+    e2ee: "off" | "2.1" | "2";
+  };
+  /**
+   * A local OpenAI-compatible server (Ollama, LM Studio, mlx_lm.server) for trying open-weight and
+   * fine-tuned models. Dev only: no TEE, no attestation, prompt in cleartext. The base URL must be
+   * loopback so the prompt never leaves the machine.
+   */
+  local: {
+    baseUrl: string;
+    model: string;
+    maxTokens: number;
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
-  market: "mock" | "live" | "testnet";
+  /** mock: in-memory ledger. live / testnet: NEAR (deprecated). solana: the user's on-chain vault. */
+  market: "mock" | "live" | "testnet" | "solana";
   oneClick: { baseUrl: string; jwt: string | null };
   nearRpcUrl: string;
   /**
@@ -92,6 +129,19 @@ export function reasoningEffort(env: NodeJS.ProcessEnv, name: string): Reasoning
     throw new Error(`${name} must be one of ${REASONING_EFFORTS.join(", ")} or empty (got "${raw}")`);
   }
   return raw as ReasoningEffort;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopback(url: string): boolean {
+  const host = hostOf(url);
+  return host === "localhost" || host === "[::1]" || host === "::1" || (host !== null && /^127(\.\d{1,3}){3}$/.test(host));
 }
 
 /**
@@ -144,6 +194,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   const production = env.NODE_ENV === "production";
   const cfg: AgentConfig = {
     production,
+    chain: oneOf(env, "CHAIN", CHAINS, "solana"),
+    solana: {
+      rpcUrl: env.SOLANA_RPC_URL || "https://api.devnet.solana.com",
+      cluster: oneOf(env, "SOLANA_CLUSTER", SOLANA_CLUSTERS, "devnet"),
+      vaultProgramId: env.SOLANA_VAULT_PROGRAM_ID || defaultVaultProgramId(env.SOLANA_CLUSTER || "devnet"),
+      usdcMint: env.SOLANA_USDC_MINT || null,
+      jupiterUrl: (env.JUPITER_URL || "https://api.jup.ag").replace(/\/$/, ""),
+      hermesUrl: (env.PYTH_HERMES_URL || "https://hermes.pyth.network").replace(/\/$/, ""),
+      pythApiKey: env.PYTH_API_KEY || null,
+    },
     appUrl: (env.APP_INTERNAL_URL || "http://localhost:3000").replace(/\/$/, ""),
     internalToken: env.INTERNAL_TOKEN || (production ? "" : "dev-internal-token"),
     tickMs: num(env, "TICK_SECONDS", 60) * 1000,
@@ -153,7 +213,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     dstackSocket: env.DSTACK_SOCKET || "/var/run/dstack.sock",
     dataDir: env.AGENT_DATA_DIR || "./data",
     rootKeyHex: env.AGENT_ROOT_KEY || null,
-    engine: oneOf(env, "ENGINE", ["mock", "nearai", "phala"] as const, "mock"),
+    engine: oneOf(env, "ENGINE", ["mock", "nearai", "phala", "local"] as const, "mock"),
     nearAi: {
       baseUrl: env.NEARAI_BASE_URL || "https://cloud-api.near.ai/v1",
       apiKey: env.NEARAI_API_KEY || "",
@@ -186,9 +246,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       maxTokens: num(env, "PHALA_MAX_TOKENS", 4000),
       composeHashes: (env.PHALA_COMPOSE_HASHES ?? "").split(",").map((h) => h.trim()).filter(Boolean),
       zdr: env.PHALA_ZDR !== "0",
+      // Off while NEAR AI is the engine under test. Turn on ("2.1") after a live Phala tick.
+      e2ee: oneOf(env, "PHALA_E2EE", ["off", "2.1", "2"] as const, "off"),
+    },
+    local: {
+      // Ollama's OpenAI-compatible endpoint. LM Studio is http://127.0.0.1:1234/v1; run mlx_lm.server on --port 8090, since 8080 is AGENT_PORT.
+      baseUrl: (env.LOCAL_BASE_URL || "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
+      model: env.LOCAL_MODEL || "qwen3:4b-instruct",
+      maxTokens: num(env, "LOCAL_MAX_TOKENS", 1500),
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
-    market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
+    market: oneOf(env, "MARKET", ["mock", "live", "testnet", "solana"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
     nearRpcUrl: env.NEAR_RPC_URL || "https://rpc.mainnet.near.org",
     nearRpcCheckUrls: [],
@@ -209,7 +277,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.engine === "mock") bad.push("ENGINE=mock");
     if (cfg.market === "mock") bad.push("MARKET=mock");
     if (cfg.signals === "mock") bad.push("SIGNALS=mock");
+    if (cfg.engine === "local") bad.push("ENGINE=local (no TEE; the prompt goes to a local model in cleartext)");
     if (cfg.engine === "nearai" && !cfg.nearAi.e2ee) bad.push("NEARAI_E2EE=0 (the prompt would leave the enclave in cleartext)");
+    if (cfg.engine === "phala" && cfg.phala.e2ee === "2") bad.push("PHALA_E2EE=2 (v2 lets a party in the middle swap the reply key; use 2.1)");
     if (cfg.accountKeyCheck === "off") bad.push("ACCOUNT_KEY_CHECK=off");
     if (cfg.rootKeyHex) bad.push("AGENT_ROOT_KEY (keys must come from the TEE)");
     if (bad.length) throw new Error(`refusing dev settings in production: ${bad.join(", ")} (set ALLOW_DEV=1 to override)`);
@@ -217,12 +287,35 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   if (!cfg.internalToken) throw new Error("INTERNAL_TOKEN is required");
   if (cfg.engine === "nearai" && !cfg.nearAi.apiKey) throw new Error("ENGINE=nearai needs NEARAI_API_KEY");
   if (cfg.engine === "phala" && !cfg.phala.apiKey) throw new Error("ENGINE=phala needs PHALA_AI_API_KEY");
+  if (cfg.engine === "local" && !isLoopback(cfg.local.baseUrl)) {
+    throw new Error(`LOCAL_BASE_URL must be a loopback address, so the prompt never leaves this machine (got "${cfg.local.baseUrl}")`);
+  }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
-  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live or MARKET=testnet");
+  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana)");
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
   }
+  // Each chain has its own markets: a NEAR market would trade NEAR accounts under a Solana sign-in.
+  if (cfg.chain === "solana" && (cfg.market === "live" || cfg.market === "testnet")) {
+    throw new Error(`CHAIN=solana takes MARKET=solana or MARKET=mock (got the NEAR market MARKET=${cfg.market})`);
+  }
+  if (cfg.chain === "near" && cfg.market === "solana") throw new Error("MARKET=solana needs CHAIN=solana");
+  if (cfg.market === "solana") {
+    if (!cfg.solana.vaultProgramId) throw new Error(`MARKET=solana needs SOLANA_VAULT_PROGRAM_ID on ${cfg.solana.cluster}`);
+    if (!isSolanaAddress(cfg.solana.vaultProgramId)) throw new Error("SOLANA_VAULT_PROGRAM_ID is not a Solana address");
+    if (cfg.solana.usdcMint && cfg.solana.cluster !== "localnet") throw new Error("SOLANA_USDC_MINT is for localnet only; the real USDC mint is fixed per cluster");
+    // Jupiter, the only swap venue, runs on mainnet only, so a real swap can't happen anywhere else.
+    if (cfg.executionEnabled && cfg.solana.cluster !== "mainnet-beta") {
+      throw new Error(`EXECUTION_ENABLED=1 needs SOLANA_CLUSTER=mainnet-beta: there is no swap venue on ${cfg.solana.cluster}`);
+    }
+  }
   cfg.nearRpcCheckUrls = rpcCheckUrls(env, cfg);
   return cfg;
+}
+
+/** Pyth's own hosts, which require an API key (Authorization: Bearer) since 2026-08-26. */
+export function hermesNeedsKey(url: string): boolean {
+  const host = new URL(url).hostname;
+  return host.endsWith("pyth.network") || host.endsWith("dourolabs.app");
 }

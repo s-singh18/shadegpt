@@ -29,12 +29,16 @@ import {
   open,
   seal,
   signNep413,
+  signSolanaMessage,
+  solanaAddress,
+  isSolanaAddress,
   toB64,
   verifyAgentKeyStatement,
+  verifyAgentSolanaDelegateStatement,
 } from "@shade/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppClient } from "../src/appClient";
-import { MockExecutor } from "../src/adapters/execution";
+import { type Executor, MockExecutor } from "../src/adapters/execution";
 import { MockMarket } from "../src/adapters/market";
 import { MockSignals } from "../src/adapters/signals";
 import { type ActivationOutcome, type Activator, MockActivator } from "../src/adapters/tradingAccount";
@@ -43,11 +47,13 @@ import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
 import { type DecisionModel, MockModel, blankAttestation } from "../src/llm/model";
-import { type Deps, type Outbox, tick } from "../src/loop";
+import { type Deps, type Outbox, STAND_DOWN_AFTER_BLOCKED, STAND_DOWN_AFTER_FAILED, tick, tradesOn } from "../src/loop";
 import { buildMessages } from "../src/llm/prompt";
 import { StrategyState } from "../src/state";
 
 const ACCOUNT = "alice.near";
+/** Past the balanced preset's 60-minute minimum gap between trades. */
+const GAP = 61 * 60_000;
 
 class FakeApp implements AppClient {
   strategies: WorkStrategy[] = [];
@@ -104,16 +110,23 @@ function deps(model: DecisionModel = new MockModel("swap")): Deps {
 }
 let report: Awaited<ReturnType<typeof buildReport>>;
 
-function addStrategy(levers: Partial<Levers> = {}, accountId = ACCOUNT): string {
+function addStrategy(levers: Partial<Levers> = {}, accountId = ACCOUNT, payloadAccountId = ACCOUNT): string {
   const id = crypto.randomUUID();
   const payload: StrategyPayload = {
     v: 1,
     strategyId: id,
-    accountId: ACCOUNT,
+    accountId: payloadAccountId,
     name: "dip buyer",
     thesis: "Buy SOL dips when sentiment is fearful; take profit at 15%.",
     // These tests exercise SOL specifically, unlike the real default which is testnet-only (USDC/NEAR).
-    levers: { ...defaultLevers("balanced"), reserveFloorUsdc: 1000, allowedAssets: [...ASSETS], ...levers },
+    // Autopilot needs Max trades: a non-binding one unless the test sets (or clears) it.
+    levers: {
+      ...defaultLevers("balanced"),
+      reserveFloorUsdc: 1000,
+      allowedAssets: [...ASSETS],
+      ...(levers.autonomy === "autopilot" && !("maxLifetimeTrades" in levers) ? { maxLifetimeTrades: 10_000 } : {}),
+      ...levers,
+    },
     receiptPubKey: toB64(user.publicKey),
     createdAt: clock,
   };
@@ -257,7 +270,7 @@ describe("tick", () => {
   it("remembers executed trades and shows them to the model, newest first", async () => {
     const id = addStrategy({ autonomy: "autopilot" });
     await tick(deps(fixed({ fromAsset: "USDC", toAsset: "SOL", amountUsd: 100 })));
-    clock += 90_000;
+    clock += GAP;
     let seen: StrategyState | null = null;
     const spy: DecisionModel = {
       decide: async (input) => {
@@ -295,6 +308,85 @@ describe("tick", () => {
   });
 });
 
+describe("solana chain", () => {
+  const solWallet = ed25519.utils.randomSecretKey();
+  const SOL_ACCOUNT = solanaAddress(ed25519.getPublicKey(solWallet));
+  const solDeps = (model?: DecisionModel): Deps => ({ ...deps(model), chain: "solana" });
+
+  async function proposeAndSign(sign: (message: string, nonce: Uint8Array) => { publicKey: string; signature: string }) {
+    const id = addStrategy({}, SOL_ACCOUNT, SOL_ACCOUNT);
+    await tick(solDeps());
+    const a = app.last.approvals[0]!;
+    const approval = open(user.secretKey, a.userEnvelope, aad.approval(a.id), ApprovalRequest);
+    const nonce = randomBytes(32);
+    const signed = sign(approvalMessage(a.id, approval.proposalHash), nonce);
+    app.approvals = [{ id: a.id, strategyId: id, accountId: SOL_ACCOUNT, status: "approved", agentEnvelope: a.agentEnvelope, signed: { ...signed, nonce: toB64(nonce) }, expiresAt: a.expiresAt }];
+    app.pending.delete(id);
+    clock += 60_000;
+    await tick(solDeps(new MockModel("hold")));
+    return a.id;
+  }
+
+  it("copilot: executes an approval the Solana wallet signed", async () => {
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: SOL_ACCOUNT,
+      signature: signSolanaMessage({ message, nonce, recipient: NEP413_RECIPIENT, address: SOL_ACCOUNT }, solWallet),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "executed" }]);
+    expect((await market.balances(SOL_ACCOUNT)).SOL).toBeGreaterThan(0);
+  });
+
+  it("copilot: refuses a NEP-413 signature on a Solana deployment", async () => {
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: nearPublicKey(ed25519.getPublicKey(solWallet)),
+      signature: signNep413({ message, nonce, recipient: NEP413_RECIPIENT }, solWallet),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "failed" }]);
+    expect((await market.balances(SOL_ACCOUNT)).SOL).toBe(0);
+  });
+
+  it("publishes the vault delegate key, signed by the enclave identity, only on Solana", async () => {
+    addStrategy({}, SOL_ACCOUNT, SOL_ACCOUNT);
+    await tick(solDeps(new MockModel("hold")));
+    const [stmt] = app.last.agentSolanaDelegates;
+    expect(stmt!.delegate).toBe(keys.solanaDelegateFor(SOL_ACCOUNT).publicKey);
+    expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
+    await tick(deps(new MockModel("hold")));
+    expect(app.last.agentSolanaDelegates).toEqual([]);
+  });
+
+  it("signs trades with the vault delegate key, never the NEAR agent key", async () => {
+    addStrategy({ autonomy: "autopilot" }, SOL_ACCOUNT, SOL_ACCOUNT);
+    const seen: string[] = [];
+    const executor = new MockExecutor(market);
+    const spy: Deps["executor"] = { execute: (a) => (seen.push(a.agentKey.publicKey), executor.execute(a)) };
+    await tick({ ...solDeps(), executor: spy });
+    expect(seen).toEqual([keys.solanaDelegateFor(SOL_ACCOUNT).publicKey]);
+  });
+
+  it("copilot: refuses a valid Solana signature from a different address", async () => {
+    const other = ed25519.utils.randomSecretKey();
+    const otherAddress = solanaAddress(ed25519.getPublicKey(other));
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: otherAddress,
+      signature: signSolanaMessage({ message, nonce, recipient: NEP413_RECIPIENT, address: otherAddress }, other),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "failed" }]);
+  });
+});
+
+describe("enclave keys", () => {
+  it("derives a distinct Solana delegate per account, as a base58 address", () => {
+    const a = keys.solanaDelegateFor("alice");
+    expect(isSolanaAddress(a.publicKey)).toBe(true);
+    expect(keys.solanaDelegateFor("alice").publicKey).toBe(a.publicKey);
+    expect(keys.solanaDelegateFor("bob").publicKey).not.toBe(a.publicKey);
+    // Never the same key as any NEAR role for the same account.
+    const raw = (k: { publicKey: string }) => k.publicKey.replace(/^ed25519:/, "");
+    for (const k of [keys.agentKeyFor("alice"), keys.tradingKeyFor("alice")]) expect(raw(k)).not.toBe(a.publicKey);
+  });
+});
+
 describe("memory", () => {
   const stateOf = (id: string) => openSym(keys.stateKey, app.strategies.find((s) => s.id === id)!.stateEnvelope!, aad.state(id), StrategyState);
   const allReceipts = () => app.batches.flatMap(receipts);
@@ -313,10 +405,11 @@ describe("memory", () => {
   });
 
   it("counts lifetime trades past the 20 kept in trades", async () => {
-    const id = addStrategy({ autonomy: "autopilot" });
+    // Aggressive: 24 trades a day, 15 minutes apart, so 22 fit in one day.
+    const id = addStrategy({ autonomy: "autopilot", riskPreset: "aggressive" });
     for (let i = 0; i < 22; i++) {
       await tick(deps(fixed({ amountUsd: 10 })));
-      clock += 1000;
+      clock += 16 * 60_000;
     }
     const st = stateOf(id);
     expect(st.trades).toHaveLength(20);
@@ -376,10 +469,13 @@ describe("memory", () => {
     const id = addStrategy({ autonomy: "autopilot" });
     await tick(deps(fixed({ amountUsd: 10 })));
     const old = app.strategies.find((s) => s.id === id)!.stateEnvelope;
+    clock += GAP;
     await tick(deps(fixed({ amountUsd: 10 })));
+    clock += GAP;
     await tick(deps(fixed({ amountUsd: 10 })));
     uploadDigest(id); // lastSeq 3, 3 trades
     app.strategies.find((s) => s.id === id)!.stateEnvelope = old; // the app serves seq 1
+    clock += GAP;
 
     const sum = await tick(deps(fixed({ amountUsd: 10 })));
     expect(sum.staleState).toBe(1);
@@ -389,6 +485,7 @@ describe("memory", () => {
     expect(st.lifetimeTrades).toBe(3);
 
     uploadDigest(id); // the browser catches up; the next tick trades normally
+    clock += GAP;
     const sum2 = await tick(deps(fixed({ amountUsd: 10 })));
     expect(sum2.staleState).toBe(0);
     expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
@@ -419,7 +516,7 @@ describe("memory", () => {
     expect(app.strategies[0]!.stateEnvelope).toBeNull();
 
     app.postResults = post;
-    clock += 1000;
+    clock += GAP;
     await tick({ ...deps(fixed({ amountUsd: 10 })), outbox });
     expect(outbox.pending).toBeNull();
     expect(receipts(app.last).map((r) => r.stateSeq)).toEqual([1, 2]);
@@ -628,7 +725,7 @@ describe("standing down", () => {
   it("pauses as complete at maxLifetimeTrades, and again on resume until the limit is raised", async () => {
     const id = addStrategy({ autonomy: "autopilot", maxLifetimeTrades: 2 });
     await tick(deps(fixed({ amountUsd: 10 })));
-    clock += 1000;
+    clock += GAP;
     await tick(deps(fixed({ amountUsd: 10 })));
     expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated", "paused_complete"]);
     expect(stateOf(id)).toMatchObject({ pausedReason: "complete", lifetimeTrades: 2 });
@@ -698,5 +795,127 @@ describe("prompt", () => {
     const [system] = buildMessages(input());
     expect(system!.content).toContain("suggestPause");
     expect(system!.content).toMatch(/cannot terminate the strategy, change its limits, or clear its memory/);
+  });
+});
+
+describe("trade frequency", () => {
+  const stateOf = (id: string) => openSym(keys.stateKey, app.strategies.find((s) => s.id === id)!.stateEnvelope!, aad.state(id), StrategyState);
+  const resume = (id: string) => (app.strategies.find((s) => s.id === id)!.status = "active");
+  const all = () => app.batches.flatMap(receipts);
+  const tooBig = fixed({ amountUsd: 900 }); // over the $500 Autopilot hard cap: always blocked
+  const executorReturning = (status: "simulated" | "failed"): Executor => ({
+    execute: async () => ({ status, intentHash: null, settled: false, note: null }),
+  });
+
+  // The testnet run that proposed the same swap 91 times: a model that wants to trade on every
+  // evaluation, a 15-minute interval, no levers touched (balanced preset).
+  it("caps a model that proposes the same swap every evaluation: 10 a day, an hour apart, then stands down", async () => {
+    // One UTC day from midnight. Refusals back the interval off, so the stand-down comes hours
+    // after the last trade; it must still land before the next day's cap opens.
+    clock = Date.parse("2026-12-03T00:00:00Z");
+    const id = addStrategy({ autonomy: "autopilot" });
+    const interval = 15 * 60_000;
+    while (clock < Date.parse("2026-12-04T00:00:00Z") && app.strategies[0]!.status === "active") {
+      await tick({ ...deps(fixed({ amountUsd: 10 })), evalOverrideMs: interval });
+      clock += interval;
+    }
+    const trades = all().filter((r) => r.status === "simulated");
+    expect(trades).toHaveLength(10);
+    for (let i = 1; i < trades.length; i++) expect(trades[i]!.at - trades[i - 1]!.at).toBeGreaterThanOrEqual(60 * 60_000);
+    const blocked = all().filter((r) => r.status === "blocked");
+    expect(new Set(blocked.flatMap((r) => r.guardrail!.violations.map((v) => v.rule)))).toEqual(new Set(["trade_spacing", "daily_trade_limit"]));
+    expect(all().at(-1)!.status).toBe("paused_blocked");
+    expect(stateOf(id)).toMatchObject({ pausedReason: "blocked", tradesToday: 10, lifetimeTrades: 10 });
+  });
+
+  it("resets the daily count on the next UTC day", async () => {
+    const id = addStrategy({ autonomy: "autopilot", maxTradesPerDay: 2 });
+    for (let i = 0; i < 3; i++) {
+      await tick(deps(fixed({ amountUsd: 10 })));
+      clock += GAP;
+    }
+    expect(all().map((r) => r.status)).toEqual(["simulated", "simulated", "blocked"]);
+    expect(all()[2]!.guardrail!.violations.map((v) => v.rule)).toEqual(["daily_trade_limit"]);
+    clock = Date.parse("2026-12-04T00:05:00Z");
+    await tick(deps(fixed({ amountUsd: 10 })));
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
+    expect(stateOf(id)).toMatchObject({ tradesToday: 1, tradesDay: "2026-12-04", lifetimeTrades: 3 });
+  });
+
+  it("carries today's count and the last trade over from a checkpoint sealed before the counters existed", async () => {
+    const id = addStrategy({ autonomy: "autopilot" });
+    const t = (at: number) => ({ at, fromAsset: "USDC", toAsset: "SOL", amountUsd: 10 });
+    const legacy = { v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {}, lifetimeTrades: 3, trades: [t(clock - 86_400_000), t(clock - 2 * GAP), t(clock - 60_000)] };
+    expect(tradesOn(StrategyState.parse(legacy), "2026-12-03")).toBe(2);
+    app.strategies.find((s) => s.id === id)!.stateEnvelope = sealSym(keys.stateKey, aad.state(id), legacy);
+    await tick(deps(fixed({ amountUsd: 10 })));
+    // The last kept trade was a minute ago: inside the gap.
+    expect(receipts(app.last)[0]!.guardrail!.violations.map((v) => v.rule)).toEqual(["trade_spacing"]);
+    clock += GAP;
+    await tick(deps(fixed({ amountUsd: 10 })));
+    expect(stateOf(id)).toMatchObject({ tradesToday: 3, tradesDay: "2026-12-03", lifetimeTrades: 4 });
+  });
+
+  it("counts a simulated trade that moved no balances (EXECUTION_ENABLED=0) toward the limits", async () => {
+    const id = addStrategy({ autonomy: "autopilot", maxLifetimeTrades: 1 });
+    const before = await market.balances(ACCOUNT);
+    await tick({ ...deps(fixed({ amountUsd: 10 })), executor: executorReturning("simulated") });
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated", "paused_complete"]);
+    expect(receipts(app.last)[0]!.tradeRecorded).toBe(true);
+    expect(stateOf(id)).toMatchObject({ lifetimeTrades: 1, tradesToday: 1, positions: {} });
+    expect(await market.balances(ACCOUNT)).toEqual(before);
+  });
+
+  it(`stands down after ${STAND_DOWN_AFTER_BLOCKED} guardrail refusals in a row; holds between them neither add nor reset`, async () => {
+    const id = addStrategy({ autonomy: "autopilot", maxTradeUsd: 1000 });
+    let n = 0;
+    const blockThenHold: DecisionModel = { decide: (input) => (n++ % 2 ? new MockModel("hold").decide(input) : tooBig.decide(input)) };
+    for (let i = 0; i < 2 * STAND_DOWN_AFTER_BLOCKED - 1; i++) await tick(deps(blockThenHold));
+    expect(all().filter((r) => r.status === "hold")).toHaveLength(STAND_DOWN_AFTER_BLOCKED - 1);
+    expect(stateOf(id).consecutiveBlocked).toBe(STAND_DOWN_AFTER_BLOCKED);
+    // The tenth refusal landed on the last tick: it carries the stand-down receipt.
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["blocked", "paused_blocked"]);
+    expect(receipts(app.last)[1]!.note).toMatch(/autopilot_cap/);
+
+    expect(app.last.strategyStatus).toEqual([{ id, status: "paused" }]);
+    resume(id);
+    await tick(deps(tooBig));
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["blocked"]);
+    expect(stateOf(id)).toMatchObject({ pausedReason: null, consecutiveBlocked: 1 });
+  });
+
+  it(`stands down after ${STAND_DOWN_AFTER_FAILED} failed executions in a row`, async () => {
+    const id = addStrategy({ autonomy: "autopilot" });
+    for (let i = 0; i < STAND_DOWN_AFTER_FAILED; i++) {
+      await tick({ ...deps(fixed({ amountUsd: 10 })), executor: executorReturning("failed") });
+      clock += GAP;
+    }
+    expect(all().map((r) => r.status)).toEqual(["failed", "failed", "failed", "paused_failing"]);
+    expect(stateOf(id)).toMatchObject({ pausedReason: "failing", consecutiveFailed: STAND_DOWN_AFTER_FAILED, lifetimeTrades: 0 });
+  });
+
+  it("pauses an Autopilot strategy sealed without Max trades before the model runs", async () => {
+    const id = addStrategy({ autonomy: "autopilot", maxLifetimeTrades: undefined });
+    let called = false;
+    await tick(deps({ decide: async (input) => ((called = true), fixed({}).decide(input)) }));
+    expect(called).toBe(false);
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["paused_blocked"]);
+    expect(receipts(app.last)[0]!.note).toMatch(/requires Max trades/);
+    expect(stateOf(id).pausedReason).toBe("blocked");
+  });
+
+  it("shows the frequency limits to the model only when the strategy sets them", () => {
+    const state = StrategyState.parse({ v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {}, tradesToday: 2, tradesDay: new Date(clock).toISOString().slice(0, 10) });
+    const base = { thesis: "x", balances: { USDC: 10, NEAR: 0, ETH: 0, SOL: 0 }, prices: { USDC: 1, NEAR: 2, ETH: 0, SOL: 0 }, signals: [], state, now: clock };
+    const ctxOf = (content: string) => JSON.parse(content.split("<market_context>\n")[1]!.split("\n</market_context>")[0]!);
+    const unset = ctxOf(buildMessages({ ...base, levers: defaultLevers("balanced") })[1]!.content);
+    expect(unset.limits.max_trades_per_day).toBeUndefined();
+    expect(unset.short_term.trades_today).toBeUndefined();
+    const set = ctxOf(buildMessages({ ...base, levers: { ...defaultLevers("balanced"), maxTradesPerDay: 4 } })[1]!.content);
+    expect(set.limits).toMatchObject({ max_trades_per_day: 4, min_minutes_between_trades: 60 });
+    expect(set.short_term.trades_today).toBe(2);
+    // The count the daily cap is checked against: yesterday's trades don't carry past midnight.
+    const tomorrow = ctxOf(buildMessages({ ...base, now: clock + 86_400_000, levers: { ...defaultLevers("balanced"), maxTradesPerDay: 4 } })[1]!.content);
+    expect(tomorrow.short_term.trades_today).toBe(0);
   });
 });

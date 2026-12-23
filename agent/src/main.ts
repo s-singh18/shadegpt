@@ -1,30 +1,15 @@
 // Shade Agent entry point. Boot: config → keys (from the TEE) → attestation report → loop.
 // The only listening port is a health check. All other traffic is outbound.
 import http from "node:http";
-import path from "node:path";
-import { type AttestationReport, testnetReceivers } from "@shade/shared";
+import type { AttestationReport } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
-import { LiveExecutor, MockExecutor, type Executor } from "./adapters/execution";
-import { LiveMarket, type Market, MockMarket } from "./adapters/market";
-import { RecoveryCheck, RefTestnetExecutor, RefTestnetMarket } from "./adapters/refTestnet";
-import { TxSigner } from "./adapters/nearTx";
-import { type Activator, MockActivator, TradingAccountActivator, tradingAccountResolver } from "./adapters/tradingAccount";
-import { MockWithdrawer, TradingAccountWithdrawer, type Withdrawer } from "./adapters/withdraw";
-import { hasAccessKey } from "./adapters/near";
 import { LiveSignals, MockSignals } from "./adapters/signals";
+import { createChainBackend } from "./chains";
 import { readConfig } from "./config";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
-import { type DecisionModel, MockModel } from "./llm/model";
-import { NearAiModel } from "./llm/nearai";
-import { PhalaModel } from "./llm/phala";
+import { createDecisionModel } from "./llm/engine";
 import { tick } from "./loop";
-
-function decisionModel(cfg: ReturnType<typeof readConfig>): DecisionModel {
-  if (cfg.engine === "phala") return new PhalaModel(cfg);
-  if (cfg.engine === "nearai") return new NearAiModel(cfg);
-  return new MockModel(cfg.mockLlm);
-}
 
 const log = (msg: string) => console.log(`[agent ${new Date().toISOString()}] ${msg}`);
 
@@ -36,47 +21,26 @@ async function main(): Promise<void> {
   if (cfg.engine === "phala" && cfg.production && cfg.phala.composeHashes.length === 0) {
     log("warning: PHALA_COMPOSE_HASHES is empty, so any attested Phala gateway compose is accepted");
   }
-  log(`engine=${cfg.engine} market=${cfg.market} signals=${cfg.signals} execution=${cfg.executionEnabled ? "LIVE" : "off"}`);
+  log(`chain=${cfg.chain} engine=${cfg.engine} market=${cfg.market} signals=${cfg.signals} execution=${cfg.executionEnabled ? "LIVE" : "off"}`);
 
-  let market: Market;
-  let executor: Executor;
-  let activator: Activator = new MockActivator();
-  let withdrawer: Withdrawer = new MockWithdrawer();
-  if (cfg.market === "mock") {
-    const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger.json"));
-    market = m;
-    executor = new MockExecutor(m);
-  } else if (cfg.market === "testnet") {
-    // NEAR Intents is not on testnet, so trade Rhea Finance directly, signing as each user's
-    // funded trading account: the implicit account of the enclave's per-user trading key. One
-    // signer for the executor and the activator, so the two never race on that key's nonce.
-    const resolve = tradingAccountResolver((a) => keys.tradingKeyFor(a));
-    const signer = new TxSigner(cfg.nearRpcUrl);
-    const recovery = new RecoveryCheck(cfg);
-    market = new RefTestnetMarket(cfg, resolve, recovery);
-    executor = new RefTestnetExecutor(cfg, market, resolve, signer, recovery);
-    activator = new TradingAccountActivator(cfg, resolve, signer);
-    withdrawer = new TradingAccountWithdrawer(cfg, resolve, signer);
-    log(`testnet: rhea=${cfg.refContract} pool=${cfg.refPoolId} rpc=${cfg.nearRpcUrl}`);
-  } else {
-    market = new LiveMarket(cfg);
-    executor = new LiveExecutor(cfg, market);
-  }
+  const backend = createChainBackend(cfg, keys);
+  log(`chain=${backend.describe}`);
 
   const deps = {
     keys,
     report: () => report,
     app: new HttpAppClient(cfg),
-    market,
-    executor,
-    model: decisionModel(cfg),
+    chain: backend.chain,
+    market: backend.market,
+    executor: backend.executor,
+    model: createDecisionModel(cfg),
     signals: cfg.signals === "live" ? new LiveSignals() : new MockSignals(),
     now: Date.now,
     evalOverrideMs: cfg.evalOverrideMs,
-    hasAccessKey: cfg.accountKeyCheck === "rpc" ? (a: string, k: string) => hasAccessKey(cfg.nearRpcUrl, a, k) : null,
-    testnetReceivers: cfg.market === "testnet" ? testnetReceivers(cfg.refContract) : null,
-    activator,
-    withdrawer,
+    hasAccessKey: backend.hasAccessKey,
+    testnetReceivers: backend.testnetReceivers,
+    activator: backend.activator,
+    withdrawer: backend.withdrawer,
     log,
     outbox: { pending: null },
   };

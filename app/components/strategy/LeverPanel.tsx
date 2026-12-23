@@ -1,7 +1,18 @@
 "use client";
 // The hard levers. Every control is bounded by the risk preset's ceilings, and the same Levers
 // schema validates them here and again inside the enclave.
-import { ASSETS, AUTOPILOT_HARD_CAP_USD, type Asset, type Levers, RISK_PRESETS, type RiskPreset, applyPreset, effectiveMaxTradeUsd } from "@shade/shared";
+import {
+  ASSETS,
+  AUTOPILOT_DEFAULT_MAX_TRADES,
+  AUTOPILOT_HARD_CAP_USD,
+  type Asset,
+  type Levers,
+  RISK_PRESETS,
+  type RiskPreset,
+  applyPreset,
+  effectiveMaxTradeUsd,
+  sealViolations,
+} from "@shade/shared";
 import type { ReactNode } from "react";
 import { Pill, cx, usd } from "../ui";
 
@@ -70,7 +81,11 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
           <Segmented
             label="Autonomy"
             value={levers.autonomy}
-            onChange={(v) => set("autonomy", v)}
+            // Max trades is required on Autopilot and has no meaning on Copilot (you sign every
+            // trade), so switching prefills it or clears it: a hidden limit never applies.
+            onChange={(v) =>
+              onChange({ ...levers, autonomy: v, maxLifetimeTrades: v === "autopilot" ? (levers.maxLifetimeTrades ?? AUTOPILOT_DEFAULT_MAX_TRADES) : undefined })
+            }
             options={[
               { value: "copilot", label: "Copilot" },
               { value: "autopilot", label: "Autopilot" },
@@ -79,6 +94,37 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
           {levers.autonomy === "autopilot" && <Pill tone="warn">Hard cap {usd(AUTOPILOT_HARD_CAP_USD)} per trade</Pill>}
         </div>
       </Row>
+
+      {levers.autonomy === "autopilot" && (
+        <Row
+          label="Max trades"
+          hint="Required on Autopilot. The most trades this agent may ever execute, enforced before signing. When it gets there, it pauses as complete; to trade again, raise the limit and resume."
+        >
+          <label className="inline-flex items-center gap-2">
+            <input
+              type="number"
+              aria-label="Max lifetime trades"
+              aria-required="true"
+              aria-invalid={levers.maxLifetimeTrades === undefined}
+              className="w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
+              value={levers.maxLifetimeTrades ?? ""}
+              min={1}
+              step={1}
+              placeholder="Required"
+              onChange={(e) => {
+                const n = Math.floor(Number(e.target.value));
+                set("maxLifetimeTrades", e.target.value === "" || !(n >= 1) ? undefined : Math.min(n, 10_000));
+              }}
+            />
+            <span className="text-sm text-dim">trades</span>
+          </label>
+          {sealViolations(levers).map((v) => (
+            <p key={v} className="mt-1 text-xs text-warn">
+              {v}.
+            </p>
+          ))}
+        </Row>
+      )}
 
       <Row label="Risk preset" hint="Sets the ceilings. You can tighten any lever below them, never loosen past them.">
         <Segmented<RiskPreset>
@@ -227,6 +273,32 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
         </select>
       </Row>
 
+      <Row label="Trades per day" hint={`Hard limit per UTC day, enforced before signing, stop-loss and take-profit included. Ceiling ${c.maxTradesPerDay}.`}>
+        <NumberInput
+          label="Max trades per day"
+          value={levers.maxTradesPerDay ?? c.maxTradesPerDay}
+          min={1}
+          step={1}
+          suffix="trades a day"
+          // Stored as typed; a value past the ceiling is flagged before sealing, never silently changed.
+          onChange={(v) => set("maxTradesPerDay", Math.min(1000, Math.max(1, Math.floor(v))))}
+        />
+      </Row>
+
+      <Row
+        label="Min gap between trades"
+        hint={`After a trade, the agent can't trade again until this much time has passed. Stop-loss and take-profit are exempt. At least ${c.minTradeGapMin} min.`}
+      >
+        <NumberInput
+          label="Minimum minutes between trades"
+          value={levers.minTradeGapMin ?? c.minTradeGapMin}
+          min={c.minTradeGapMin}
+          step={5}
+          suffix="minutes"
+          onChange={(v) => set("minTradeGapMin", Math.min(7 * 24 * 60, Math.max(0, Math.floor(v))))}
+        />
+      </Row>
+
       <Row
         label="Stand down after"
         hint="Counts the agent's model calls, not time. Holding is normal, so most calls end in hold. After this many calls in a row that hold, the agent pauses, so a finished or stuck thesis stops paying for new calls. A trade resets the count. Evaluations it skips make no call and don't count. You resume it."
@@ -246,24 +318,6 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
         </p>
       </Row>
 
-      <Row label="Max trades" hint="Hard limit, enforced before signing. When the agent reaches it, it pauses as complete. Leave empty for no limit.">
-        <label className="inline-flex items-center gap-2">
-          <input
-            type="number"
-            aria-label="Max lifetime trades"
-            className="w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm"
-            value={levers.maxLifetimeTrades ?? ""}
-            min={1}
-            step={1}
-            placeholder="No limit"
-            onChange={(e) => {
-              const n = Math.floor(Number(e.target.value));
-              set("maxLifetimeTrades", e.target.value === "" || !(n >= 1) ? undefined : Math.min(n, 10_000));
-            }}
-          />
-          <span className="text-sm text-dim">trades</span>
-        </label>
-      </Row>
     </div>
   );
 }

@@ -26,6 +26,7 @@ export function Card({
   id,
   collapsible,
   defaultOpen = true,
+  peek,
 }: {
   title?: ReactNode;
   /** Small inline extra beside the title, such as an InfoTip. Clicks on it don't toggle a collapsible card. */
@@ -37,6 +38,8 @@ export function Card({
   id?: string;
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** A compact live summary shown in the header, open or closed. */
+  peek?: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const expanded = !collapsible || open;
@@ -82,6 +85,7 @@ export function Card({
                   {titleAside}
                 </div>
               )}
+              {peek && <div className="ml-auto flex min-w-0 items-center gap-3 pl-2">{peek}</div>}
             </div>
           )}
           {action && (
@@ -96,8 +100,36 @@ export function Card({
   );
 }
 
+/** A small spinning ring in the current text colour. Static under reduced motion. */
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" fill="none" className={cx("inline-block size-[1em] shrink-0 motion-safe:animate-spin", className)}>
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** What a view shows while its data loads. */
+export function Loading({ label = "Loading…", className }: { label?: string; className?: string }) {
+  return (
+    <p role="status" className={cx("flex items-center gap-2 text-dim", className)}>
+      <Spinner />
+      {label}
+    </p>
+  );
+}
+
 type Variant = "primary" | "ghost" | "danger" | "good";
-export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+/** `loading` shows a spinner before the label, disables the button and marks it aria-busy. */
+export function Button({
+  variant = "primary",
+  className,
+  loading = false,
+  disabled,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
   const styles: Record<Variant, string> = {
     primary: "bg-linear-to-b from-[#ffb347] to-accent text-ink pixel-shadow hover:brightness-110",
     ghost: "border border-line-bright text-text hover:border-accent/60 hover:bg-panel-2 hover:text-accent",
@@ -107,12 +139,19 @@ export function Button({ variant = "primary", className, ...rest }: ButtonHTMLAt
   return (
     <button
       {...rest}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cx(
         "whitespace-nowrap rounded-sm px-3.5 py-2 text-sm font-semibold uppercase tracking-wide transition active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-40 disabled:active:translate-none",
+        // A loading button is disabled but should still read as the one doing the work.
+        loading && "inline-flex items-center justify-center gap-2 disabled:cursor-progress disabled:opacity-80",
         styles[variant],
         className,
       )}
-    />
+    >
+      {loading && <Spinner />}
+      {children}
+    </button>
   );
 }
 
@@ -131,15 +170,58 @@ export function Pill({ tone = "dim", children }: { tone?: Tone; children: ReactN
   return <span className={cx("inline-flex items-center gap-1 whitespace-nowrap rounded-sm border px-2 py-0.5 font-mono text-xs font-medium uppercase tracking-wide", tones[tone])}>{children}</span>;
 }
 
+const DOT: Record<Tone, string> = {
+  dim: "bg-faint text-faint",
+  good: "bg-good text-good",
+  bad: "bg-bad text-bad",
+  warn: "bg-warn text-warn",
+  accent: "bg-accent text-accent",
+  coin: "bg-coin text-coin",
+};
+
+/**
+ * A glowing status light. `live` adds a ping ring; `flashKey` replays a one-shot flare whenever it
+ * changes, so a new update is visible at a glance.
+ */
+export function Beacon({ tone = "good", live = true, flashKey, label }: { tone?: Tone; live?: boolean; flashKey?: string; label: string }) {
+  return (
+    <span role="img" aria-label={label} title={label} className="relative inline-flex size-2.5 shrink-0">
+      {live && <span aria-hidden className={cx("absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping", DOT[tone])} />}
+      <span key={flashKey} aria-hidden className={cx("beacon-flash relative inline-flex size-2.5 rounded-full shadow-[0_0_8px_currentColor]", DOT[tone])} />
+    </span>
+  );
+}
+
+/** A strip of the most recent events, oldest first, one glowing tick per event. The newest flares in. */
+export function Heartbeat({ ticks, label }: { ticks: { id: string; tone: Tone }[]; label: string }) {
+  return (
+    <span role="img" aria-label={label} title={label} className="hidden items-end gap-[3px] sm:inline-flex">
+      {ticks.map((t, i) => (
+        <span
+          key={t.id}
+          aria-hidden
+          className={cx(
+            "inline-block w-[3px] rounded-[1px] shadow-[0_0_6px_currentColor]",
+            t.tone === "dim" ? "h-2 opacity-50" : "h-3.5",
+            i === ticks.length - 1 && "tick-in",
+            DOT[t.tone],
+          )}
+        />
+      ))}
+    </span>
+  );
+}
+
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {
   return <span className={cx("font-mono text-xs break-all", className)}>{children}</span>;
 }
 
 /**
- * A "?" button that reveals explanatory text on hover, focus or tap. The panel spans the nearest
+ * A "?" button that reveals explanatory text on hover, focus or tap. It opens above by default, so
+ * the content it explains stays visible beside it. The panel spans the nearest
  * `relative` ancestor, not the button, so it can't be clipped at the edge of a drawer.
  */
-export function InfoTip({ label, side = "bottom", children }: { label: string; side?: "top" | "bottom"; children: ReactNode }) {
+export function InfoTip({ label, side = "top", children }: { label: string; side?: "top" | "bottom"; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

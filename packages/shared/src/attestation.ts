@@ -270,3 +270,36 @@ export function verifyAgentTradingKeyStatement(stmt: AgentTradingKeyStatement, i
     return false;
   }
 }
+
+/**
+ * Solana: the enclave's delegate key for one account's vault (`solanaDelegateFor` in the agent).
+ * The owner names this address as their vault's delegate, so the browser must only offer it when
+ * the statement verifies against an attested identity key (see acceptSolanaDelegate in the app),
+ * or our own server could name a key of its own and trade the vault within its caps.
+ */
+export const AgentSolanaDelegateStatement = z.object({
+  accountId: z.string(),
+  /** base58 address of the delegate's ed25519 key. */
+  delegate: z.string(),
+  signature: z.string(),
+});
+export type AgentSolanaDelegateStatement = z.infer<typeof AgentSolanaDelegateStatement>;
+
+export function agentSolanaDelegateMessage(accountId: string, delegate: string): Uint8Array {
+  return utf8ToBytes(`shade-agent-solana-delegate:v1:${accountId}:${delegate}`);
+}
+
+export function signAgentSolanaDelegateStatement(identitySecret: Uint8Array, accountId: string, delegate: string): AgentSolanaDelegateStatement {
+  return { accountId, delegate, signature: toB64(ed25519.sign(agentSolanaDelegateMessage(accountId, delegate), identitySecret)) };
+}
+
+/** The owner must be the one expected, the delegate a 32-byte key, and the identity key the signer. */
+export function verifyAgentSolanaDelegateStatement(stmt: AgentSolanaDelegateStatement, identityPubB64: string, accountId: string): boolean {
+  if (stmt.accountId !== accountId) return false;
+  try {
+    if (base58.decode(stmt.delegate).length !== 32) return false;
+    return ed25519.verify(fromB64(stmt.signature), agentSolanaDelegateMessage(stmt.accountId, stmt.delegate), fromB64(identityPubB64));
+  } catch {
+    return false;
+  }
+}
