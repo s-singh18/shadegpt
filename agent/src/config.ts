@@ -1,6 +1,6 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
-import { TESTNET_REF_POOL_ID } from "@shade/shared";
+import { CHAINS, type Chain, SOLANA_CLUSTERS, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress } from "@shade/shared";
 
 /** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | null;
@@ -8,6 +8,27 @@ const REASONING_EFFORTS = ["minimal", "low", "medium", "high"] as const;
 
 export interface AgentConfig {
   production: boolean;
+  /**
+   * The chain this deployment trades on: it decides how wallet signatures are checked and which
+   * market, executor and account model the agent uses. One chain per deployment, never per request.
+   * Solana is the default since 2026-12-23. CHAIN=near is deprecated: it still runs the NEAR testnet
+   * backend (chains/near.ts), but the app no longer offers NEAR wallets.
+   */
+  chain: Chain;
+  solana: {
+    rpcUrl: string;
+    cluster: SolanaCluster;
+    /** The shade_vault program (solana/). Defaults to the localnet build's id on localnet; null elsewhere until deployed. */
+    vaultProgramId: string | null;
+    /** Localnet only: a USDC-like mint a developer created, since real USDC doesn't exist there. */
+    usdcMint: string | null;
+    /** Jupiter's API, for quotes and swap instructions (mainnet only). */
+    jupiterUrl: string;
+    /** Pyth Hermes, for prices. */
+    hermesUrl: string;
+    /** Pyth's hosted Hermes needs a key since the Pyth Core upgrade (2026-08-26); a self-hosted one may not. Without either, prices come from Jupiter. */
+    pythApiKey: string | null;
+  };
   appUrl: string;
   internalToken: string;
   tickMs: number;
@@ -65,7 +86,8 @@ export interface AgentConfig {
     maxTokens: number;
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
-  market: "mock" | "live" | "testnet";
+  /** mock: in-memory ledger. live / testnet: NEAR (deprecated). solana: the user's on-chain vault. */
+  market: "mock" | "live" | "testnet" | "solana";
   oneClick: { baseUrl: string; jwt: string | null };
   nearRpcUrl: string;
   /**
@@ -172,6 +194,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   const production = env.NODE_ENV === "production";
   const cfg: AgentConfig = {
     production,
+    chain: oneOf(env, "CHAIN", CHAINS, "solana"),
+    solana: {
+      rpcUrl: env.SOLANA_RPC_URL || "https://api.devnet.solana.com",
+      cluster: oneOf(env, "SOLANA_CLUSTER", SOLANA_CLUSTERS, "devnet"),
+      vaultProgramId: env.SOLANA_VAULT_PROGRAM_ID || defaultVaultProgramId(env.SOLANA_CLUSTER || "devnet"),
+      usdcMint: env.SOLANA_USDC_MINT || null,
+      jupiterUrl: (env.JUPITER_URL || "https://api.jup.ag").replace(/\/$/, ""),
+      hermesUrl: (env.PYTH_HERMES_URL || "https://hermes.pyth.network").replace(/\/$/, ""),
+      pythApiKey: env.PYTH_API_KEY || null,
+    },
     appUrl: (env.APP_INTERNAL_URL || "http://localhost:3000").replace(/\/$/, ""),
     internalToken: env.INTERNAL_TOKEN || (production ? "" : "dev-internal-token"),
     tickMs: num(env, "TICK_SECONDS", 60) * 1000,
@@ -224,7 +256,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       maxTokens: num(env, "LOCAL_MAX_TOKENS", 1500),
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
-    market: oneOf(env, "MARKET", ["mock", "live", "testnet"] as const, "mock"),
+    market: oneOf(env, "MARKET", ["mock", "live", "testnet", "solana"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
     nearRpcUrl: env.NEAR_RPC_URL || "https://rpc.mainnet.near.org",
     nearRpcCheckUrls: [],
@@ -260,10 +292,30 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
-  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs MARKET=live or MARKET=testnet");
+  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana)");
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
   }
+  // Each chain has its own markets: a NEAR market would trade NEAR accounts under a Solana sign-in.
+  if (cfg.chain === "solana" && (cfg.market === "live" || cfg.market === "testnet")) {
+    throw new Error(`CHAIN=solana takes MARKET=solana or MARKET=mock (got the NEAR market MARKET=${cfg.market})`);
+  }
+  if (cfg.chain === "near" && cfg.market === "solana") throw new Error("MARKET=solana needs CHAIN=solana");
+  if (cfg.market === "solana") {
+    if (!cfg.solana.vaultProgramId) throw new Error(`MARKET=solana needs SOLANA_VAULT_PROGRAM_ID on ${cfg.solana.cluster}`);
+    if (!isSolanaAddress(cfg.solana.vaultProgramId)) throw new Error("SOLANA_VAULT_PROGRAM_ID is not a Solana address");
+    if (cfg.solana.usdcMint && cfg.solana.cluster !== "localnet") throw new Error("SOLANA_USDC_MINT is for localnet only; the real USDC mint is fixed per cluster");
+    // Jupiter, the only swap venue, runs on mainnet only, so a real swap can't happen anywhere else.
+    if (cfg.executionEnabled && cfg.solana.cluster !== "mainnet-beta") {
+      throw new Error(`EXECUTION_ENABLED=1 needs SOLANA_CLUSTER=mainnet-beta: there is no swap venue on ${cfg.solana.cluster}`);
+    }
+  }
   cfg.nearRpcCheckUrls = rpcCheckUrls(env, cfg);
   return cfg;
+}
+
+/** Pyth's own hosts, which require an API key (Authorization: Bearer) since 2026-08-26. */
+export function hermesNeedsKey(url: string): boolean {
+  const host = new URL(url).hostname;
+  return host.endsWith("pyth.network") || host.endsWith("dourolabs.app");
 }

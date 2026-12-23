@@ -29,8 +29,12 @@ import {
   open,
   seal,
   signNep413,
+  signSolanaMessage,
+  solanaAddress,
+  isSolanaAddress,
   toB64,
   verifyAgentKeyStatement,
+  verifyAgentSolanaDelegateStatement,
 } from "@shade/shared";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppClient } from "../src/appClient";
@@ -106,12 +110,12 @@ function deps(model: DecisionModel = new MockModel("swap")): Deps {
 }
 let report: Awaited<ReturnType<typeof buildReport>>;
 
-function addStrategy(levers: Partial<Levers> = {}, accountId = ACCOUNT): string {
+function addStrategy(levers: Partial<Levers> = {}, accountId = ACCOUNT, payloadAccountId = ACCOUNT): string {
   const id = crypto.randomUUID();
   const payload: StrategyPayload = {
     v: 1,
     strategyId: id,
-    accountId: ACCOUNT,
+    accountId: payloadAccountId,
     name: "dip buyer",
     thesis: "Buy SOL dips when sentiment is fearful; take profit at 15%.",
     // These tests exercise SOL specifically, unlike the real default which is testnet-only (USDC/NEAR).
@@ -301,6 +305,85 @@ describe("tick", () => {
     const s = await tick(deps());
     expect(s.unreadable).toBe(0);
     expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
+  });
+});
+
+describe("solana chain", () => {
+  const solWallet = ed25519.utils.randomSecretKey();
+  const SOL_ACCOUNT = solanaAddress(ed25519.getPublicKey(solWallet));
+  const solDeps = (model?: DecisionModel): Deps => ({ ...deps(model), chain: "solana" });
+
+  async function proposeAndSign(sign: (message: string, nonce: Uint8Array) => { publicKey: string; signature: string }) {
+    const id = addStrategy({}, SOL_ACCOUNT, SOL_ACCOUNT);
+    await tick(solDeps());
+    const a = app.last.approvals[0]!;
+    const approval = open(user.secretKey, a.userEnvelope, aad.approval(a.id), ApprovalRequest);
+    const nonce = randomBytes(32);
+    const signed = sign(approvalMessage(a.id, approval.proposalHash), nonce);
+    app.approvals = [{ id: a.id, strategyId: id, accountId: SOL_ACCOUNT, status: "approved", agentEnvelope: a.agentEnvelope, signed: { ...signed, nonce: toB64(nonce) }, expiresAt: a.expiresAt }];
+    app.pending.delete(id);
+    clock += 60_000;
+    await tick(solDeps(new MockModel("hold")));
+    return a.id;
+  }
+
+  it("copilot: executes an approval the Solana wallet signed", async () => {
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: SOL_ACCOUNT,
+      signature: signSolanaMessage({ message, nonce, recipient: NEP413_RECIPIENT, address: SOL_ACCOUNT }, solWallet),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "executed" }]);
+    expect((await market.balances(SOL_ACCOUNT)).SOL).toBeGreaterThan(0);
+  });
+
+  it("copilot: refuses a NEP-413 signature on a Solana deployment", async () => {
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: nearPublicKey(ed25519.getPublicKey(solWallet)),
+      signature: signNep413({ message, nonce, recipient: NEP413_RECIPIENT }, solWallet),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "failed" }]);
+    expect((await market.balances(SOL_ACCOUNT)).SOL).toBe(0);
+  });
+
+  it("publishes the vault delegate key, signed by the enclave identity, only on Solana", async () => {
+    addStrategy({}, SOL_ACCOUNT, SOL_ACCOUNT);
+    await tick(solDeps(new MockModel("hold")));
+    const [stmt] = app.last.agentSolanaDelegates;
+    expect(stmt!.delegate).toBe(keys.solanaDelegateFor(SOL_ACCOUNT).publicKey);
+    expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
+    await tick(deps(new MockModel("hold")));
+    expect(app.last.agentSolanaDelegates).toEqual([]);
+  });
+
+  it("signs trades with the vault delegate key, never the NEAR agent key", async () => {
+    addStrategy({ autonomy: "autopilot" }, SOL_ACCOUNT, SOL_ACCOUNT);
+    const seen: string[] = [];
+    const executor = new MockExecutor(market);
+    const spy: Deps["executor"] = { execute: (a) => (seen.push(a.agentKey.publicKey), executor.execute(a)) };
+    await tick({ ...solDeps(), executor: spy });
+    expect(seen).toEqual([keys.solanaDelegateFor(SOL_ACCOUNT).publicKey]);
+  });
+
+  it("copilot: refuses a valid Solana signature from a different address", async () => {
+    const other = ed25519.utils.randomSecretKey();
+    const otherAddress = solanaAddress(ed25519.getPublicKey(other));
+    const id = await proposeAndSign((message, nonce) => ({
+      publicKey: otherAddress,
+      signature: signSolanaMessage({ message, nonce, recipient: NEP413_RECIPIENT, address: otherAddress }, other),
+    }));
+    expect(app.last.approvalUpdates).toEqual([{ id, status: "failed" }]);
+  });
+});
+
+describe("enclave keys", () => {
+  it("derives a distinct Solana delegate per account, as a base58 address", () => {
+    const a = keys.solanaDelegateFor("alice");
+    expect(isSolanaAddress(a.publicKey)).toBe(true);
+    expect(keys.solanaDelegateFor("alice").publicKey).toBe(a.publicKey);
+    expect(keys.solanaDelegateFor("bob").publicKey).not.toBe(a.publicKey);
+    // Never the same key as any NEAR role for the same account.
+    const raw = (k: { publicKey: string }) => k.publicKey.replace(/^ed25519:/, "");
+    for (const k of [keys.agentKeyFor("alice"), keys.tradingKeyFor("alice")]) expect(raw(k)).not.toBe(a.publicKey);
   });
 });
 
@@ -822,7 +905,7 @@ describe("trade frequency", () => {
   });
 
   it("shows the frequency limits to the model only when the strategy sets them", () => {
-    const state = StrategyState.parse({ v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {}, tradesToday: 2 });
+    const state = StrategyState.parse({ v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {}, tradesToday: 2, tradesDay: new Date(clock).toISOString().slice(0, 10) });
     const base = { thesis: "x", balances: { USDC: 10, NEAR: 0, ETH: 0, SOL: 0 }, prices: { USDC: 1, NEAR: 2, ETH: 0, SOL: 0 }, signals: [], state, now: clock };
     const ctxOf = (content: string) => JSON.parse(content.split("<market_context>\n")[1]!.split("\n</market_context>")[0]!);
     const unset = ctxOf(buildMessages({ ...base, levers: defaultLevers("balanced") })[1]!.content);
@@ -831,5 +914,8 @@ describe("trade frequency", () => {
     const set = ctxOf(buildMessages({ ...base, levers: { ...defaultLevers("balanced"), maxTradesPerDay: 4 } })[1]!.content);
     expect(set.limits).toMatchObject({ max_trades_per_day: 4, min_minutes_between_trades: 60 });
     expect(set.short_term.trades_today).toBe(2);
+    // The count the daily cap is checked against: yesterday's trades don't carry past midnight.
+    const tomorrow = ctxOf(buildMessages({ ...base, now: clock + 86_400_000, levers: { ...defaultLevers("balanced"), maxTradesPerDay: 4 } })[1]!.content);
+    expect(tomorrow.short_term.trades_today).toBe(0);
   });
 });

@@ -3,6 +3,7 @@ import {
   MEMORY_DIGEST_MAX_BYTES,
   AgentFunctionKeyStatement,
   AgentKeyStatement,
+  AgentSolanaDelegateStatement,
   AgentTradingKeyStatement,
   ApprovalSignature,
   AttestationReport,
@@ -44,6 +45,12 @@ export function getAgentFunctionKeys(accountId: string): AgentFunctionKeyStateme
 export function getAgentTradingKey(accountId: string): AgentTradingKeyStatement | null {
   const r = getDb().prepare("SELECT statement FROM agent_trading_keys WHERE account_id = ?").get(accountId) as Row | undefined;
   return r ? AgentTradingKeyStatement.parse(p(r.statement)) : null;
+}
+
+/** Solana: the enclave's delegate key for this account's vault. The browser verifies it before use. */
+export function getAgentSolanaDelegate(accountId: string): AgentSolanaDelegateStatement | null {
+  const r = getDb().prepare("SELECT statement FROM agent_solana_delegates WHERE account_id = ?").get(accountId) as Row | undefined;
+  return r ? AgentSolanaDelegateStatement.parse(p(r.statement)) : null;
 }
 
 // ---- strategies --------------------------------------------------------------------------------
@@ -370,6 +377,11 @@ export function applyResults(b: ResultsBatch): number {
       db.prepare(
         "INSERT INTO agent_trading_keys (account_id, trading_account_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET trading_account_id = excluded.trading_account_id, statement = excluded.statement, updated_at = excluded.updated_at",
       ).run(k.accountId, k.tradingAccountId, j(k), now);
+    }
+    for (const k of b.agentSolanaDelegates) {
+      db.prepare(
+        "INSERT INTO agent_solana_delegates (account_id, delegate, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET delegate = excluded.delegate, statement = excluded.statement, updated_at = excluded.updated_at",
+      ).run(k.accountId, k.delegate, j(k), now);
     }
     for (const w of b.withdrawals) {
       // `done` retires the request, so the agent is never served it again. Anything else records

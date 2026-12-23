@@ -12,7 +12,7 @@ import {
   effectiveMinTradeGapMin,
   portfolioValueUsd,
 } from "@shade/shared";
-import type { StrategyState } from "../state";
+import { type StrategyState, tradesOn, utcDay } from "../state";
 
 export interface PromptInput {
   thesis: string;
@@ -106,7 +106,7 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
   if (p.memory) context.long_term = longTerm(p.memory, p.now);
   context.short_term = {
     lifetime_trades: p.state.lifetimeTrades,
-    ...(freq ? { trades_today: p.state.tradesToday } : {}),
+    ...(freq ? { trades_today: tradesOn(p.state, utcDay(p.now)) } : {}),
     recent_trades: [...p.state.trades]
       .reverse()
       .slice(0, 10)

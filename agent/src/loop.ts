@@ -12,6 +12,7 @@ import {
   ASSETS,
   type AgentDecision,
   type Asset,
+  type Chain,
   type Amounts,
   ApprovalRequest,
   type AttestationReport,
@@ -48,9 +49,10 @@ import {
   RecoveryAuth,
   WithdrawRequest,
   signAgentKeyStatement,
+  signAgentSolanaDelegateStatement,
   signAgentTradingKeyStatement,
   validateDecision,
-  verifyNep413,
+  verifyWalletSignature,
 } from "@shade/shared";
 import { z } from "zod";
 import type { AppClient } from "./appClient";
@@ -69,10 +71,18 @@ import {
   TRADE_HISTORY_LIMIT,
   type Trade,
   freshState,
+  tradesOn,
   utcDay,
 } from "./state";
 
+export { tradesOn };
+
 export interface Deps {
+  /**
+   * Decides how a Copilot approval's wallet signature is checked, which key signs trades, and which
+   * key statements are published. main.ts always sets it from CHAIN; unset (tests) means NEAR.
+   */
+  chain?: Chain;
   keys: EnclaveKeys;
   report: () => AttestationReport;
   app: AppClient;
@@ -298,7 +308,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
     q && { fromAsset: q.fromAsset, toAsset: q.toAsset, amountInUsd: q.amountInUsd, amountOutUsd: q.amountOutUsd, expiresAt: q.expiresAt };
 
   const execute = async (o: Opened, proposal: TradeProposal, quote: Quote): Promise<ExecutionResult> => {
-    const result = await d.executor.execute({ accountId: o.work.accountId, agentKey: d.keys.agentKeyFor(o.work.accountId), proposal, quote });
+    // On Solana the agent signs as the vault's delegate; on NEAR with its per-account agent key.
+    const signingKey = d.chain === "solana" ? d.keys.solanaDelegateFor(o.work.accountId) : d.keys.agentKeyFor(o.work.accountId);
+    const result = await d.executor.execute({ accountId: o.work.accountId, agentKey: signingKey, proposal, quote });
     if (movedBalances(result)) {
       applyFill(o.state, quote);
       balanceCache.delete(o.work.accountId);
@@ -374,8 +386,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
     const hash = proposalHash(approval.proposal, approval.id, approval.strategyId);
     let sigOk = false;
     if (wa.signed && hash === approval.proposalHash) {
-      sigOk = verifyNep413(
-        { message: approvalMessage(approval.id, hash), nonce: fromB64(wa.signed.nonce), recipient: NEP413_RECIPIENT },
+      sigOk = verifyWalletSignature(
+        d.chain ?? "near",
+        { message: approvalMessage(approval.id, hash), nonce: fromB64(wa.signed.nonce), recipient: NEP413_RECIPIENT, accountId: wa.accountId },
         wa.signed,
       );
       if (sigOk && d.hasAccessKey) sigOk = await d.hasAccessKey(wa.accountId, wa.signed.publicKey);
@@ -751,6 +764,11 @@ export async function tick(d: Deps): Promise<TickSummary> {
       // market down: the dashboard keeps the last snapshot
     }
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
+    // Solana: publish the delegate key for this account's vault, signed by the identity key, so the
+    // browser can check it against the attested report before the owner names it on chain.
+    if (d.chain === "solana") {
+      out.agentSolanaDelegates.push(signAgentSolanaDelegateStatement(d.keys.identitySecret, accountId, d.keys.solanaDelegateFor(accountId).publicKey));
+    }
     // Testnet mode: publish the full-access key the agent holds on the user's trading account
     // (the implicit account of that key), so the browser can check it against the attested
     // identity key before the user funds it.
@@ -902,14 +920,6 @@ export function exitRefused(state: StrategyState, exit: AgentDecision): boolean 
   return state.outcomes.some((x) => x.at >= state.lastEvalAt! && x.fromAsset === exit.fromAsset && x.toAsset === exit.toAsset);
 }
 
-/**
- * Trades counted on `day`. A checkpoint from before the daily counter existed has no tradesDay:
- * count its kept trade history instead, so an upgrade doesn't reset today's count to zero.
- */
-export function tradesOn(state: StrategyState, day: string): number {
-  if (state.tradesDay === null) return state.trades.filter((t) => utcDay(t.at) === day).length;
-  return state.tradesDay === day ? state.tradesToday : 0;
-}
 
 /** Did this execution move balances? */
 function movedBalances(r: ExecutionResult): boolean {

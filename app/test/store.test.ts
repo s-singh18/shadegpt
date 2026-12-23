@@ -48,6 +48,7 @@ import {
   getEnclaveReport,
   listApprovals,
   listReceipts,
+  getAgentSolanaDelegate,
   getRecoveryAuthKid,
   getSnapshot,
   saveRecoveryAuth,
@@ -84,7 +85,7 @@ beforeEach(async () => {
     log: () => {},
   };
   // The agent's first push registers the enclave, as on a real boot.
-  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [] });
+  applyResults({ enclave: report, receipts: [], approvals: [], approvalUpdates: [], states: [], strategyStatus: [], snapshots: [], agentKeys: [], agentFunctionKeys: [], agentTradingKeys: [], withdrawals: [], agentSolanaDelegates: [] });
 });
 
 afterEach(() => closeDbForTests());
@@ -204,6 +205,7 @@ describe("store", () => {
       agentFunctionKeys: [],
       agentTradingKeys: [],
       withdrawals: [],
+      agentSolanaDelegates: [],
     });
     applyResults(batch(stateEnv));
     expect(agentWork().strategies[0]!.stateEnvelope).toEqual(stateEnv);
@@ -274,6 +276,17 @@ describe("store", () => {
     expect(pruneReceipts(Date.now())).toBe(0); // still inside the window
     expect(pruneReceipts(Date.now() + RECEIPT_RETENTION_MS + 1000)).toBe(1);
     expect(listReceipts(ACCOUNT).map((r) => r.id)).toEqual([b!.id]);
+  });
+
+  it("keeps the enclave's latest Solana delegate statement per account", () => {
+    expect(getAgentSolanaDelegate(ACCOUNT)).toBeNull();
+    const delegate = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    const stmt = { accountId: ACCOUNT, delegate, signature: toB64(randomBytes(64)) };
+    applyResults({ ...emptyResults(), agentSolanaDelegates: [stmt] });
+    expect(getAgentSolanaDelegate(ACCOUNT)).toEqual(stmt);
+    const next = { ...stmt, delegate: "51iACfQPTY354hyL4z8ythieAw1TLhEPMG16aad3ivEv" };
+    applyResults({ ...emptyResults(), agentSolanaDelegates: [next] });
+    expect(getAgentSolanaDelegate(ACCOUNT)).toEqual(next);
   });
 
   it("applying the same batch twice is harmless", async () => {

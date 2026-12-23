@@ -30,6 +30,72 @@ export const ASSET_INFO: Record<Asset, AssetInfo> = {
   SOL: { symbol: "SOL", assetId: "nep141:sol.omft.near", decimals: 9, chain: "sol", label: "Solana" },
 };
 
+// ---- Solana registry -------------------------------------------------------------------------
+// The same four symbols as SPL mints, so prompts, levers and receipts don't change with the chain.
+// Verified 2026-12-21 against Circle's address list and on-chain mint accounts (docs/arcium-spike.md).
+// NEAR's mint stays null on purpose. A wNEAR mint exists (3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG,
+// 9 decimals), but its issuer is unconfirmed and its liquidity is thin (about $714k on Jupiter), so a
+// Solana deployment does not trade NEAR until someone decides to.
+
+export interface SplAssetInfo {
+  symbol: Asset;
+  /** base58 mint address, or null when the asset has no usable SPL form on that cluster. */
+  mint: string | null;
+  decimals: number;
+}
+
+export const SOLANA_CLUSTERS = ["mainnet-beta", "devnet", "localnet"] as const;
+export type SolanaCluster = (typeof SOLANA_CLUSTERS)[number];
+
+export const SOLANA_ASSETS: Record<SolanaCluster, Record<Asset, SplAssetInfo>> = {
+  "mainnet-beta": {
+    USDC: { symbol: "USDC", mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
+    SOL: { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", decimals: 9 },
+    // Wormhole Portal ETH (minted by the Wormhole token bridge). cbBTC, for phase 5, is
+    // cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij (8 decimals).
+    ETH: { symbol: "ETH", mint: "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", decimals: 8 },
+    NEAR: { symbol: "NEAR", mint: null, decimals: 24 },
+  },
+  devnet: {
+    // Circle's devnet USDC.
+    USDC: { symbol: "USDC", mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", decimals: 6 },
+    SOL: { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", decimals: 9 },
+    ETH: { symbol: "ETH", mint: null, decimals: 8 },
+    NEAR: { symbol: "NEAR", mint: null, decimals: 24 },
+  },
+  // A local solana-test-validator: only native SOL exists until a dev creates a USDC-like mint and
+  // passes it in (solanaAssets' usdcMint, from SOLANA_USDC_MINT / NEXT_PUBLIC_SOLANA_USDC_MINT).
+  localnet: {
+    USDC: { symbol: "USDC", mint: null, decimals: 6 },
+    SOL: { symbol: "SOL", mint: "So11111111111111111111111111111111111111112", decimals: 9 },
+    ETH: { symbol: "ETH", mint: null, decimals: 8 },
+    NEAR: { symbol: "NEAR", mint: null, decimals: 24 },
+  },
+};
+
+/**
+ * The registry for one cluster. `usdcMint` overrides USDC's mint, and is meant for localnet, where
+ * no real USDC exists. Refused on mainnet, where the mint must be Circle's.
+ */
+export function solanaAssets(cluster: SolanaCluster, usdcMint?: string | null): Record<Asset, SplAssetInfo> {
+  const base = SOLANA_ASSETS[cluster];
+  if (!usdcMint) return base;
+  if (cluster === "mainnet-beta" && usdcMint !== base.USDC.mint) throw new Error("USDC's mint cannot be overridden on mainnet");
+  return { ...base, USDC: { ...base.USDC, mint: usdcMint } };
+}
+
+/** Assets a Solana deployment can actually hold: those with a mint on that cluster. */
+export function solanaTradableAssets(cluster: SolanaCluster, usdcMint?: string | null): Asset[] {
+  const reg = solanaAssets(cluster, usdcMint);
+  return ASSETS.filter((a) => reg[a].mint !== null);
+}
+
+/** The asset a mint stands for on that cluster, if any. */
+export function solanaAssetByMint(cluster: SolanaCluster, mint: string, usdcMint?: string | null): Asset | undefined {
+  const reg = solanaAssets(cluster, usdcMint);
+  return ASSETS.find((a) => reg[a].mint === mint);
+}
+
 export type Amounts = Record<Asset, number>;
 
 export function zeroAmounts(): Amounts {

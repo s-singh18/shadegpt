@@ -19,6 +19,9 @@
     "@noble/hashes": "^2.4.0",
     "@scure/base": "^2.4.0",
     "@shade/shared": "workspace:*",
+    "@solana-program/compute-budget": "^0.20.0",
+    "@solana-program/token": "^0.19.0",
+    "@solana/kit": "^8.7.0",
     "openai": "7.64.0",
     "zod": "^4.6.7"
   },

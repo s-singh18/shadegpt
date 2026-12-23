@@ -10,7 +10,7 @@ export function Gate({ children }: { children: ReactNode }) {
   if (!accountId)
     return (
       <Card className="mx-auto max-w-md text-center">
-        <p className="mb-4 text-dim">Connect a NEAR wallet to continue.</p>
+        <p className="mb-4 text-dim">Connect a Solana wallet to continue.</p>
         <Button onClick={() => void connect()} loading={connecting}>
           {connecting ? "Connecting…" : "Connect wallet"}
         </Button>

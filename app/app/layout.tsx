@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Press_Start_2P, Space_Grotesk } from "next/font/google";
-import "@near-wallet-selector/modal-ui/styles.css";
 import { AccountDrawerProvider } from "@/components/account/AccountDrawer";
 import { Header } from "@/components/Header";
 import { Providers } from "@/components/Providers";
@@ -14,8 +13,8 @@ const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrai
 const pressStart = Press_Start_2P({ weight: "400", subsets: ["latin"], variable: "--font-press-start" });
 
 export const metadata: Metadata = {
-  title: { default: "ShadeGPT.AI · private AI trading on NEAR", template: "%s · ShadeGPT.AI" },
-  description: "Encrypted strategy vaults: a TEE agent trades your confidential NEAR Intents balance within hard limits you set.",
+  title: { default: "ShadeGPT.AI · private AI trading on Solana", template: "%s · ShadeGPT.AI" },
+  description: "Encrypted strategies: a TEE agent trades your Solana vault within hard limits you set, and only your wallet can withdraw.",
   referrer: "no-referrer",
 };
 

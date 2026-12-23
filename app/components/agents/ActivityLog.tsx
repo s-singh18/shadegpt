@@ -8,8 +8,10 @@ import { useMemo, useState } from "react";
 import { useApp } from "../Providers";
 import type { ArchivedReceipt } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
-import { NEAR_NETWORK } from "@/lib/client/wallet";
-import { explorerTxUrl } from "@/lib/client/testnetSetup";
+import { explorerUrl } from "@/lib/client/solana";
+
+/** A Solana transaction signature (base58 of 64 bytes). Mock and simulated receipts carry other ids, which must not link. */
+const SOLANA_SIG = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/;
 import { Beacon, Button, Card, Modal, FilterGroup, Heartbeat, InfoTip, Loading, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
 import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
@@ -332,10 +334,10 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
           )}
           {r.intentHash && (
             <div>
-              <span className="text-faint">Intent </span>
-              {/* On testnet this is a real transaction hash, so it links. On mainnet it is an Intents hash. */}
-              {NEAR_NETWORK === "testnet" ? (
-                <a href={explorerTxUrl(r.intentHash)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+              <span className="text-faint">Transaction </span>
+              {/* A real Solana signature links to the explorer; a mock or simulated id does not. */}
+              {SOLANA_SIG.test(r.intentHash) ? (
+                <a href={explorerUrl("tx", r.intentHash)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
                   <Mono>{r.intentHash}</Mono>
                 </a>
               ) : (

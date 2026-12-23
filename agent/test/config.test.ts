@@ -4,7 +4,7 @@ import { readConfig } from "../src/config";
 /** A minimal environment that passes every check, so each test varies one thing. */
 const base = (over: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   INTERNAL_TOKEN: "t",
-  MARKET: "testnet",
+  CHAIN: "near", MARKET: "testnet",
   NEAR_RPC_URL: "https://rpc.testnet.fastnear.com",
   ...over,
 });
@@ -69,7 +69,7 @@ describe("readConfig: other boot refusals", () => {
   });
 
   it("refuses live execution against the mock market", () => {
-    expect(() => readConfig(base({ MARKET: "mock", EXECUTION_ENABLED: "1" }))).toThrow(/MARKET=live or MARKET=testnet/);
+    expect(() => readConfig(base({ MARKET: "mock", EXECUTION_ENABLED: "1" }))).toThrow(/needs a real market/);
   });
 });
 
@@ -97,7 +97,7 @@ describe("readConfig: Phala engine", () => {
     expect(() => readConfig(base({ PHALA_E2EE: "on" }))).toThrow(/PHALA_E2EE/);
     const prod = {
       NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "phala", PHALA_AI_API_KEY: "k",
-      MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc",
+      CHAIN: "near", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc",
     };
     expect(() => readConfig({ ...prod, PHALA_E2EE: "2" })).toThrow(/PHALA_E2EE=2/);
     expect(readConfig({ ...prod, PHALA_E2EE: "2.1" }).phala.e2ee).toBe("2.1");
@@ -139,7 +139,7 @@ describe("readConfig: local engine", () => {
   );
 
   it("is refused in production without ALLOW_DEV", () => {
-    const prod = { NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "local", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc" };
+    const prod = { NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "local", CHAIN: "near", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc" };
     expect(() => readConfig(prod)).toThrow(/ENGINE=local/);
   });
 });

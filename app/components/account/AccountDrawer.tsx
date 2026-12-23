@@ -1,25 +1,19 @@
 "use client";
-// The account sidebar: open it from your account name in the header. Everything here belongs to
-// your NEAR account, not to one agent: the confidential balance every agent trades from, the
-// the agent trading account that lets agents trade, and funding. Balances are decrypted in this
-// browser only.
+// The account sidebar: open it from your address in the header. Everything here belongs to your
+// wallet, not to one agent: what the wallet holds, the vault every agent trades from, and the
+// agent's access to it. The agent's view of the vault is decrypted in this browser only.
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAction } from "@/lib/client/action";
-import { useAccountHoldings, useSnapshot } from "@/lib/client/hooks";
-import { NEAR_NETWORK } from "@/lib/client/wallet";
+import { useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
+import { SOLANA_ASSET_LIST, SOLANA_CLUSTER } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
-import { AgentKeyCard } from "./AgentKeyCard";
-import { DepositCard } from "./DepositCard";
-import { chainTotalUsd } from "./ChainHoldings";
 import { DayChange, Holdings, MASK } from "./Holdings";
-import { WalletHoldings } from "./WalletHoldings";
-import { RPC_URL, TestnetSetupCard } from "./TestnetSetupCard";
-import { WithdrawCard } from "./WithdrawCard";
-import { TestnetSetupProvider, useSharedTestnetSetup } from "./TestnetSetupProvider";
+import { VaultCard } from "./VaultCard";
+import { VaultDelegateCard } from "./VaultDelegateCard";
 
-type Section = "access" | "fund" | "withdraw";
+type Section = "vault" | "access";
 
 interface AccountDrawerState {
   /** Open the sidebar, optionally scrolled to a section. */
@@ -76,10 +70,8 @@ export function AccountDrawerProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ openAccount }), [openAccount]);
   return (
     <Ctx.Provider value={value}>
-      <TestnetSetupProvider>
-        {children}
-        {accountId && <AccountDrawer open={open} section={section} tab={tab} setTab={setTab} accountId={accountId} onClose={() => setOpen(false)} />}
-      </TestnetSetupProvider>
+      {children}
+      {accountId && <AccountDrawer open={open} section={section} tab={tab} setTab={setTab} accountId={accountId} onClose={() => setOpen(false)} />}
     </Ctx.Provider>
   );
 }
@@ -120,14 +112,32 @@ function AccountSection({ id, title, open, aside, children }: { id: Section; tit
   );
 }
 
-/** The agent trading account's balance, visible without opening the section. */
-function TradingBalance({ hidden }: { hidden: boolean }) {
-  const { data } = useSharedTestnetSetup();
-  if (!data?.exists) return <span className="text-xs text-faint">{data ? "not funded" : "…"}</span>;
+/** What the vault holds, visible without opening the section. */
+function VaultBalance({ hidden }: { hidden: boolean }) {
+  const { data } = useVault();
+  if (!data) return <span className="text-xs text-faint">…</span>;
+  if (!data.state) return <span className="text-xs text-faint">not created</span>;
+  const held = SOLANA_ASSET_LIST.filter((a) => data.amounts[a] > 0);
   return (
-    <span className="font-mono text-sm tabular-nums" data-testid="trading-balance">
-      {hidden ? MASK : `${fmtUnits(data.balanceNear)} NEAR`}
+    <span className="font-mono text-sm tabular-nums" data-testid="vault-balance">
+      {hidden ? MASK : held.length ? held.map((a) => `${fmtUnits(data.amounts[a])} ${a}`).join(" · ") : "empty"}
     </span>
+  );
+}
+
+/** The connected wallet's own balances, read from the chain. */
+function WalletLine({ hidden }: { hidden: boolean }) {
+  const { data, error } = useWalletHoldings();
+  if (!data)
+    return (
+      <p className="text-xs text-faint" data-testid="wallet-holdings">
+        {error ? `Couldn't read your wallet: ${error}` : "Reading your wallet…"}
+      </p>
+    );
+  return (
+    <p className="text-xs text-dim" data-testid="wallet-holdings">
+      In your wallet: {SOLANA_ASSET_LIST.map((a) => `${hidden ? MASK : fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
+    </p>
   );
 }
 
@@ -146,13 +156,8 @@ function AccountDrawer({
   accountId: string;
   onClose: () => void;
 }) {
-  const { disconnect, deposits } = useApp();
+  const { disconnect, deposits, wallet } = useApp();
   const { data } = useSnapshot();
-  // On testnet the headline is YOUR wallet, read from the chain. The agent's sealed snapshot
-  // describes the trading account, not this one, so it belongs in that account's own section.
-  const testnet = NEAR_NETWORK === "testnet";
-  const wallet = useAccountHoldings(RPC_URL, testnet ? accountId : null);
-  const walletUsd = testnet ? chainTotalUsd(wallet.data) : null;
   const [hidden, toggleHidden] = useHideBalances();
   const [copied, setCopied] = useState(false);
   const { run, busy } = useAction();
@@ -189,24 +194,18 @@ function AccountDrawer({
         </div>
         <div className="mt-4 flex flex-wrap items-baseline gap-3">
           <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
-            {testnet ? (walletUsd === null ? "—" : hidden ? MASK : usd(walletUsd)) : s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
+            {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
           </div>
-          {!testnet && s && <DayChange s={s} hidden={hidden} />}
+          {s && <DayChange s={s} hidden={hidden} />}
         </div>
         <div className="relative mt-1 flex items-center gap-2 text-xs text-faint">
-          <span>{testnet ? "Your wallet on NEAR testnet · the agent holds no key for it" : "Confidential balance · shared by all your agents"}</span>
+          <span>
+            {deposits === "mock" ? "Mock ledger" : "Your vault"} · shared by all your agents
+            {wallet ? ` · ${wallet.name}` : ""} · Solana {SOLANA_CLUSTER}
+          </span>
           <InfoTip label="How your agents share funds">
-            {testnet ? (
-              <>
-                <span className="block">Every agent you run trades the same trading-account balance, and each one stays inside its own levers.</span>
-                <span className="block">What you keep in this wallet is not at risk: the agent holds no key for it.</span>
-              </>
-            ) : (
-              <>
-                <span className="block">Your keys and balance are shared by every agent you run.</span>
-                <span className="block">Each agent still trades only inside its own levers.</span>
-              </>
-            )}
+            <span className="block">Every agent you run trades the same vault, and each one stays inside its own levers and the vault&apos;s on-chain caps.</span>
+            <span className="block">What you keep in your wallet is not at risk: the agent holds no key for it.</span>
           </InfoTip>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -240,41 +239,19 @@ function AccountDrawer({
       <div ref={bodyRef} className="flex-1 space-y-4 p-5">
         {tab === "wallet" ? (
           <>
-            {testnet ? <WalletHoldings data={wallet.data} hidden={hidden} /> : <Holdings data={data} hidden={hidden} />}
-            <AccountSection
-              id="access"
-              title={testnet ? "Agent trading account" : "Trading access"}
-              open={section === "access"}
-              aside={testnet ? <TradingBalance hidden={hidden} /> : undefined}
-            >
-              {testnet ? (
-                <>
-                  {/* The agent's own view of this account: its day change and drawdown are
-                      measured against the trading account, not your wallet. */}
-                  {s && (
-                    <p className="mb-3 text-xs">
-                      <span className="text-faint">Agent&apos;s view: </span>
-                      {hidden ? MASK : usd(s.valueUsd)} · <DayChange s={s} hidden={hidden} />
-                    </p>
-                  )}
-                  <TestnetSetupCard flat hidden={hidden} />
-                </>
-              ) : (
-                <AgentKeyCard flat />
-              )}
+            {deposits === "mock" && (
+              <PreviewNote>
+                The agent trades a mock ledger in this deployment: the holdings below are sample balances, not your vault. Your vault and wallet below are real {SOLANA_CLUSTER} accounts.
+              </PreviewNote>
+            )}
+            <Holdings data={data} hidden={hidden} />
+            <WalletLine hidden={hidden} />
+            <AccountSection id="vault" title="Trading vault" open={section === "vault"} aside={<VaultBalance hidden={hidden} />}>
+              <VaultCard hidden={hidden} />
             </AccountSection>
-            {/* Account-wide, like trading access: one trading account serves every agent, so the
-                control lives here and agent pages only link to it. */}
-            {testnet && (
-              <AccountSection id="withdraw" title="Withdraw" open={section === "withdraw"}>
-                <WithdrawCard flat hidden={hidden} />
-              </AccountSection>
-            )}
-            {deposits === "live" && !testnet && (
-              <AccountSection id="fund" title="Fund" open={section === "fund"}>
-                <DepositCard flat />
-              </AccountSection>
-            )}
+            <AccountSection id="access" title="Agent access" open={section === "access"}>
+              <VaultDelegateCard />
+            </AccountSection>
           </>
         ) : (
           <PreviewNote>Account activity (deposits, withdrawals and every agent&apos;s trades in one feed) is coming. For now, each agent&apos;s page shows its own activity log.</PreviewNote>

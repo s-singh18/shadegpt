@@ -1,8 +1,7 @@
 // Thin typed fetch wrappers for our own API. Same-origin only.
 import type {
-  AgentFunctionKeyStatement,
-  AgentTradingKeyStatement,
   AgentKeyStatement,
+  AgentSolanaDelegateStatement,
   ApprovalSignature,
   AttestationReport,
   SealedEnvelope,
@@ -39,9 +38,7 @@ export const api = {
       report: AttestationReport | null;
       updatedAt: number | null;
       agentKey: AgentKeyStatement | null;
-      agentFunctionKeys: AgentFunctionKeyStatement[];
-      agentTradingKey: AgentTradingKeyStatement | null;
-      recoveryAuthKid: string | null;
+      agentSolanaDelegate: AgentSolanaDelegateStatement | null;
     }>("/api/enclave"),
   strategies: () =>
     call<{ strategies: { id: string; kid: string; status: StrategyStatus; userEnvelope: SealedEnvelope; createdAt: number; updatedAt: number }[] }>("/api/strategies"),
@@ -50,11 +47,6 @@ export const api = {
   deleteStrategy: (id: string) => call<{ ok: true }>(`/api/strategies/${id}`, { method: "DELETE" }),
   ackReceipts: (ids: string[]) => post<{ acked: number }>("/api/receipts/ack", { ids }),
   saveStrategyMemory: (id: string, envelope: SealedEnvelope) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "PUT", body: JSON.stringify({ envelope }) }),
-  saveRecoveryAuth: (envelope: SealedEnvelope) => call<{ ok: true }>("/api/trading/recovery", { method: "PUT", body: JSON.stringify({ envelope }) }),
-  requestWithdraw: (requestId: string, envelope: SealedEnvelope) =>
-    call<{ ok: true }>("/api/trading/withdraw", { method: "PUT", body: JSON.stringify({ requestId, envelope }) }),
-  /** Null once the agent has reported the sweep done and the request is retired. */
-  withdrawStatus: () => call<{ withdrawal: { requestId: string; status: string; note: string; updatedAt: number } | null }>("/api/trading/withdraw"),
   /** Forget: drops the long-term digest AND the enclave's short-term checkpoint. */
   forgetStrategyMemory: (id: string) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "DELETE" }),
   receipts: () => call<{ receipts: { id: string; strategyId: string; envelope: SealedEnvelope; attestationHash: string; createdAt: number }[] }>("/api/receipts"),
@@ -62,9 +54,4 @@ export const api = {
   approvals: () =>
     call<{ approvals: { id: string; strategyId: string; status: ApprovalStatus; envelope: SealedEnvelope; expiresAt: number; createdAt: number }[] }>("/api/approvals"),
   decide: (id: string, decision: "approve" | "reject", signed: ApprovalSignature | null) => post<{ ok: true }>(`/api/approvals/${id}`, { decision, signed }),
-  deposit: (b: { asset: string; amount: number; refundAddress: string }) =>
-    post<{ mode: "mock"; note: string } | { mode: "live"; chain: string; depositAddress: string; amountIn: string | null; amountOut: string | null; deadline: string | null }>(
-      "/api/deposit",
-      b,
-    ),
 };

@@ -6,7 +6,7 @@ import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
 import { type PollState, pollState, reloadPoll, subscribePoll } from "./poll";
-import { readAccountHoldings, readSetupStatus } from "./testnetSetup";
+import { VAULT_PROGRAM_ID, readVault, readWalletHoldings } from "./solana";
 
 /**
  * Reads a resource that is polled once for the whole app: every hook with the same key shares one
@@ -32,41 +32,30 @@ const EMPTY_STATE: PollState<never> = { data: null, error: null };
  * watcher can wait on it (watchUntil). Keep these in step with the hooks below.
  */
 export const pollKeys = {
-  setup: (accountId: string) => `setup:${accountId}`,
-  holdings: (rpcUrl: string, accountId: string) => `holdings:${rpcUrl}:${accountId}`,
+  walletHoldings: (accountId: string) => `wallet-holdings:${accountId}`,
+  vault: (accountId: string) => `vault:${accountId}`,
   strategies: (accountId: string) => `strategies:${accountId}`,
   snapshot: (accountId: string) => `snapshot:${accountId}`,
   receipts: (accountId: string) => `receipts:${accountId}`,
   approvals: (accountId: string) => `approvals:${accountId}`,
-  withdraw: (accountId: string) => `withdraw:${accountId}`,
 };
 
-/**
- * Testnet mode: the agent's trading account's phase (unfunded / activating / active), whether your
- * recovery key is verified on it, its balance and storage registration. Reads the chain directly
- * (not our own API), so it reflects reality rather than our records.
- *
- * Returns null data until the enclave's trading-key statement has verified against an attested
- * report. That gate is the point: without it there is no account we are willing to show the
- * user, let alone ask them to fund.
- */
-export function useTestnetSetup(rpcUrl: string) {
-  const { accountId, enclave } = useApp();
-  const key = enclave?.agentTradingKey ?? null;
-  const load = useCallback(
-    () => readSetupStatus(rpcUrl, accountId!, key!),
-    // key is a fresh object each poll; its public key is what matters, not the object's identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rpcUrl, accountId, key?.publicKey],
-  );
-  return usePolling(accountId && key ? pollKeys.setup(accountId) : null, accountId && key ? load : null, 15_000);
+/** What the connected wallet holds on chain (SOL and each SPL asset). Read from the RPC directly. */
+export function useWalletHoldings() {
+  const { accountId } = useApp();
+  const load = useCallback(() => readWalletHoldings(accountId!), [accountId]);
+  return usePolling(accountId ? pollKeys.walletHoldings(accountId) : null, accountId ? load : null, 15_000);
 }
 
-/** Token balances and the NEAR price for a trading account that useTestnetSetup has verified. */
-/** What one account holds on chain. Pass a null accountId to hold off until it is known. */
-export function useAccountHoldings(rpcUrl: string, accountId: string | null) {
-  const load = useCallback(() => readAccountHoldings(rpcUrl, accountId!), [rpcUrl, accountId]);
-  return usePolling(accountId ? pollKeys.holdings(rpcUrl, accountId) : null, accountId ? load : null, 15_000);
+/**
+ * The signed-in account's vault: whether it exists, its delegate and caps, and its balances, read
+ * from the chain rather than our API. Null key (nothing polled) where the program isn't deployed.
+ */
+export function useVault() {
+  const { accountId } = useApp();
+  const load = useCallback(() => readVault(accountId!), [accountId]);
+  const on = !!accountId && !!VAULT_PROGRAM_ID;
+  return usePolling(on ? pollKeys.vault(accountId!) : null, on ? load : null, 15_000);
 }
 
 export interface OpenedStrategy {
@@ -162,16 +151,4 @@ export function useApprovals() {
     });
   }, [receiptKey]);
   return usePolling(accountId && receiptKey ? pollKeys.approvals(accountId) : null, accountId && receiptKey ? load : null, 5_000);
-}
-
-export type WithdrawStatus = Awaited<ReturnType<typeof api.withdrawStatus>>["withdrawal"];
-
-/**
- * The account's withdrawal request, if one is open. The server deletes the row once the agent
- * reports it done, so pending -> null is how completion shows up.
- */
-export function useWithdrawStatus(enabled = true) {
-  const { accountId } = useApp();
-  const load = useCallback(async (): Promise<{ withdrawal: WithdrawStatus }> => api.withdrawStatus(), []);
-  return usePolling(accountId && enabled ? pollKeys.withdraw(accountId) : null, accountId && enabled ? load : null, 15_000);
 }

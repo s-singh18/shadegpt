@@ -125,3 +125,14 @@ export function freshState(): StrategyState {
 }
 
 export const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Trades counted on `day`. A checkpoint from before the daily counter existed has no tradesDay:
+ * count its kept trade history instead, so an upgrade doesn't reset today's count to zero.
+ * The guardrails and the prompt's trades_today both read this, so the model sees the count the
+ * daily cap is checked against (the stored tradesToday is yesterday's until the first trade today).
+ */
+export function tradesOn(state: StrategyState, day: string): number {
+  if (state.tradesDay === null) return state.trades.filter((t) => utcDay(t.at) === day).length;
+  return state.tradesDay === day ? state.tradesToday : 0;
+}

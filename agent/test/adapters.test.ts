@@ -57,7 +57,7 @@ describe("config", () => {
       ATTESTATION: "tee",
       ENGINE: "nearai",
       NEARAI_API_KEY: "k",
-      MARKET: "live",
+      CHAIN: "near", MARKET: "live",
       SIGNALS: "live",
       ACCOUNT_KEY_CHECK: "rpc",
     };

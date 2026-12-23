@@ -68,8 +68,30 @@ These come from memory and the 2026-12-06 decision.
 
 ### Per-user vault (replaces NEAR's implicit trading account, recovery key and withdraw sweep)
 
-- An Anchor program with a PDA per user. The user is the authority and can deposit and withdraw at any time.
-- The enclave key is a **delegate**, with on-chain caps on assets, max notional and allowed instructions. This sits on top of `guardrails.ts`, never instead of it (rule 2).
+**Built 2026-12-23 (phase 4)** as `solana/programs/shade_vault`. The full design is in [solana/README.md](../solana/README.md). In brief:
+
+- **Accounts.** A `Vault` PDA (`["vault", owner]`) per user holds tokens in its own ATAs. Deposit is a plain transfer.
+- **Withdraw.** `withdraw` is owner-only, works in every delegate state, and has no admin path.
+- **Delegate.** The enclave's per-account key (`EnclaveKeys.solanaDelegateFor`) is the **delegate**. The owner sets it with `set_delegate(delegate, caps, max_trades_per_day)`, where the caps are a per-mint `max_in` (up to 4 mints), and removes it with `revoke_delegate`. The owner's transaction also tops up the delegate with 0.01 SOL for fees.
+- **Swaps** use Jupiter's flash-fill pattern for programs, which avoids CPI size limits: one transaction runs `begin_swap` → Jupiter's setup and swap instructions → `end_swap`.
+  - `begin_swap` checks the caps and the daily count, and requires every instruction up to the matching `end_swap` to come from an allowlist (Jupiter v6, ComputeBudget, ATA). It then lends `amount_in` to the delegate's ATA.
+  - `end_swap` requires the vault's output ATA to grow by `min_out`, returns any unspent input, and counts the trade. Jupiter is told to deliver to the vault's ATA with `destinationTokenAccount`.
+- **Worst case for a compromised delegate:** bad routing down to `min_out`, at most `max_in × max_trades_per_day`. A Pyth floor in `end_swap` is next.
+- **The browser** trusts a delegate only from an enclave-signed `AgentSolanaDelegateStatement` under a passing attestation verdict, as it does for the NEAR trading key. Both the browser and the agent build instructions with `packages/shared/src/vault.ts`; neither uses an Anchor client.
+- **Prices** come from Pyth Hermes when `PYTH_API_KEY` is set (its hosted API has needed a key since 2026-08-26), and from Jupiter's keyless price API otherwise.
+- **Devnet:** deployed 2026-12-23 at `6quxXmGYgUsDYEPPa9rAARPyFXb8bDgRL2ifiFaWuNDQ`, built for SBPF v3, which devnet requires since SIMD-0500. See [solana/README.md](../solana/README.md#devnet).
+
+#### Encrypting the vault: the options compared (2026-12-23)
+
+| Option | What it hides | Why or why not |
+|---|---|---|
+| **Plain vault (shipped)** | Only the strategy, which stays sealed in the enclave. Balances and every trade are public | Works with Jupiter today, and its exit is the simplest possible: the owner's wallet withdraws |
+| **Token-2022 confidential transfers** | Balances and transfer amounts | **Rejected.** No DEX accepts confidential balances, so every swap would first un-shield its amount, which leaks exactly what we want hidden. It also only works for mints that enable the extension, which USDC and wSOL do not |
+| **Arcium MXE encrypted ledger (next)** | Per-user balances and each trade's size and direction; only the net flow per epoch is revealed | The ledger the dark pool needs anyway (option C below), proven on localnet in `spikes/arcium_ledger`. `Vault.mode` is reserved so a vault can move to it. The user's exit then depends on the Arcium cluster, so it ships with the timelocked MXE authority and the commitment escape hatch |
+
+#### NEAR deprecated in the app (2026-12-23)
+
+The app signs in Solana wallets only. Wallet Standard (Phantom, Solflare, Backpack) runs through our own picker. The NEAR Wallet Selector, the NEAR dev wallet, and the NEAR-only cards and routes are deleted. The app refuses `CHAIN=near`. The agent keeps its NEAR backend behind `CHAIN=near`, marked `@deprecated`, along with the shared NEP-413 checks, so NEAR integrations can come back later. The server's NEAR tables and `/api/internal` fields stay until that backend is retired.
 
 ### Confidential swaps: options to compare in plan mode
 
@@ -129,7 +151,7 @@ These come from memory and the 2026-12-06 decision.
 
 1. **Only agent inference stays on NEAR.** NEAR AI E2EE stays the default engine and Phala the opt-in, for agent strategies and decisions. Wallet, sign-in, custody, execution and assets move to Solana. NEAR Intents and 1Click are dropped. NEAR stays a traded asset only if it has a liquid SPL form (checked in phase 2). Arcium is used only for the confidential DeFi side. Blackthorn inference is deferred ([below](#blackthorn-deferred)).
 2. **Swaps: A (Direct, Jupiter) first, then C (our own MXE ledger).** Umbra (B) is not integrated.
-3. **The NEAR testnet code is retired.** It moves behind the chain adapter in phase 3 and is deleted once the Solana vault replaces it in phase 4. The parked smoke test is not finished.
+3. **The NEAR testnet code is retired.** It moves behind the chain adapter in phase 3 and is deleted once the Solana vault replaces it in phase 4. The parked smoke test is not finished. _Revised 2026-12-23: the NEAR code is removed from the app only. The agent's NEAR backend stays, deprecated, behind `CHAIN=near`, so NEAR integrations can be explored again later._
 4. **Exit if the Arcium cluster stalls.**
 
    **Arcium's own recovery is not enough on its own:**
@@ -158,7 +180,7 @@ These come from memory and the 2026-12-06 decision.
 1. **Confirm scope with the user.** _Done 2026-12-21; see above._ Is NEAR removed entirely, or kept as an Intents on-ramp? (Recommended: keep NEAR AI inference, since it doesn't depend on the chain.) Pick swap option A/B/C, and decide the custody exit if the Arcium cluster stalls. Record the decisions in ROADMAP and memory.
 2. **Toolchain plus an Arcium devnet spike.** _Localnet done 2026-12-21, devnet not run yet. Results and the design changes they force are in [arcium-spike.md](arcium-spike.md)._ Install Anchor, Solana and the `arcium` CLI. Build a minimal MXE: deposit to an encrypted balance, swap at a mocked price, withdraw. Measure time and SOL per step.
 3. **Chain adapter seam.** Put wallet, sign-in, account model and executors behind interfaces. Add Solana mocks first, and keep `pnpm test` green throughout.
-4. **Vault program** (Anchor): a PDA per user, a delegate with on-chain caps, deposit and withdraw, with tests. Wire it into the account drawer (Deposit, Agent key, Withdraw).
+4. **Vault program** (Anchor): a PDA per user, a delegate with on-chain caps, deposit and withdraw, with tests. Wire it into the account drawer (Deposit, Agent key, Withdraw). _Built and tested on localnet 2026-12-23, along with Solana-only wallets in the app; not deployed to devnet yet (blocked on SOL). See [Per-user vault](#per-user-vault-replaces-nears-implicit-trading-account-recovery-key-and-withdraw-sweep)._
 5. **Swaps.** Ship Direct (Jupiter) first, then Confidential (Umbra or our MXE). Make the Swap page live, with privacy labels and a chart.
 6. **Pool program and MXE:** the SHLP mint and burn, custodies, the Pyth price, caps and the encrypted position book (open and close). Add the leverage guardrails, `PerpsExecutor` and the live Pool and Perps pages.
 7. **Agents trade it:** Copilot first, receipts with position fields, and agent markers on the chart.

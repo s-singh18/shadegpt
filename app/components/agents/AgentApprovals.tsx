@@ -1,5 +1,5 @@
 "use client";
-// One agent's Copilot queue. Approving signs the proposal hash with your wallet (NEP-413). The enclave checks
+// One agent's Copilot queue. Approving signs the proposal hash with your Solana wallet (a signed message). The enclave checks
 // that signature, re-quotes and re-runs every guardrail before it signs the intent.
 import { NEP413_RECIPIENT, approvalMessage, toB64 } from "@shade/shared";
 import { useState } from "react";
