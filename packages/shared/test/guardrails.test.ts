@@ -37,6 +37,9 @@ function ctx(over: Partial<GuardrailContext> = {}, amountUsd = 200): GuardrailCo
     requireQuote: true,
     now,
     lifetimeTrades: 0,
+    tradesToday: 0,
+    lastTradeAt: null,
+    exit: false,
     ...over,
   };
 }
@@ -91,7 +94,7 @@ describe("validateDecision", () => {
   });
 
   it("caps autopilot at the hard cap even when maxTradeUsd is higher, and rejects rather than clamps", () => {
-    const auto = levers({ autonomy: "autopilot", maxTradeUsd: 1000 });
+    const auto = levers({ autonomy: "autopilot", maxTradeUsd: 1000, maxLifetimeTrades: 10 });
     const r = validateDecision(swap(AUTOPILOT_HARD_CAP_USD + 50), ctx({ levers: auto }, AUTOPILOT_HARD_CAP_USD + 50));
     expect(rules(r)).toEqual(["autopilot_cap"]);
     expect(r.trade).toBeNull();
@@ -113,5 +116,35 @@ describe("validateDecision", () => {
     const hold: AgentDecision = { ...swap(1), action: "HOLD", fromAsset: null, toAsset: null, amountUsd: null };
     expect(validateDecision(hold, ctx({ levers: capped, lifetimeTrades: 9 })).ok).toBe(true);
     expect(validateDecision(swap(200), ctx({ lifetimeTrades: 10_000 })).ok).toBe(true); // no limit set
+  });
+
+  // Balanced preset: at most 10 trades a day, at least 60 minutes apart.
+  it("refuses a swap once today's trade cap is reached (the preset's when the lever is unset), and doesn't clamp", () => {
+    expect(validateDecision(swap(200), ctx({ tradesToday: 9 })).ok).toBe(true);
+    const r = validateDecision(swap(200), ctx({ tradesToday: 10 }));
+    expect(rules(r)).toEqual(["daily_trade_limit"]);
+    expect(r.trade).toBeNull();
+    // A tighter lever applies; a looser one can't loosen the preset ceiling.
+    expect(rules(validateDecision(swap(200), ctx({ levers: levers({ maxTradesPerDay: 2 }), tradesToday: 2 })))).toEqual(["daily_trade_limit"]);
+    expect(rules(validateDecision(swap(200), ctx({ levers: levers({ maxTradesPerDay: 500 }), tradesToday: 10 })))).toEqual(["daily_trade_limit"]);
+  });
+
+  it("refuses a swap inside the minimum gap after the last trade", () => {
+    expect(rules(validateDecision(swap(200), ctx({ lastTradeAt: now - 59 * 60_000 })))).toEqual(["trade_spacing"]);
+    expect(validateDecision(swap(200), ctx({ lastTradeAt: now - 60 * 60_000 })).ok).toBe(true);
+    // A gap below the preset floor still uses the floor; a longer one applies.
+    expect(rules(validateDecision(swap(200), ctx({ levers: levers({ minTradeGapMin: 1 }), lastTradeAt: now - 30 * 60_000 })))).toEqual(["trade_spacing"]);
+    expect(rules(validateDecision(swap(200), ctx({ levers: levers({ minTradeGapMin: 120 }), lastTradeAt: now - 90 * 60_000 })))).toEqual(["trade_spacing"]);
+  });
+
+  it("exempts a stop-loss / take-profit exit from spacing, never from the daily cap", () => {
+    expect(validateDecision(swap(200), ctx({ exit: true, lastTradeAt: now - 60_000 })).ok).toBe(true);
+    expect(rules(validateDecision(swap(200), ctx({ exit: true, tradesToday: 10 })))).toEqual(["daily_trade_limit"]);
+  });
+
+  it("refuses any Autopilot swap without a lifetime Max trades", () => {
+    const r = validateDecision(swap(200), ctx({ levers: levers({ autonomy: "autopilot" }) }));
+    expect(rules(r)).toEqual(["autopilot_no_limit"]);
+    expect(validateDecision(swap(200), ctx({ levers: levers({ autonomy: "autopilot", maxLifetimeTrades: 5 }) })).ok).toBe(true);
   });
 });

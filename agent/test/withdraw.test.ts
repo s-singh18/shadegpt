@@ -41,7 +41,7 @@ const now = 1_000_000;
 const clock = () => now;
 
 function config(execution = true) {
-  return readConfig({ NODE_ENV: "test", MARKET: "testnet", NEAR_RPC_URL: PRIMARY, EXECUTION_ENABLED: execution ? "1" : "0" });
+  return readConfig({ NODE_ENV: "test", CHAIN: "near", MARKET: "testnet", NEAR_RPC_URL: PRIMARY, EXECUTION_ENABLED: execution ? "1" : "0" });
 }
 
 function request(over: Partial<WithdrawRequest> = {}, secret = userSecret): WithdrawRequest {

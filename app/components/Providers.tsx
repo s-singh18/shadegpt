@@ -2,20 +2,22 @@
 // App-wide state: the wallet and session, the user's receipt key, and the enclave's verified
 // attestation. Every screen that seals or opens data gets its keys from here.
 import {
-  type AgentFunctionKeyStatement,
   type AgentKeyStatement,
-  type AgentTradingKeyStatement,
+  type AgentSolanaDelegateStatement,
   type AttestationReport,
   type AttestationVerdict,
   fromB64,
-  verifyAgentFunctionKeyStatement,
   verifyAgentKeyStatement,
 } from "@shade/shared";
-import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
-import { acceptTradingKey, verifyEnclave } from "@/lib/client/enclave";
+import { acceptSolanaDelegate, verifyEnclave } from "@/lib/client/enclave";
 import { type ReceiptKey, receiptKey } from "@/lib/client/keystore";
-import { DEV_WALLET, type Wallet, connectSelector, devWallet, restoreSelector } from "@/lib/client/wallet";
+import { type Wallet, connectWallet, restoreWallet } from "@/lib/client/wallet";
+import { isCancellation } from "@/lib/client/action";
+import { toast } from "@/lib/client/toast";
+import { Toaster } from "./Toaster";
+import { WalletPicker } from "./WalletPicker";
 
 export interface EnclaveState {
   report: AttestationReport;
@@ -25,23 +27,14 @@ export interface EnclaveState {
   agentKey: AgentKeyStatement | null;
   agentKeyValid: boolean;
   /**
-   * Legacy: the enclave's scoped per-contract keys, filtered to those whose enclave
-   * signature verifies over (account, receiver, key). An unverified one is dropped rather than
-   * shown, so our own server cannot slip in a key of its own for the user to register.
-   */
-  agentFunctionKeys: AgentFunctionKeyStatement[];
-  /**
-   * Testnet mode: the enclave's FULL-ACCESS key, whose implicit account is this account's trading
-   * account, or null unless the report attested AND the statement verifies over
-   * (account, trading account, key). See acceptTradingKey.
+   * The enclave's delegate key for this account's vault, or null unless the report attested AND
+   * the statement verifies over (account, delegate). See acceptSolanaDelegate.
    *
-   * Null is load-bearing. The setup UI funds whatever account this names, so it must refuse
-   * without a verified statement — otherwise our own server could name an account of its own
-   * and be handed the balance.
+   * Null is load-bearing. The delegate card names whatever key this carries as the vault's
+   * trader, so it must refuse without a verified statement — otherwise our own server could name
+   * a key of its own and trade the vault within its caps.
    */
-  agentTradingKey: AgentTradingKeyStatement | null;
-  /** The enclave key the user's recovery authorization is sealed to; null when there is none. */
-  recoveryAuthKid: string | null;
+  agentSolanaDelegate: AgentSolanaDelegateStatement | null;
 }
 
 interface AppState {
@@ -58,7 +51,12 @@ interface AppState {
   error: string | null;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  refreshEnclave(): Promise<void>;
+  /**
+   * Re-fetch and re-verify the attestation. Polls call it bare: errors are swallowed and the last
+   * verdict stays. `strict` is for a click the user is waiting on: a failed fetch throws, and the
+   * current state comes back even when nothing changed, so the caller can report the verdict.
+   */
+  refreshEnclave(opts?: { strict?: boolean }): Promise<EnclaveState | null>;
   /** Ensure a wallet is connected for signing (after a reload the session may outlive it). */
   requireWallet(): Promise<Wallet>;
 }
@@ -83,31 +81,40 @@ export function Providers({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const walletAccountId = wallet?.accountId ?? null;
 
-  const refreshEnclave = useCallback(async () => {
+  // The last raw answer, so a poll that finds nothing new doesn't replace the state. Every consumer
+  // of useApp() re-renders when that object changes, and the enclave is polled every 30 s.
+  const lastEnclaveSig = useRef<string | null>(null);
+  // The latest state, so a strict refresh that finds nothing new can still hand back the verdict.
+  const enclaveRef = useRef<EnclaveState | null>(null);
+  const refreshEnclave = useCallback(async (opts?: { strict?: boolean }): Promise<EnclaveState | null> => {
     try {
       const e = await api.enclave();
+      const sig = JSON.stringify([e, accountId, walletAccountId]);
+      if (sig === lastEnclaveSig.current) return enclaveRef.current;
+      lastEnclaveSig.current = sig;
       if (!e.report) {
+        enclaveRef.current = null;
         setEnclave(null);
-        return;
+        return null;
       }
       const verdict = verifyEnclave(e.report);
       const agentKeyValid = !!(e.agentKey && accountId && verifyAgentKeyStatement(e.agentKey, e.report.identityPubKey, accountId));
-      const agentFunctionKeys = accountId
-        ? (e.agentFunctionKeys ?? []).filter((k) => verifyAgentFunctionKeyStatement(k, e.report!.identityPubKey, accountId))
-        : [];
-      const agentTradingKey = acceptTradingKey(e.agentTradingKey, e.report, verdict, accountId, walletAccountId);
-      setEnclave({
+      const agentSolanaDelegate = acceptSolanaDelegate(e.agentSolanaDelegate, e.report, verdict, accountId, walletAccountId);
+      const next: EnclaveState = {
         report: e.report,
         verdict,
         updatedAt: e.updatedAt,
         agentKey: e.agentKey,
         agentKeyValid,
-        agentFunctionKeys,
-        agentTradingKey,
-        recoveryAuthKid: e.recoveryAuthKid ?? null,
-      });
-    } catch {
+        agentSolanaDelegate,
+      };
+      enclaveRef.current = next;
+      setEnclave(next);
+      return next;
+    } catch (err) {
+      if (opts?.strict) throw err;
       // keep the last verdict; the badge shows its age
+      return enclaveRef.current;
     }
   }, [accountId, walletAccountId]);
 
@@ -121,7 +128,7 @@ export function Providers({ children }: { children: ReactNode }) {
         setDeposits(me.deposits);
         if (me.accountId) {
           setAccountId(me.accountId);
-          const w = DEV_WALLET ? devWallet() : await restoreSelector().catch(() => null);
+          const w = await restoreWallet().catch(() => null);
           if (w && w.accountId === me.accountId) setWallet(w);
         }
       } catch (e) {
@@ -139,7 +146,11 @@ export function Providers({ children }: { children: ReactNode }) {
     if (!accountId) return;
     receiptKey(accountId).then(
       (key) => setRkState({ accountId, key }),
-      (e: Error) => setError(e.message),
+      (e: Error) => {
+        setError(e.message);
+        // Only Gate and Landing render `error`; on any other page this would fail silently.
+        toast.push({ tone: "bad", title: "Couldn't set up this browser's key", body: e.message });
+      },
     );
   }, [accountId]);
 
@@ -158,15 +169,20 @@ export function Providers({ children }: { children: ReactNode }) {
     const r = await api.verify({ ...signed, nonce: c.nonce });
     setWallet(w);
     setAccountId(r.accountId);
+    return r.accountId;
   }, []);
 
   const connect = useCallback(async () => {
     setConnecting(true);
     setError(null);
     try {
-      await signInWith(DEV_WALLET ? devWallet() : await connectSelector());
+      const id = await signInWith(await connectWallet());
+      toast.push({ tone: "good", title: "Connected", body: id });
     } catch (e) {
-      setError((e as Error).message);
+      const msg = (e as Error)?.message || String(e);
+      setError(msg);
+      // The Header has no ErrorNote, so without a toast a failed connect there looks like nothing happened.
+      toast.push(isCancellation(msg) ? { tone: "warn", title: "Cancelled", body: "Nothing was signed." } : { tone: "bad", title: "Couldn't connect", body: msg });
     } finally {
       setConnecting(false);
     }
@@ -181,7 +197,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   const requireWallet = useCallback(async () => {
     if (wallet) return wallet;
-    const w = DEV_WALLET ? devWallet() : await connectSelector();
+    const w = await connectWallet();
     if (accountId && w.accountId !== accountId) throw new Error(`Wallet is ${w.accountId}, but you're signed in as ${accountId}.`);
     setWallet(w);
     return w;
@@ -213,5 +229,11 @@ export function Providers({ children }: { children: ReactNode }) {
     }),
     [ready, accountId, wallet, deposits, rk, enclave, enclaveOk, enclavePubKey, connecting, error, connect, disconnect, refreshEnclave, requireWallet],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <WalletPicker />
+      <Toaster />
+    </Ctx.Provider>
+  );
 }

@@ -12,6 +12,7 @@ import {
   ASSETS,
   type AgentDecision,
   type Asset,
+  type Chain,
   type Amounts,
   ApprovalRequest,
   type AttestationReport,
@@ -31,6 +32,7 @@ import {
   type WorkStrategy,
   aad,
   approvalMessage,
+  autopilotNeedsLimit,
   canonicalJson,
   drawdownBreached,
   effectiveMaxTradeUsd,
@@ -47,9 +49,10 @@ import {
   RecoveryAuth,
   WithdrawRequest,
   signAgentKeyStatement,
+  signAgentSolanaDelegateStatement,
   signAgentTradingKeyStatement,
   validateDecision,
-  verifyNep413,
+  verifyWalletSignature,
 } from "@shade/shared";
 import { z } from "zod";
 import type { AppClient } from "./appClient";
@@ -68,10 +71,18 @@ import {
   TRADE_HISTORY_LIMIT,
   type Trade,
   freshState,
+  tradesOn,
   utcDay,
 } from "./state";
 
+export { tradesOn };
+
 export interface Deps {
+  /**
+   * Decides how a Copilot approval's wallet signature is checked, which key signs trades, and which
+   * key statements are published. main.ts always sets it from CHAIN; unset (tests) means NEAR.
+   */
+  chain?: Chain;
   keys: EnclaveKeys;
   report: () => AttestationReport;
   app: AppClient;
@@ -147,6 +158,10 @@ export const HOLD_BACKOFF_MAX = 8;
 export const MATERIAL_MOVE_PCT = 1;
 /** A skipping strategy still runs the model at least once per this many (backed-off) intervals. */
 export const PRECHECK_FORCE_AFTER = 4;
+/** Guardrail refusals in a row after which the agent stands down: each one costs a model call and a quote. */
+export const STAND_DOWN_AFTER_BLOCKED = 10;
+/** Failed executions in a row after which the agent stands down: on chain, each one can cost gas. */
+export const STAND_DOWN_AFTER_FAILED = 3;
 
 export async function tick(d: Deps): Promise<TickSummary> {
   const now = d.now();
@@ -175,6 +190,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
   }
   const prevStates = new Map((prev?.states ?? []).map((s) => [s.strategyId, s.envelope]));
   const prevHandled = new Set((prev?.approvalUpdates ?? []).map((u) => u.id));
+
+  /** Strategies the agent paused itself during this tick. */
+  const stoodDown = new Set<string>();
 
   // ---- open every strategy ------------------------------------------------------------------
   const opened = new Map<string, Opened>();
@@ -290,14 +308,31 @@ export async function tick(d: Deps): Promise<TickSummary> {
     q && { fromAsset: q.fromAsset, toAsset: q.toAsset, amountInUsd: q.amountInUsd, amountOutUsd: q.amountOutUsd, expiresAt: q.expiresAt };
 
   const execute = async (o: Opened, proposal: TradeProposal, quote: Quote): Promise<ExecutionResult> => {
-    const result = await d.executor.execute({ accountId: o.work.accountId, agentKey: d.keys.agentKeyFor(o.work.accountId), proposal, quote });
+    // On Solana the agent signs as the vault's delegate; on NEAR with its per-account agent key.
+    const signingKey = d.chain === "solana" ? d.keys.solanaDelegateFor(o.work.accountId) : d.keys.agentKeyFor(o.work.accountId);
+    const result = await d.executor.execute({ accountId: o.work.accountId, agentKey: signingKey, proposal, quote });
     if (movedBalances(result)) {
       applyFill(o.state, quote);
-      recordTrade(o.state, { at: d.now(), fromAsset: proposal.fromAsset, toAsset: proposal.toAsset, amountUsd: quote.amountInUsd });
-      o.state.lifetimeTrades++;
-      o.state.consecutiveHolds = 0;
-      o.dirty = true;
       balanceCache.delete(o.work.accountId);
+    }
+    // A simulated trade counts toward the trade limits exactly as a real one would, so a dry run
+    // (EXECUTION_ENABLED=0) stops where mainnet would. Only a real fill moves positions.
+    if (countsAsTrade(result)) {
+      const at = d.now();
+      const day = utcDay(at);
+      const before = tradesOn(o.state, day);
+      recordTrade(o.state, { at, fromAsset: proposal.fromAsset, toAsset: proposal.toAsset, amountUsd: quote.amountInUsd });
+      o.state.lifetimeTrades++;
+      o.state.tradesToday = before + 1;
+      o.state.tradesDay = day;
+      o.state.lastTradeAt = at;
+      o.state.consecutiveHolds = 0;
+      o.state.consecutiveBlocked = 0;
+      o.state.consecutiveFailed = 0;
+      o.dirty = true;
+    } else if (result.status === "failed") {
+      o.state.consecutiveFailed++;
+      o.dirty = true;
     }
     return result;
   };
@@ -351,8 +386,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
     const hash = proposalHash(approval.proposal, approval.id, approval.strategyId);
     let sigOk = false;
     if (wa.signed && hash === approval.proposalHash) {
-      sigOk = verifyNep413(
-        { message: approvalMessage(approval.id, hash), nonce: fromB64(wa.signed.nonce), recipient: NEP413_RECIPIENT },
+      sigOk = verifyWalletSignature(
+        d.chain ?? "near",
+        { message: approvalMessage(approval.id, hash), nonce: fromB64(wa.signed.nonce), recipient: NEP413_RECIPIENT, accountId: wa.accountId },
         wa.signed,
       );
       if (sigOk && d.hasAccessKey) sigOk = await d.hasAccessKey(wa.accountId, wa.signed.publicKey);
@@ -380,11 +416,12 @@ export async function tick(d: Deps): Promise<TickSummary> {
       quote: facts(quote),
       requireQuote: true,
       now: d.now(),
-      lifetimeTrades: o.state.lifetimeTrades,
+      ...frequency(o, d.now(), p.source !== "llm"),
     });
     if (!guardrail.ok || !guardrail.trade || !quote) {
       recordOutcome(o, "blocked", p, blockReason(guardrail));
       addReceipt(o, { ...r, decision, quote, guardrail, status: "blocked", note: "Approved, but the guardrails refused it at execution time." });
+      noteBlocked(o, guardrail, value);
       return "failed";
     }
     const proposal = { ...p, amountIn: guardrail.trade.amountIn };
@@ -399,8 +436,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
       status: result.status,
       intentHash: result.intentHash,
       note: result.note,
-      tradeRecorded: movedBalances(result),
+      tradeRecorded: countsAsTrade(result),
     });
+    noteFailed(o, result, value);
     return result.status === "failed" ? "failed" : "executed";
   }
 
@@ -431,6 +469,9 @@ export async function tick(d: Deps): Promise<TickSummary> {
   async function evaluate(o: Opened): Promise<void> {
     const { levers, thesis } = o.payload;
     if (o.work.status === "paused") return;
+    // Stood down while handling an approval this tick: the app hasn't seen the pause yet, so the
+    // pausedReason below must not be read as the user resuming.
+    if (stoodDown.has(o.work.id)) return;
     const px = await getPrices();
     const balances = await getBalances(o.work.accountId);
     const value = portfolioValueUsd(balances, px);
@@ -444,6 +485,8 @@ export async function tick(d: Deps): Promise<TickSummary> {
       }
       o.state.pausedReason = null;
       o.state.consecutiveHolds = 0;
+      o.state.consecutiveBlocked = 0;
+      o.state.consecutiveFailed = 0;
       o.dirty = true;
     }
     if (o.state.day !== today || o.state.dayStartValueUsd === null) {
@@ -456,6 +499,11 @@ export async function tick(d: Deps): Promise<TickSummary> {
       return;
     }
     if (pauseIfComplete(o, value)) return;
+    // Autopilot without a lifetime cap (sealed before the browser required one): never evaluate it.
+    if (autopilotNeedsLimit(levers)) {
+      standDown(o, "blocked", "paused_blocked", value, "Autopilot requires Max trades. Edit the strategy, set Max trades, then resume.");
+      return;
+    }
 
     // Deterministic exits are free, so they run every tick, not only when the interval is due:
     // a long interval must never delay a stop-loss. One the user or the guardrails already
@@ -533,7 +581,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
         quote: null,
         requireQuote: false,
         now,
-        lifetimeTrades: o.state.lifetimeTrades,
+        ...frequency(o, now, false),
       });
       o.state.consecutiveHolds++;
       const limit = levers.pauseAfterConsecutiveHolds;
@@ -555,13 +603,14 @@ export async function tick(d: Deps): Promise<TickSummary> {
       quote: facts(quote),
       requireQuote: true,
       now: d.now(),
-      lifetimeTrades: o.state.lifetimeTrades,
+      ...frequency(o, d.now(), source !== "llm"),
     });
     r.quote = quote;
     r.guardrail = guardrail;
     if (!guardrail.ok || !guardrail.trade || !quote) {
       recordOutcome(o, "blocked", decision, blockReason(guardrail));
       addReceipt(o, { ...r, status: "blocked" });
+      noteBlocked(o, guardrail, value);
       return;
     }
     const proposal: TradeProposal = { ...guardrail.trade, source, reasoning: decision.reasoning };
@@ -596,9 +645,10 @@ export async function tick(d: Deps): Promise<TickSummary> {
 
     const result = await execute(o, proposal, quote);
     if (result.status === "failed") recordOutcome(o, "failed", proposal, "execution_failed");
-    addReceipt(o, { ...r, status: result.status as ReceiptStatus, intentHash: result.intentHash, note: result.note, tradeRecorded: movedBalances(result) });
+    addReceipt(o, { ...r, status: result.status as ReceiptStatus, intentHash: result.intentHash, note: result.note, tradeRecorded: countsAsTrade(result) });
     // That trade may have been the last one the strategy allows: stand down now, not next tick.
-    if (movedBalances(result)) pauseIfComplete(o, await safeValue(o));
+    if (countsAsTrade(result)) pauseIfComplete(o, await safeValue(o));
+    else noteFailed(o, result, value);
   }
 
   /** The agent pauses the strategy itself, with one receipt saying why. The user resumes it. */
@@ -612,8 +662,45 @@ export async function tick(d: Deps): Promise<TickSummary> {
   ): void {
     o.state.pausedReason = reason;
     o.dirty = true;
+    stoodDown.add(o.work.id);
     out.strategyStatus.push({ id: o.work.id, status: "paused" });
     addReceipt(o, { ...r, status, note });
+  }
+
+  /** The trade-frequency facts the guardrails check. `exit`: a stop-loss / take-profit, exempt from spacing. */
+  function frequency(o: Opened, at: number, exit: boolean) {
+    return {
+      lifetimeTrades: o.state.lifetimeTrades,
+      tradesToday: tradesOn(o.state, utcDay(at)),
+      lastTradeAt: o.state.lastTradeAt ?? o.state.trades.at(-1)?.at ?? null,
+      exit,
+    };
+  }
+
+  /** Count a guardrail refusal; stand down after STAND_DOWN_AFTER_BLOCKED in a row. */
+  function noteBlocked(o: Opened, g: GuardrailResult, value: number): void {
+    o.state.consecutiveBlocked++;
+    o.dirty = true;
+    if (o.state.consecutiveBlocked < STAND_DOWN_AFTER_BLOCKED || o.state.pausedReason) return;
+    standDown(
+      o,
+      "blocked",
+      "paused_blocked",
+      value,
+      `The guardrails refused ${o.state.consecutiveBlocked} proposals in a row (latest: ${blockReason(g)}), so the agent paused to stop paying for trades that can't execute. Adjust the levers or the brief, then resume.`,
+    );
+  }
+
+  /** Stand down after STAND_DOWN_AFTER_FAILED failed executions in a row (execute() counts them). */
+  function noteFailed(o: Opened, result: ExecutionResult, value: number): void {
+    if (result.status !== "failed" || o.state.consecutiveFailed < STAND_DOWN_AFTER_FAILED || o.state.pausedReason) return;
+    standDown(
+      o,
+      "failing",
+      "paused_failing",
+      value,
+      `Execution failed ${o.state.consecutiveFailed} times in a row, so the agent paused rather than keep retrying. Check the trading account, then resume.`,
+    );
   }
 
   /** Stand down once the strategy has executed every trade its levers allow. */
@@ -677,6 +764,11 @@ export async function tick(d: Deps): Promise<TickSummary> {
       // market down: the dashboard keeps the last snapshot
     }
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
+    // Solana: publish the delegate key for this account's vault, signed by the identity key, so the
+    // browser can check it against the attested report before the owner names it on chain.
+    if (d.chain === "solana") {
+      out.agentSolanaDelegates.push(signAgentSolanaDelegateStatement(d.keys.identitySecret, accountId, d.keys.solanaDelegateFor(accountId).publicKey));
+    }
     // Testnet mode: publish the full-access key the agent holds on the user's trading account
     // (the implicit account of that key), so the browser can check it against the attested
     // identity key before the user funds it.
@@ -796,7 +888,8 @@ export function exitRule(state: StrategyState, levers: StrategyPayload["levers"]
  * since the last model run drops back to the plain interval.
  */
 export function backedOffInterval(state: StrategyState, baseMs: number, px: Amounts, allowed: readonly Asset[]): number {
-  const extra = state.consecutiveHolds - HOLD_BACKOFF_AFTER;
+  // A run of guardrail refusals slows evaluation down just as a run of holds does.
+  const extra = Math.max(state.consecutiveHolds, state.consecutiveBlocked) - HOLD_BACKOFF_AFTER;
   if (extra <= 0 || movedMaterially(state.lastEvalPrices, px, allowed)) return baseMs;
   return baseMs * Math.min(2 ** extra, HOLD_BACKOFF_MAX);
 }
@@ -827,9 +920,15 @@ export function exitRefused(state: StrategyState, exit: AgentDecision): boolean 
   return state.outcomes.some((x) => x.at >= state.lastEvalAt! && x.fromAsset === exit.fromAsset && x.toAsset === exit.toAsset);
 }
 
-/** Did this execution move balances (and so enter the agent's trade memory)? */
+
+/** Did this execution move balances? */
 function movedBalances(r: ExecutionResult): boolean {
   return r.settled || r.status === "submitted";
+}
+
+/** Does this execution count as a trade (trade memory and every trade limit)? Simulated ones do. */
+function countsAsTrade(r: ExecutionResult): boolean {
+  return movedBalances(r) || r.status === "simulated";
 }
 
 /** The short reason code for a guardrail refusal. */

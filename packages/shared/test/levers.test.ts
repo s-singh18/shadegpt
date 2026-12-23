@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Levers, RISK_PRESETS, applyPreset, defaultLevers, effectiveMaxTradeUsd } from "../src";
+import {
+  Levers,
+  RISK_PRESETS,
+  applyPreset,
+  defaultLevers,
+  effectiveMaxTradeUsd,
+  effectiveMaxTradesPerDay,
+  effectiveMinTradeGapMin,
+  sealViolations,
+  withFrequencyLimits,
+} from "../src";
 
 describe("levers", () => {
   it("every preset's defaults are valid", () => {
@@ -49,5 +59,36 @@ describe("levers", () => {
     const c = applyPreset(l, "conservative");
     expect(c.pauseAfterConsecutiveHolds).toBe(0);
     expect(c.maxLifetimeTrades).toBe(9000);
+  });
+
+  describe("trade frequency", () => {
+    it("applies the preset's limits when the levers are unset, so strategies sealed before them are covered", () => {
+      const legacy = Levers.parse({ ...defaultLevers("balanced") });
+      expect(legacy.maxTradesPerDay).toBeUndefined();
+      expect(effectiveMaxTradesPerDay(legacy)).toBe(10);
+      expect(effectiveMinTradeGapMin(legacy)).toBe(60);
+      expect(withFrequencyLimits(legacy)).toMatchObject({ maxTradesPerDay: 10, minTradeGapMin: 60 });
+    });
+
+    it("refuses a daily cap above the ceiling or a gap below the floor; tighter is fine", () => {
+      const l = defaultLevers("conservative");
+      expect(Levers.safeParse({ ...l, maxTradesPerDay: 4 }).success).toBe(false);
+      expect(Levers.safeParse({ ...l, minTradeGapMin: 239 }).success).toBe(false);
+      expect(Levers.safeParse({ ...l, maxTradesPerDay: 1, minTradeGapMin: 600 }).success).toBe(true);
+    });
+
+    it("switching to a stricter preset tightens both", () => {
+      const l = { ...defaultLevers("aggressive"), maxTradesPerDay: 20, minTradeGapMin: 30 };
+      expect(applyPreset(l, "conservative")).toMatchObject({ maxTradesPerDay: 3, minTradeGapMin: 240 });
+      expect(applyPreset({ ...defaultLevers("aggressive") }, "conservative").maxTradesPerDay).toBeUndefined();
+    });
+  });
+
+  it("requires Max trades to seal an Autopilot strategy, but still parses one sealed without it", () => {
+    const auto = { ...defaultLevers("balanced"), autonomy: "autopilot" as const };
+    expect(sealViolations(auto)).toEqual(["Autopilot requires Max trades"]);
+    expect(sealViolations({ ...auto, maxLifetimeTrades: 5 })).toEqual([]);
+    expect(sealViolations(defaultLevers("balanced"))).toEqual([]); // Copilot: you sign every trade
+    expect(Levers.safeParse(auto).success).toBe(true); // the enclave must still open it (and stands it down)
   });
 });

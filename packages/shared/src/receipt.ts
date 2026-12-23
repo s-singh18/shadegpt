@@ -21,7 +21,7 @@ export const TradeProposal = z.object({
 export type TradeProposal = z.infer<typeof TradeProposal>;
 
 export const QuoteSummary = z.object({
-  provider: z.enum(["1click", "mock", "rhea-testnet"]),
+  provider: z.enum(["1click", "mock", "rhea-testnet", "jupiter", "oracle"]),
   fromAsset: Asset,
   toAsset: Asset,
   /** Smallest units, as the solver quoted them. */
@@ -39,7 +39,7 @@ export const QuoteSummary = z.object({
 export type QuoteSummary = z.infer<typeof QuoteSummary>;
 
 export const LlmAttestation = z.object({
-  provider: z.enum(["near-ai", "phala", "mock"]),
+  provider: z.enum(["near-ai", "phala", "local", "mock"]),
   modelId: z.string(),
   chatId: z.string().nullable(),
   /** Per-response signature from the provider: NEAR AI's over request/response hashes, or Phala's ACI receipt signature. */
@@ -53,6 +53,11 @@ export const LlmAttestation = z.object({
   encrypted: z.boolean().default(false),
   /** The quote-bound model public key the prompt was encrypted to, hex. */
   modelPubKey: z.string().nullable().default(null),
+  /**
+   * Phala ACI E2EE version the prompt was field-encrypted under ("2.1" or "2"), to the gateway
+   * TEE's attested key. null when not used (NEAR AI, or Phala over pinned TLS only).
+   */
+  e2eeVersion: z.string().max(10).nullable().default(null),
   /** Who signed the response receipt: the model's own TEE, or the gateway. */
   signatureKind: z.enum(["provider_tee", "gateway"]).nullable().default(null),
   /** Intel TCB status of the attestation report that was accepted. */
@@ -98,6 +103,8 @@ export const ReceiptStatus = z.enum([
   "paused_drawdown", // daily drawdown limit hit: agent paused
   "paused_idle", // held pauseAfterConsecutiveHolds times in a row: agent stood down
   "paused_complete", // maxLifetimeTrades reached: agent paused
+  "paused_blocked", // guardrails refused too many proposals in a row (or Autopilot has no Max trades): agent paused
+  "paused_failing", // too many failed executions in a row: agent paused
   "llm_invalid", // model output didn't parse: held
   "error", // something else failed: held
 ]);
@@ -180,7 +187,7 @@ export const AccountSnapshot = z.object({
   prices: Amounts,
   valueUsd: z.number(),
   dayStartValueUsd: z.number().nullable(),
-  balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "mock"]),
+  balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "vault-public", "mock"]),
   strategies: z.array(StrategyHealth),
 });
 export type AccountSnapshot = z.infer<typeof AccountSnapshot>;

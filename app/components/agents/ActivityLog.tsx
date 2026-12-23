@@ -5,14 +5,19 @@
 // Most evaluations hold, so a flat list buries the trades. The log filters by outcome, pages, and
 // folds a run of consecutive holds into a single expandable row.
 import { useMemo, useState } from "react";
+import { useApp } from "../Providers";
 import type { ArchivedReceipt } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
-import { NEAR_NETWORK } from "@/lib/client/wallet";
-import { explorerTxUrl } from "@/lib/client/testnetSetup";
-import { Card, FilterGroup, InfoTip, Mono, Pager, Pill, ago, fmtUnits, usePaged, usd } from "../ui";
+import { explorerUrl } from "@/lib/client/solana";
+
+/** A Solana transaction signature (base58 of 64 bytes). Mock and simulated receipts carry other ids, which must not link. */
+const SOLANA_SIG = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/;
+import { Beacon, Button, Card, Modal, FilterGroup, Heartbeat, InfoTip, Loading, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
 import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
 const PER_PAGE = 25;
+/** How many recent evaluations the collapsed header's heartbeat strip shows. */
+const PEEK_TICKS = 16;
 /** Below this, a run of holds is cheaper to read as individual rows than as a fold. */
 const RUN_MIN = 3;
 
@@ -44,11 +49,40 @@ function gist(text: string): string {
   return clause.length > 90 ? `${clause.slice(0, 89)}…` : clause;
 }
 
+/**
+ * "Clear" hides everything up to now from this view. It is a display cutoff kept in this browser, not a
+ * deletion: the agent's memory (see Memory → Forget) is built from the same receipts and is untouched.
+ */
+const clearedKey = (accountId: string | null, strategyId: string) => `shade:log-cleared:${accountId}:${strategyId}`;
+function readCleared(key: string): number {
+  try {
+    return Number(localStorage.getItem(key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function ActivityLog({ strategyId }: { strategyId: string }) {
+  const { accountId } = useApp();
   const { data: all } = useReceipts();
   const [bucket, setBucket] = useState<Bucket>("all");
+  const key = clearedKey(accountId, strategyId);
+  const [clearedAt, setClearedAt] = useState(() => readCleared(key));
+  const [confirming, setConfirming] = useState(false);
 
-  const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId), [all, strategyId]);
+  const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId && r.at > clearedAt), [all, strategyId, clearedAt]);
+
+  function clearLog() {
+    const at = Date.now();
+    try {
+      localStorage.setItem(key, String(at));
+    } catch {
+      // Storage blocked: the clear still holds for this page view.
+    }
+    setClearedAt(at);
+    setPage(0);
+    setConfirming(false);
+  }
   // Counts come from the whole strategy's history, so they don't shift as you page.
   const counts = useMemo(() => {
     const base = Object.fromEntries(BUCKETS.map((b) => [b.value, 0])) as Record<Bucket, number>;
@@ -67,6 +101,12 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
       id="activity"
       collapsible
       title="Encrypted activity log"
+      action={
+        <Button variant="ghost" disabled={!mine?.length} onClick={() => setConfirming(true)}>
+          Clear
+        </Button>
+      }
+      peek={mine && mine.length > 0 ? <ActivityPeek receipts={mine} /> : undefined}
       titleAside={
         <InfoTip label="What these entries are">
           <span className="block">
@@ -88,8 +128,22 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
         </InfoTip>
       }
     >
+      <Modal open={confirming} onClose={() => setConfirming(false)} title="Clear the activity log?">
+        <div className="space-y-4 text-sm">
+          <p className="text-dim">
+            This empties the log below for this agent. New evaluations will appear as they happen. It only hides entries in this
+            browser; the agent&apos;s memory is unchanged. To wipe that too, use Forget under Memory.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+            <Button onClick={clearLog}>Clear log</Button>
+          </div>
+        </div>
+      </Modal>
       {!mine ? (
-        <p className="text-sm text-dim">Loading…</p>
+        <Loading className="text-sm" />
       ) : mine.length === 0 ? (
         <p className="text-sm text-dim">No activity yet. The agent evaluates on a shared schedule.</p>
       ) : (
@@ -141,6 +195,29 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
         </>
       )}
     </Card>
+  );
+}
+
+/** The collapsed header's live view: a heartbeat of recent outcomes and a light for the latest one. */
+function ActivityPeek({ receipts }: { receipts: ArchivedReceipt[] }) {
+  useNow(15_000); // keeps "2m ago" fresh while collapsed
+  const latest = receipts[0]!;
+  const ticks = receipts
+    .slice(0, PEEK_TICKS)
+    .reverse()
+    .map((r) => ({ id: r.id, tone: TONE[r.status] }));
+  const status = latest.status.replace("_", " ");
+  return (
+    <>
+      <Heartbeat ticks={ticks} label={`Last ${ticks.length} evaluations, oldest to newest`} />
+      <span className="whitespace-nowrap font-mono text-[11px] uppercase text-faint" title={`${receipts.length} entries in this log`}>
+        <span className="text-text">{receipts.length.toLocaleString("en-US")}</span> logs
+      </span>
+      <span className="flex items-center gap-2 font-mono text-[11px] uppercase text-faint">
+        <Beacon tone={TONE[latest.status] === "dim" ? "good" : TONE[latest.status]} flashKey={latest.id} label={`Latest: ${status}, ${ago(latest.at)}`} />
+        <span className="whitespace-nowrap">{ago(latest.at)}</span>
+      </span>
+    </>
   );
 }
 
@@ -206,14 +283,17 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
                   <span className="text-faint"> · signed by </span>
                   <Mono>{r.attestation.llm.signingAddress}</Mono>
                 </>
+              ) : r.attestation.llm.provider === "local" ? (
+                <span className="text-faint"> · local dev model, not in a TEE and not attested</span>
               ) : (
                 <span className="text-faint"> · no inference signature</span>
               )}
             </div>
           )}
-          {/* Only on the E2EE path: the prompt was encrypted to a key bound to the model's own
-              attestation quote, so the gateway never saw it. */}
-          {r.attestation.llm?.encrypted && (
+          {/* Only on the NEAR AI E2EE path: the prompt was encrypted to a key bound to the model's
+              own attestation quote, so the gateway never saw it. Phala E2EE ends at the gateway, so
+              it is described separately below. */}
+          {r.attestation.llm?.encrypted && r.attestation.llm.provider !== "phala" && (
             <div>
               <span className="text-faint">Prompt encrypted to </span>
               <Mono>{r.attestation.llm.modelPubKey ? `${r.attestation.llm.modelPubKey.slice(0, 16)}…` : "attested model key"}</Mono>
@@ -229,12 +309,17 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
               )}
             </div>
           )}
-          {/* Phala: the prompt went over TLS pinned to the attested gateway's keyset; the gateway
-              TEE sees it and forwards it to the model's TEE over a verified upstream session. A
+          {/* Phala: the prompt went over TLS pinned to the attested gateway's keyset, and with
+              PHALA_E2EE also field-encrypted to that gateway's attested key. Either way the gateway
+              TEE decrypts it and forwards it to the model's TEE over a verified upstream session. A
               response whose receipt did not verify was never acted on. */}
           {r.attestation.llm?.provider === "phala" && (
             <div>
-              <span className="text-faint">Sent over TLS pinned to attested gateway </span>
+              <span className="text-faint">
+                {r.attestation.llm.encrypted
+                  ? `Prompt encrypted (E2EE v${r.attestation.llm.e2eeVersion ?? "?"}) to attested gateway `
+                  : "Sent over TLS pinned to attested gateway "}
+              </span>
               <Mono>{r.attestation.llm.keysetDigest ? `${r.attestation.llm.keysetDigest.slice(0, 23)}…` : "keyset"}</Mono>
               {r.attestation.llm.responseVerified ? (
                 <span className="text-faint">
@@ -249,10 +334,10 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
           )}
           {r.intentHash && (
             <div>
-              <span className="text-faint">Intent </span>
-              {/* On testnet this is a real transaction hash, so it links. On mainnet it is an Intents hash. */}
-              {NEAR_NETWORK === "testnet" ? (
-                <a href={explorerTxUrl(r.intentHash)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+              <span className="text-faint">Transaction </span>
+              {/* A real Solana signature links to the explorer; a mock or simulated id does not. */}
+              {SOLANA_SIG.test(r.intentHash) ? (
+                <a href={explorerUrl("tx", r.intentHash)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
                   <Mono>{r.intentHash}</Mono>
                 </a>
               ) : (

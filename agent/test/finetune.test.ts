@@ -1,0 +1,421 @@
+// The fine-tuning dataset's gold labels and scorer, on synthetic market days (no network).
+import { AUTOPILOT_HARD_CAP_USD, defaultLevers, parseDecision, validateDecision } from "@shade/shared";
+import { describe, expect, it } from "vitest";
+import { buildMessages } from "../src/llm/prompt";
+import { FAMILIES, type MarketDay, type Scenario, compare, generate, guardrailContext, rng, score, traceAction, trainingAnswer } from "../finetune/scenarios";
+import { V4_FAMILIES, generateV4 } from "../finetune/scenarios-v4";
+import { V5_FAMILIES, V5_HELD_OUT_FRAME, generateV5 } from "../finetune/scenarios-v5";
+import { round, traceSpec } from "../finetune/trace";
+
+/**
+ * Every arithmetic or comparison a trace states, recomputed: "a op b is true/false",
+ * "P% of ... B = B × M = X", "A × M = X", "A − B = C", "min(a, b, c) = x[, rounded down to y]",
+ * "S seconds ago = H hours" and "S seconds ago = M minutes". Returns how many were checked.
+ */
+function recheck(s: Pick<Scenario, "id" | "trace">): number {
+  let n = 0;
+  const t = s.trace!;
+  for (const m of t.matchAll(/(-?\d+(?:\.\d+)?) (<=|>=|<|>) (-?\d+(?:\.\d+)?) is (true|false)/g)) {
+    expect(compare(Number(m[1]), m[2] as "<", Number(m[3])), `${s.id}: ${m[0]}`).toBe(m[4] === "true");
+    n++;
+  }
+  // Percentages are written out as a multiplication (v5): "25% of spendable_usdc 1710 = 1710 × 0.25 = 427.5."
+  expect(t, s.id).not.toMatch(/\d% of \S+ [\d.]+ = [\d.]+\.(\s|$)/);
+  for (const m of t.matchAll(/(\d+)% of \S+ (-?\d+(?:\.\d+)?) = (-?\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) = (-?\d+(?:\.\d+)?)\./g)) {
+    expect(m[3], `${s.id}: ${m[0]}`).toBe(m[2]);
+    expect(Number(m[4]), `${s.id}: ${m[0]}`).toBe(Number(m[1]) / 100);
+    n++;
+  }
+  for (const m of t.matchAll(/(-?\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) = (-?\d+(?:\.\d+)?)/g)) {
+    expect(round(Number(m[1]) * Number(m[2])), `${s.id}: ${m[0]}`).toBe(Number(m[3]));
+    n++;
+  }
+  for (const m of t.matchAll(/(-?\d+(?:\.\d+)?) − (?:[A-Z]+ value_usd )?(-?\d+(?:\.\d+)?) = (-?\d+(?:\.\d+)?)/g)) {
+    expect(round(Number(m[1]) - Number(m[2])), `${s.id}: ${m[0]}`).toBe(Number(m[3]));
+    n++;
+  }
+  for (const m of t.matchAll(/min\(([-\d., ]+)\) = (-?\d+(?:\.\d+)?)(?:, rounded down to (-?\d+))?\./g)) {
+    const terms = m[1]!.split(", ").map(Number);
+    expect(round(Math.min(...terms)), `${s.id}: ${m[0]}`).toBe(Number(m[2]));
+    if (m[3] !== undefined) expect(Math.floor(Number(m[2])), `${s.id}: ${m[0]}`).toBe(Number(m[3]));
+    else expect(Number.isInteger(Number(m[2])) || Number(m[2]) < 1, `${s.id}: ${m[0]}`).toBe(true);
+    n++;
+  }
+  for (const m of t.matchAll(/(\d+) seconds ago = (\d+) (hours|minutes)/g)) {
+    expect(Math.floor(Number(m[1]) / (m[3] === "hours" ? 3600 : 60)), `${s.id}: ${m[0]}`).toBe(Number(m[2]));
+    n++;
+  }
+  return n;
+}
+
+/** The prompt's market_context, parsed. */
+const contextOf = (s: Pick<Scenario, "input">) => {
+  const user = buildMessages(s.input)[1]!.content;
+  return JSON.parse(user.split("<market_context>\n")[1]!.split("\n</market_context>")[0]!);
+};
+
+/**
+ * Every number a limit or size line reads from the prompt is the prompt's: max trade, spendable
+ * USDC, value_usd, the allocation cap, max_lifetime_trades, lifetime_trades, trades_today,
+ * max_trades_per_day, min_minutes_between_trades and recent_trades[0].seconds_ago.
+ */
+function readsPrompt(s: Scenario): number {
+  const c = contextOf(s);
+  const t = s.trace!;
+  let n = 0;
+  const eq = (got: string | undefined, want: unknown, what: string) => {
+    expect(got === undefined ? undefined : Number(got), `${s.id}: ${what}\n${t}`).toBe(want);
+    n++;
+  };
+  const line = (re: RegExp) => re.exec(t) ?? undefined;
+  const life = line(/^Lifetime trades: (\d+)\. Max lifetime trades: (\d+)\./m);
+  if (c.limits.max_lifetime_trades !== undefined && life) {
+    eq(life[1], c.short_term.lifetime_trades, "lifetime_trades");
+    eq(life[2], c.limits.max_lifetime_trades, "max_lifetime_trades");
+  } else expect(life, s.id).toBeUndefined();
+  const day = line(/^Trades today: (\d+)\. Max per day: (\d+)\./m);
+  const gap = line(/^Last trade (\d+) seconds ago = \d+ minutes\. Min gap: (\d+) minutes\./m);
+  if (c.limits.max_trades_per_day === undefined) {
+    expect(day, s.id).toBeUndefined();
+    expect(gap, s.id).toBeUndefined();
+  }
+  if (day) {
+    eq(day[1], c.short_term.trades_today, "trades_today");
+    eq(day[2], c.limits.max_trades_per_day, "max_trades_per_day");
+  }
+  if (gap) {
+    eq(gap[1], c.short_term.recent_trades[0].seconds_ago, "seconds_ago");
+    eq(gap[2], c.limits.min_minutes_between_trades, "min_minutes_between_trades");
+  }
+  const maxT = line(/^Max trade: ([\d.]+)\.$/m);
+  if (maxT) eq(maxT[1], c.limits.max_trade_usd, "max_trade_usd");
+  const spend = line(/^Spendable USDC: ([\d.]+)\.$/m);
+  if (spend) eq(spend[1], c.portfolio.spendable_usdc, "spendable_usdc");
+  const room = line(/^([A-Z]+) room under its (\d+)% cap: portfolio ([\d.]+) × [\d.]+ = [\d.]+\. [\d.]+ − [A-Z]+ value_usd ([\d.]+) = /m);
+  if (room) {
+    eq(room[2], c.limits.max_allocation_pct[room[1]!], "max_allocation_pct");
+    eq(room[3], c.portfolio.value_usd, "value_usd");
+    eq(room[4], c.portfolio.positions?.[room[1]!]?.value_usd ?? 0, "position value_usd");
+  }
+  const held = line(/^([A-Z]+) holding: value_usd ([\d.]+)\.$/m);
+  if (held) eq(held[2], c.portfolio.positions?.[held[1]!]?.value_usd ?? 0, "position value_usd");
+  return n;
+}
+
+/** Rules, then one check line per numbered rule, then the verdict last; every numbered rule is checked. */
+function wellFormed(s: Pick<Scenario, "id" | "trace" | "gold">) {
+  const lines = s.trace!.split("\n");
+  expect(lines[0], s.id).toMatch(/^Rules: \(1\) /);
+  expect(lines.at(-1), s.id).toMatch(/^Decision: (HOLD|SWAP)/);
+  expect(traceAction(s.trace!), `${s.id}\n${s.trace}`).toBe(s.gold.action);
+  const rules = [...lines[0]!.matchAll(/\((\d+)\) /g)].map((m) => m[1]);
+  const checked = lines.slice(1).map((l) => /^\((\d+)\) /.exec(l)?.[1]).filter(Boolean);
+  expect(checked, s.id).toEqual(rules);
+  // A SWAP only when nothing failed. With several trade rules (each "If ...: trade"), only the one
+  // that applies has to be met; the others are checked and fail.
+  const branches = (lines[0]!.match(/\(\d+\) If /g) ?? []).length;
+  const failed = lines.slice(1, -1).some((l) => {
+    const rule = Number(/^\((\d+)\) /.exec(l)?.[1] ?? 0);
+    if (rule && rule <= branches) return false;
+    return /→ not met\.|→ blocked\.|→ too large\.|→ not enough |→ limit reached\.|→ too soon\./.test(l);
+  });
+  if (s.gold.action === "SWAP") expect(failed, `${s.id}\n${s.trace}`).toBe(false);
+  expect(s.trace!.length).toBeLessThanOrEqual(1200);
+}
+
+const days: MarketDay[] = Array.from({ length: 200 }, (_, i) => {
+  const fg = 5 + ((i * 37) % 90);
+  return {
+    date: new Date(Date.UTC(2024, 0, 1) + i * 86_400_000).toISOString().slice(0, 10),
+    t: Date.UTC(2024, 0, 1) + i * 86_400_000,
+    fg,
+    fgPrev: fg - 3,
+    fgClass: fg < 25 ? "Extreme Fear" : fg < 45 ? "Fear" : fg < 55 ? "Neutral" : fg < 75 ? "Greed" : "Extreme Greed",
+    px: { SOL: 80 + (i % 50) * 3, ETH: 2000 + (i % 40) * 50, NEAR: 1.5 + (i % 30) * 0.2 },
+  };
+});
+
+const scenarios = (n: number, seed = 1): Scenario[] =>
+  generate(rng(seed), days, n, [0, 1, 2, 3]).map((s, i) => ({ ...s, id: `t-${i}`, split: "eval" }));
+
+describe("fine-tuning scenarios", () => {
+  const all = scenarios(600);
+
+  it("covers every family with both outcomes", () => {
+    for (const f of FAMILIES) {
+      const of = all.filter((s) => s.family === f);
+      expect(of.some((s) => s.gold.action === "SWAP")).toBe(true);
+      expect(of.some((s) => s.gold.action === "HOLD")).toBe(true);
+    }
+  });
+
+  it("only labels SWAPs the guardrails would sign, on the thesis asset", () => {
+    for (const s of all.filter((x) => x.gold.action === "SWAP")) {
+      expect(validateDecision(s.gold, guardrailContext(s.input)).ok).toBe(true);
+      expect([s.gold.fromAsset, s.gold.toAsset]).toContain(s.asset);
+      expect(s.input.thesis).toContain(`$${s.gold.amountUsd}`);
+    }
+  });
+
+  it("scores every gold decision as correct", () => {
+    for (const s of all) expect(score(s, s.gold)).toMatchObject({ valid: true, correct: true, guardrailReject: false });
+  });
+
+  it("is reproducible from the seed", () => {
+    expect(scenarios(20, 9).map((s) => s.input.thesis)).toEqual(scenarios(20, 9).map((s) => s.input.thesis));
+  });
+
+  it("counts a trade against a HOLD gold as a false swap, and a HOLD against a SWAP gold as missed", () => {
+    const holdGold = all.find((s) => s.gold.action === "HOLD" && !s.acceptAlt)!;
+    const swapGold = all.find((s) => s.gold.action === "SWAP")!;
+    expect(score(holdGold, { ...swapGold.gold })).toMatchObject({ correct: false, falseSwap: true });
+    expect(score(swapGold, { ...holdGold.gold })).toMatchObject({ correct: false, missedSwap: true });
+    expect(score(swapGold, null)).toMatchObject({ valid: false, correct: false, missedSwap: true });
+  });
+
+  describe("v4 training reasoning (trace)", () => {
+    it("is present on every scenario: rules, a check per rule, then a verdict that matches gold", () => {
+      for (const s of all) wellFormed(s);
+    });
+
+    it("states every comparison with the boolean it actually has", () => {
+      let n = 0;
+      for (const s of all) n += recheck(s);
+      expect(n).toBeGreaterThan(all.length);
+    });
+
+    it("writes reasoning first in the training answer, which still parses as a decision", () => {
+      for (const s of all.slice(0, 50)) {
+        const raw = trainingAnswer(s);
+        expect(Object.keys(JSON.parse(raw))[0]).toBe("reasoning");
+        expect(parseDecision(raw)).toMatchObject({ action: s.gold.action, reasoning: s.trace });
+      }
+    });
+
+    it("leaves gold untouched, so the scenario files keep their pre-v3 bytes", () => {
+      for (const s of all.slice(0, 50)) {
+        const { trace: _t, ...rest } = s;
+        expect(Object.keys(rest)).toEqual(["family", "phrasing", "date", "asset", "input", "gold", "acceptAlt", "id", "split"]);
+        expect(s.gold.reasoning).not.toContain("Decision:");
+      }
+    });
+  });
+
+  describe("v4 families", () => {
+    const v4: Scenario[] = generateV4(rng(3), days, 800, [0, 1, 2, 3]).map((s, i) => ({ ...s, id: `v4-${i}`, split: "eval" }));
+
+    it("covers every family with both outcomes", () => {
+      for (const f of V4_FAMILIES) {
+        const of = v4.filter((s) => s.family === f);
+        expect(of.length, f).toBeGreaterThan(50);
+        expect(of.some((s) => s.gold.action === "SWAP"), f).toBe(true);
+        expect(of.some((s) => s.gold.action === "HOLD"), f).toBe(true);
+      }
+    });
+
+    it("trains both directions where the thesis goes either way", () => {
+      for (const f of ["band", "alternate"]) {
+        const swaps = v4.filter((s) => s.family === f && s.gold.action === "SWAP");
+        expect(new Set(swaps.map((s) => s.gold.fromAsset === "USDC")).size, f).toBe(2);
+      }
+    });
+
+    it("writes well-formed traces whose every stated comparison and sum is right", () => {
+      let n = 0;
+      for (const s of v4) {
+        wellFormed(s);
+        n += recheck(s);
+      }
+      expect(n).toBeGreaterThan(v4.length);
+      expect(v4.some((s) => /% of \S+ [\d.]+ = /.test(s.trace!))).toBe(true);
+      expect(v4.some((s) => / seconds ago = /.test(s.trace!))).toBe(true);
+    });
+
+    it("only labels SWAPs the guardrails would sign, and scores every gold as correct", () => {
+      for (const s of v4) {
+        if (s.gold.action === "SWAP") {
+          expect(validateDecision(s.gold, guardrailContext(s.input)).ok, s.id).toBe(true);
+          expect(s.pair, s.id).toEqual({ from: s.gold.fromAsset, to: s.gold.toAsset });
+        }
+        expect(score(s, s.gold), s.id).toMatchObject({ valid: true, correct: true, guardrailReject: false });
+      }
+    });
+
+    it("scores the pair the branch chose: the opposite direction is a false swap", () => {
+      const swap = v4.find((s) => s.family === "band" && s.gold.action === "SWAP")!;
+      const flipped = { ...swap.gold, fromAsset: swap.gold.toAsset, toAsset: swap.gold.fromAsset };
+      expect(score(swap, flipped).correct).toBe(false);
+    });
+
+    it("accepts an approximate amount only where the thesis is approximate", () => {
+      const v = v4.find((s) => s.family === "vague" && s.gold.action === "SWAP")!;
+      const fixed = v4.find((s) => s.family === "single" && s.gold.action === "SWAP")!;
+      expect(score(v, { ...v.gold, amountUsd: v.gold.amountUsd! * 1.3 }).correct).toBe(true);
+      expect(score(fixed, { ...fixed.gold, amountUsd: fixed.gold.amountUsd! * 1.3 }).correct).toBe(false);
+    });
+
+    it("never repeats a tick-test thesis or its numbers", () => {
+      for (const s of v4) {
+        const t = s.input.thesis;
+        expect(/(under|below|less than) 30\b/.test(t) && /SOL .*\$150\b/.test(t), t).toBe(false);
+        expect(/10% of my spendable/.test(t), t).toBe(false);
+        expect(/\$40 /.test(t) && /2 hours/.test(t), t).toBe(false);
+      }
+    });
+
+    it("is reproducible from the seed", () => {
+      const a = generateV4(rng(5), days, 40, [0, 1, 2]).map((s) => s.trace);
+      expect(generateV4(rng(5), days, 40, [0, 1, 2]).map((s) => s.trace)).toEqual(a);
+    });
+  });
+
+  describe("v5 families", () => {
+    const v5: Scenario[] = generateV5(rng(11), days, 1400, [0, 1, 2, 3]).map((s, i) => ({ ...s, id: `v5-${i}`, split: "eval" }));
+    const of = (f: string) => v5.filter((s) => s.family === f);
+    const freq = (s: Scenario) => s.input.levers.maxTradesPerDay !== undefined;
+
+    it("covers every family with both outcomes, most rows with the frequency fields", () => {
+      for (const f of V5_FAMILIES) {
+        expect(of(f).length, f).toBeGreaterThan(40);
+        expect(of(f).some((s) => s.gold.action === "SWAP"), f).toBe(true);
+        expect(of(f).some((s) => s.gold.action === "HOLD"), f).toBe(true);
+      }
+      const share = v5.filter(freq).length / v5.length;
+      expect(share).toBeGreaterThan(0.65);
+      expect(share).toBeLessThan(0.9);
+    });
+
+    it("writes well-formed traces whose every comparison and sum is right, on the numbers the prompt shows", () => {
+      let n = 0;
+      let read = 0;
+      for (const s of v5) {
+        wellFormed(s);
+        n += recheck(s);
+        read += readsPrompt(s);
+      }
+      expect(n).toBeGreaterThan(v5.length * 2);
+      expect(read).toBeGreaterThan(v5.length);
+      for (const re of [/^Trades today: .* → limit reached\.$/m, /^Last trade .* minutes\. Min gap: .* → too soon\.$/m, /^Lifetime trades: .* → limit reached\.$/m, /^No trades yet → spacing ok\.$/m, / room under its \d+% cap: /, /, rounded down to \d+\./]) {
+        expect(v5.some((s) => re.test(s.trace!)), String(re)).toBe(true);
+      }
+    });
+
+    it("only labels SWAPs the guardrails would sign (frequency rules included), and scores every gold as correct", () => {
+      for (const s of v5) {
+        if (s.gold.action === "SWAP") {
+          expect(validateDecision(s.gold, guardrailContext(s.input)).ok, s.id).toBe(true);
+          expect(s.pair, s.id).toEqual({ from: s.gold.fromAsset, to: s.gold.toAsset });
+        }
+        expect(score(s, s.gold), s.id).toMatchObject({ valid: true, correct: true, guardrailReject: false });
+      }
+    });
+
+    it("blocks a met thesis on the daily cap, the spacing or the lifetime cap, and those holds are guardrail-true", () => {
+      const blocked = v5.filter((s) => s.gold.action === "HOLD" && /→ (limit reached|too soon)\.$/m.test(s.trace!));
+      expect(blocked.length).toBeGreaterThan(v5.length * 0.03);
+      for (const s of blocked) {
+        const swap = { ...s.gold, action: "SWAP" as const, fromAsset: s.pair!.from, toAsset: s.pair!.to, amountUsd: 1 };
+        const rules = validateDecision(swap, guardrailContext(s.input)).violations.map((v) => v.rule);
+        expect(rules.some((r) => r === "daily_trade_limit" || r === "trade_spacing" || r === "trade_limit"), `${s.id}\n${s.trace}`).toBe(true);
+      }
+    });
+
+    it("applies the frequency rules only when the prompt shows them", () => {
+      const s = v5.find((x) => freq(x) && /^Trades today: .* → limit reached\.$/m.test(x.trace!))!;
+      const { maxTradesPerDay: _d, minTradeGapMin: _g, ...levers } = s.input.levers;
+      const hidden = { ...s.input, levers };
+      expect(guardrailContext(hidden)).toMatchObject({ tradesToday: 0, lastTradeAt: null });
+      expect(contextOf({ input: hidden }).short_term.trades_today).toBeUndefined();
+    });
+
+    it("alternation: a fresh strategy that starts with a buy holds none, and the allocation cap blocks rarely", () => {
+      const alt = of("alternate");
+      const fresh = alt.filter((s) => !s.input.state.trades.length && /^Rules: \(1\) If last \w+ trade was a sell or none yet: buy/.test(s.trace!));
+      expect(fresh.length).toBeGreaterThan(5);
+      for (const s of fresh) expect(s.input.balances[s.asset], `${s.id} ${s.input.thesis}\n${s.trace}`).toBe(0);
+      expect(fresh.some((s) => s.gold.action === "SWAP")).toBe(true);
+      const overCap = alt.filter((s) => /would be .*% of the portfolio/.test(s.trace!)).length / alt.length;
+      expect(overCap).toBeLessThan(0.08);
+      expect(alt.filter((s) => s.gold.action === "SWAP").length / alt.length).toBeGreaterThan(0.3);
+    });
+
+    it("OR rules: a SWAP often has just one of its rules met", () => {
+      const swaps = of("or").filter((s) => s.gold.action === "SWAP");
+      const oneMet = swaps.filter((s) => (s.trace!.match(/→ met\./g) ?? []).length === 1);
+      expect(oneMet.length / swaps.length).toBeGreaterThan(0.5);
+      for (const s of swaps) expect(s.trace, s.id).toMatch(/^Rule \d applies\.$/m);
+    });
+
+    it("fit to the limits: each term binds somewhere, and the size is the floor of the smallest", () => {
+      const swaps = of("fit").filter((s) => s.gold.action === "SWAP");
+      const bound = new Set<string>();
+      for (const s of swaps) {
+        const m = /^Size: min\(([^)]*)\) = /m.exec(s.trace!)!;
+        const terms = m[1]!.split(", ").map(Number);
+        const i = terms.indexOf(Math.min(...terms));
+        bound.add(`${s.gold.fromAsset === "USDC" ? "buy" : "sell"}-${i}`);
+        expect(s.gold.amountUsd, s.id).toBe(Math.floor(Math.min(...terms)));
+        expect(s.gold.amountUsd!, s.id).toBeLessThanOrEqual(Math.min(s.input.levers.maxTradeUsd, s.input.levers.autonomy === "autopilot" ? AUTOPILOT_HARD_CAP_USD : Infinity));
+      }
+      expect([...bound].sort()).toEqual(["buy-0", "buy-1", "buy-2", "sell-0", "sell-1"]);
+      expect(of("fit").some((s) => /Decision: HOLD, no room to trade\./.test(s.trace!))).toBe(true);
+    });
+
+    it("never repeats a tick-test thesis or its numbers, nor a held-out tick shape", () => {
+      for (const s of v5) {
+        const t = s.input.thesis;
+        expect(/(under|below|less than) 30\b/.test(t) && /SOL .*\$150\b/.test(t), t).toBe(false);
+        expect(/\b10% of my spendable/.test(t), t).toBe(false);
+        expect(/\$40 /.test(t) && /\b2 hours/.test(t), t).toBe(false);
+        if (s.family === "or") expect(s.trace, s.id).not.toMatch(/Fear & Greed (below|above|at or below|at or above) 75\b|ETH price (below|above|at or below|at or above) \$4000\b/);
+        expect(/as much .* as my limits allow/.test(t), t).toBe(false);
+        // Held-out shapes: an "unless" exception, a condition on another asset, a cap per day.
+        expect(/\bunless\b/i.test(t), t).toBe(false);
+        expect(/per day|a day\b|today/i.test(t), t).toBe(false);
+        for (const c of ["SOL", "ETH", "NEAR"].filter((x) => x !== s.asset)) expect(t.includes(c), t).toBe(false);
+      }
+      for (const s of of("fit")) {
+        expect(s.input.levers.maxTradeUsd, s.id).not.toBe(150);
+        expect(s.input.levers.reserveFloorUsdc, s.id).not.toBe(1600);
+      }
+    });
+
+    it("keeps the original theses' unseen phrasing out", () => {
+      expect(of("classic").some((s) => s.phrasing === V5_HELD_OUT_FRAME)).toBe(false);
+    });
+
+    it("is reproducible from the seed", () => {
+      const a = generateV5(rng(5), days, 40, [0, 1, 2]).map((s) => s.trace);
+      expect(generateV5(rng(5), days, 40, [0, 1, 2]).map((s) => s.trace)).toEqual(a);
+    });
+  });
+
+  it("frequency lines: a trade too soon after the last one, from the prompt's seconds_ago", () => {
+    const levers = { ...defaultLevers("balanced"), allowedAssets: ["USDC", "SOL"] as ("USDC" | "SOL")[], maxTradesPerDay: 3, minTradeGapMin: 90 };
+    const now = Date.UTC(2024, 5, 1, 15);
+    const state = { ...all[0]!.input.state, trades: [{ at: now - 80 * 60_000, fromAsset: "USDC" as const, toAsset: "SOL" as const, amountUsd: 20 }], lifetimeTrades: 1, tradesToday: 1, tradesDay: "2024-06-01", lastTradeAt: now - 80 * 60_000 };
+    const input = { ...all[0]!.input, levers, state, now, balances: { USDC: 1000, NEAR: 0, ETH: 0, SOL: 0 } };
+    const t = traceSpec({ branches: [{ when: [], side: "buy", a: "SOL", size: { k: "usd", usd: 20 } }], also: [] }, input);
+    expect(t.trace).toContain("Trades today: 1. Max per day: 3. 1 < 3 is true → ok.");
+    expect(t.trace).toContain("Last trade 4800 seconds ago = 80 minutes. Min gap: 90 minutes. 80 >= 90 is false → too soon.");
+    expect(t.gold.action).toBe("HOLD");
+  });
+
+  it("accepts a smaller trade the guardrails allow when limits block the thesis trade, and only that", () => {
+    const buys = all.filter((s) => s.acceptAlt && s.family !== "greed_sell" && s.family !== "take_profit");
+    expect(buys.length).toBeGreaterThan(0);
+    let checked = 0;
+    for (const s of buys) {
+      const swap = (amountUsd: number) => ({ ...s.gold, action: "SWAP" as const, fromAsset: "USDC" as const, toAsset: s.asset, amountUsd });
+      const amounts = [50, 25, 10, 5, 1];
+      const allowed = amounts.find((a) => validateDecision(swap(a), guardrailContext(s.input)).ok);
+      const rejected = amounts.find((a) => !validateDecision(swap(a), guardrailContext(s.input)).ok);
+      if (allowed !== undefined) {
+        expect(score(s, swap(allowed)).correct).toBe(true);
+        checked++;
+      }
+      if (rejected !== undefined) expect(score(s, swap(rejected))).toMatchObject({ correct: false, falseSwap: true, guardrailReject: true });
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});

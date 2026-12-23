@@ -1,0 +1,22 @@
+import type { Metadata } from "next";
+import { Planned } from "@/components/Planned";
+
+export const metadata: Metadata = { title: "Pool" };
+
+export default function PoolPage() {
+  return (
+    <Planned
+      kicker="▶ Trade"
+      title="Pool"
+      intro="Deposit into the Shade liquidity pool (SHLP, working name). The pool is the counterparty to perps and provides swap liquidity."
+      heading="You hold the shares"
+      body="The pool is a smart contract, not an account we control. You mint pool shares when you deposit and burn them to withdraw, without us. No admin key can move pool funds; our agent only runs keeper jobs anyone could run."
+      privacy="Your deposit can come through Confidential Intents so it isn't linked to your wallet. Pool size and open interest stay public, because they set the share price."
+      ideas={[
+        ["Yield", "A share of open, close, borrow and swap fees and liquidation remainders. Traders' profits are the pool's loss, so it carries real risk."],
+        ["AI credits", "Part of the fees accrues to depositors as credits for running agents. Not a token and not redeemable for cash."],
+        ["Assets", "USDC, NEAR, BTC, ETH and SOL, each with a target weight and open-interest caps."],
+      ]}
+    />
+  );
+}

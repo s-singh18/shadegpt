@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { ASSETS, Asset, type Amounts, portfolioValueUsd } from "./assets";
 import type { AgentDecision } from "./decision";
-import { AUTOPILOT_HARD_CAP_USD, type Levers } from "./levers";
+import { AUTOPILOT_HARD_CAP_USD, type Levers, effectiveMaxTradesPerDay, effectiveMinTradeGapMin } from "./levers";
 
 export const GuardrailRule = z.enum([
   "paused",
@@ -25,6 +25,9 @@ export const GuardrailRule = z.enum([
   "quote_expired",
   "slippage",
   "trade_limit",
+  "daily_trade_limit",
+  "trade_spacing",
+  "autopilot_no_limit",
 ]);
 export type GuardrailRule = z.infer<typeof GuardrailRule>;
 
@@ -73,6 +76,12 @@ export interface GuardrailContext {
   now: number;
   /** Trades this strategy has ever executed, for levers.maxLifetimeTrades. */
   lifetimeTrades: number;
+  /** Trades executed (or simulated) this UTC day, for the daily cap. */
+  tradesToday: number;
+  /** When the last trade executed (or was simulated); null if never. */
+  lastTradeAt: number | null;
+  /** A deterministic stop-loss / take-profit exit: exempt from spacing, never from the daily cap. */
+  exit: boolean;
 }
 
 const EPS = 1e-9;
@@ -91,6 +100,11 @@ export function drawdownBreached(levers: Pick<Levers, "maxDailyDrawdownPct">, da
 export function priceImpactBps(amountInUsd: number, amountOutUsd: number): number {
   if (amountInUsd <= 0) return 0;
   return Math.max(0, ((amountInUsd - amountOutUsd) / amountInUsd) * 10_000);
+}
+
+/** Autopilot without a lifetime trade cap: refused, and the agent stands down rather than evaluate it. */
+export function autopilotNeedsLimit(levers: Pick<Levers, "autonomy" | "maxLifetimeTrades">): boolean {
+  return levers.autonomy === "autopilot" && levers.maxLifetimeTrades === undefined;
 }
 
 export function validateDecision(decision: AgentDecision, ctx: GuardrailContext): GuardrailResult {
@@ -119,6 +133,21 @@ export function validateDecision(decision: AgentDecision, ctx: GuardrailContext)
   // The strategy's own lifetime trade limit: once reached, no further swap is signed.
   if (levers.maxLifetimeTrades !== undefined && ctx.lifetimeTrades >= levers.maxLifetimeTrades) {
     v.push({ rule: "trade_limit", message: `This strategy has executed ${ctx.lifetimeTrades} of its ${levers.maxLifetimeTrades} allowed trades.` });
+  }
+  // Autopilot must have a lifetime cap. The browser refuses to seal without one; this catches
+  // strategies sealed before that rule existed.
+  if (autopilotNeedsLimit(levers)) {
+    v.push({ rule: "autopilot_no_limit", message: "Autopilot requires Max trades. Edit the strategy and set it." });
+  }
+  // Frequency: a strategy can never trade on every evaluation indefinitely.
+  const perDay = effectiveMaxTradesPerDay(levers);
+  if (ctx.tradesToday >= perDay) {
+    v.push({ rule: "daily_trade_limit", message: `${ctx.tradesToday} of ${perDay} trades allowed today already executed.` });
+  }
+  const gapMin = effectiveMinTradeGapMin(levers);
+  if (!ctx.exit && ctx.lastTradeAt !== null && ctx.now - ctx.lastTradeAt < gapMin * 60_000) {
+    const waitMin = Math.ceil((gapMin * 60_000 - (ctx.now - ctx.lastTradeAt)) / 60_000);
+    v.push({ rule: "trade_spacing", message: `Last trade was under ${gapMin} min ago; next trade allowed in ${waitMin} min.` });
   }
 
   // 3. Assets.

@@ -3,6 +3,7 @@ import {
   MEMORY_DIGEST_MAX_BYTES,
   AgentFunctionKeyStatement,
   AgentKeyStatement,
+  AgentSolanaDelegateStatement,
   AgentTradingKeyStatement,
   ApprovalSignature,
   AttestationReport,
@@ -44,6 +45,12 @@ export function getAgentFunctionKeys(accountId: string): AgentFunctionKeyStateme
 export function getAgentTradingKey(accountId: string): AgentTradingKeyStatement | null {
   const r = getDb().prepare("SELECT statement FROM agent_trading_keys WHERE account_id = ?").get(accountId) as Row | undefined;
   return r ? AgentTradingKeyStatement.parse(p(r.statement)) : null;
+}
+
+/** Solana: the enclave's delegate key for this account's vault. The browser verifies it before use. */
+export function getAgentSolanaDelegate(accountId: string): AgentSolanaDelegateStatement | null {
+  const r = getDb().prepare("SELECT statement FROM agent_solana_delegates WHERE account_id = ?").get(accountId) as Row | undefined;
+  return r ? AgentSolanaDelegateStatement.parse(p(r.statement)) : null;
 }
 
 // ---- strategies --------------------------------------------------------------------------------
@@ -187,11 +194,15 @@ export function saveStrategyMemory(accountId: string, id: string, envelope: Seal
  * state write while the barrier is set, and `agentWork` lifts it as it serves the cleared state,
  * so the next tick's write lands normally. A tick that spans a whole serve-and-clear cycle could
  * still slip through; the user would press Forget again.
+ *
+ * It also pauses the strategy, in the same statement. A running agent would otherwise re-brief
+ * itself from the old thesis within seconds and rebuild the memory just cleared. Forget leaves a
+ * clean slate on the existing brief and levers; the user presses Resume to start it again.
  */
 export function forgetStrategyMemory(accountId: string, id: string): void {
   const r = getDb()
-    .prepare("UPDATE strategies SET memory = NULL, state = NULL, state_cleared_at = ? WHERE id = ? AND account_id = ?")
-    .run(Date.now(), id, accountId);
+    .prepare("UPDATE strategies SET memory = NULL, state = NULL, state_cleared_at = ?, status = 'paused', updated_at = ? WHERE id = ? AND account_id = ?")
+    .run(Date.now(), Date.now(), id, accountId);
   if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
 }
 
@@ -366,6 +377,11 @@ export function applyResults(b: ResultsBatch): number {
       db.prepare(
         "INSERT INTO agent_trading_keys (account_id, trading_account_id, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET trading_account_id = excluded.trading_account_id, statement = excluded.statement, updated_at = excluded.updated_at",
       ).run(k.accountId, k.tradingAccountId, j(k), now);
+    }
+    for (const k of b.agentSolanaDelegates) {
+      db.prepare(
+        "INSERT INTO agent_solana_delegates (account_id, delegate, statement, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET delegate = excluded.delegate, statement = excluded.statement, updated_at = excluded.updated_at",
+      ).run(k.accountId, k.delegate, j(k), now);
     }
     for (const w of b.withdrawals) {
       // `done` retires the request, so the agent is never served it again. Anything else records

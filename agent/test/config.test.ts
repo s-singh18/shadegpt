@@ -4,7 +4,7 @@ import { readConfig } from "../src/config";
 /** A minimal environment that passes every check, so each test varies one thing. */
 const base = (over: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   INTERNAL_TOKEN: "t",
-  MARKET: "testnet",
+  CHAIN: "near", MARKET: "testnet",
   NEAR_RPC_URL: "https://rpc.testnet.fastnear.com",
   ...over,
 });
@@ -69,7 +69,7 @@ describe("readConfig: other boot refusals", () => {
   });
 
   it("refuses live execution against the mock market", () => {
-    expect(() => readConfig(base({ MARKET: "mock", EXECUTION_ENABLED: "1" }))).toThrow(/MARKET=live or MARKET=testnet/);
+    expect(() => readConfig(base({ MARKET: "mock", EXECUTION_ENABLED: "1" }))).toThrow(/needs a real market/);
   });
 });
 
@@ -87,7 +87,20 @@ describe("readConfig: Phala engine", () => {
       maxTokens: 4000,
       composeHashes: [],
       zdr: true,
+      e2ee: "off",
     });
+  });
+
+  it("parses PHALA_E2EE, and refuses v2 in production since it does not protect the reply key", () => {
+    expect(readConfig(base({ PHALA_E2EE: "2.1" })).phala.e2ee).toBe("2.1");
+    expect(readConfig(base({ PHALA_E2EE: "2" })).phala.e2ee).toBe("2");
+    expect(() => readConfig(base({ PHALA_E2EE: "on" }))).toThrow(/PHALA_E2EE/);
+    const prod = {
+      NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "phala", PHALA_AI_API_KEY: "k",
+      CHAIN: "near", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc",
+    };
+    expect(() => readConfig({ ...prod, PHALA_E2EE: "2" })).toThrow(/PHALA_E2EE=2/);
+    expect(readConfig({ ...prod, PHALA_E2EE: "2.1" }).phala.e2ee).toBe("2.1");
   });
 
   it("parses the compose-hash allowlist and refuses malformed entries", () => {
@@ -102,5 +115,31 @@ describe("readConfig: Phala engine", () => {
     expect(readConfig(base({ PHALA_REASONING_EFFORT: "high" })).phala.reasoningEffort).toBe("high");
     expect(() => readConfig(base({ PHALA_REASONING_EFFORT: "max" }))).toThrow(/PHALA_REASONING_EFFORT/);
     expect(() => readConfig(base({ NEARAI_REASONING_EFFORT: "max" }))).toThrow(/NEARAI_REASONING_EFFORT/);
+  });
+});
+
+describe("readConfig: local engine", () => {
+  it("defaults to Ollama on loopback", () => {
+    expect(readConfig(base({ ENGINE: "local" })).local).toEqual({
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen3:4b-instruct",
+      maxTokens: 1500,
+    });
+  });
+
+  it.each(["http://localhost:1234/v1", "http://127.0.0.1:8080/v1/", "http://[::1]:11434/v1"])("accepts the loopback URL %s", (url) => {
+    expect(() => readConfig(base({ ENGINE: "local", LOCAL_BASE_URL: url }))).not.toThrow();
+  });
+
+  it.each(["http://192.168.1.20:11434/v1", "https://api.example.com/v1", "http://127.0.0.1.evil.com/v1", "nope"])(
+    "refuses the non-loopback URL %s, so the prompt never leaves the machine",
+    (url) => {
+      expect(() => readConfig(base({ ENGINE: "local", LOCAL_BASE_URL: url }))).toThrow(/LOCAL_BASE_URL must be a loopback/);
+    },
+  );
+
+  it("is refused in production without ALLOW_DEV", () => {
+    const prod = { NODE_ENV: "production", INTERNAL_TOKEN: "x", ATTESTATION: "tee", ENGINE: "local", CHAIN: "near", MARKET: "live", SIGNALS: "live", ACCOUNT_KEY_CHECK: "rpc" };
+    expect(() => readConfig(prod)).toThrow(/ENGINE=local/);
   });
 });

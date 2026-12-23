@@ -33,7 +33,7 @@ export function Landing() {
             <Button>Press start: my agents →</Button>
           </Link>
         ) : (
-          <Button onClick={() => void connect()} disabled={connecting}>
+          <Button onClick={() => void connect()} loading={connecting}>
             {connecting ? "Connecting…" : "Connect wallet"}
           </Button>
         )}

@@ -5,7 +5,7 @@ import { AGENT_TYPES } from "@/lib/agentTypes";
 import { agentById } from "@/lib/catalog";
 import { useApprovals, useSnapshot, useStrategies } from "@/lib/client/hooks";
 import { AgentPortrait } from "../game";
-import { Pill, ago } from "../ui";
+import { Loading, Pill, ago } from "../ui";
 import { TypeBadge } from "./TypeBadge";
 
 export function MyAgents() {
@@ -15,7 +15,7 @@ export function MyAgents() {
   const health = new Map(snap?.snapshot?.strategies.map((s) => [s.id, s]) ?? []);
   const awaiting = new Set(approvals?.filter((a) => a.status === "pending").map((a) => a.request?.strategyId) ?? []);
 
-  if (!data) return <p className="text-dim">Loading…</p>;
+  if (!data) return <Loading />;
   return (
     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-testid="strategy-list">
       {data.map((s) => {

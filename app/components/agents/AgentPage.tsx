@@ -2,6 +2,7 @@
 // One page per agent: profile, metrics, Copilot approvals and activity log (if you own it) and its strategy, together.
 // `id` is a marketplace listing id (hire it) or one of your agents' ids (manage it).
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { type AgentListing, RISK_TONE, STATUS_LABEL, agentById, canHire } from "@/lib/catalog";
 import { type OpenedStrategy, useStrategies } from "@/lib/client/hooks";
@@ -9,7 +10,7 @@ import { Gate } from "../Gate";
 import { useApp } from "../Providers";
 import { AgentPortrait, PreviewNote, Stars } from "../game";
 import { FinancialStrategyForm, PreviewStrategyForm } from "../strategy/StrategyBuilder";
-import { Pill } from "../ui";
+import { Loading, Pill } from "../ui";
 import { TradingAccessLine } from "../account/TradingAccessLine";
 import { ActivityLog } from "./ActivityLog";
 import { AgentApprovals } from "./AgentApprovals";
@@ -37,6 +38,15 @@ function NotFound() {
     <div className="space-y-3">
       <BackLink />
       <p className="text-dim">No agent here.</p>
+    </div>
+  );
+}
+
+function Terminated() {
+  return (
+    <div className="space-y-3">
+      <BackLink href="/agents/mine" label="My agents" />
+      <p className="text-dim">This agent was terminated.</p>
     </div>
   );
 }
@@ -153,9 +163,13 @@ function ListingPage({ listing }: { listing: AgentListing }) {
 
 function OwnedAgentPage({ id }: { id: string }) {
   const { data: strategies } = useStrategies();
-  if (!strategies) return <p className="text-dim">Loading…</p>;
-  const agent = strategies.find((s) => s.id === id);
-  if (!agent) return <NotFound />;
+  // An agent that disappears while its page is open was terminated (here, while we navigate
+  // away, or in another tab). Say so rather than "No agent here."
+  const [seen, setSeen] = useState(false);
+  const agent = strategies?.find((s) => s.id === id);
+  if (agent && !seen) setSeen(true);
+  if (!strategies) return <Loading />;
+  if (!agent) return seen ? <Terminated /> : <NotFound />;
   return <OwnedAgent agent={agent} />;
 }
 
@@ -164,6 +178,10 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
   const listing = p?.templateId ? (agentById(p.templateId) ?? null) : null;
   const type = p?.agentType ?? "financial";
   const financial = type === "financial";
+  // Remount the form only when the sealed strategy itself changes (a re-seal), not on every
+  // updated_at bump: pause, resume, forget and the agent pausing itself also bump it, and a
+  // remount there would silently throw away edits the user hasn't saved yet.
+  const formKey = useMemo(() => JSON.stringify(p), [p]);
   const sections = [
     { id: "metrics", label: "Metrics" },
     ...(financial
@@ -200,7 +218,7 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
           )}
           <section id="strategy" className="scroll-mt-20">
             <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
-            {p ? <FinancialStrategyForm key={agent.updatedAt} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}
+            {p ? <FinancialStrategyForm key={formKey} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}
           </section>
         </div>
       </div>
