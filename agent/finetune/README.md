@@ -32,6 +32,39 @@ on unseen wording.
 This teaches thesis-following on the signals the prompt carries. It does not teach market
 prediction, and it cannot teach indicators (RSI, moving averages, ...) the prompt does not contain.
 
+## Training reasoning (v4 and later)
+
+Every answer is written by one tracer (`trace.ts`) from a small spec of the thesis: its rules, one
+check line per rule against the numbers as the prompt shows them, the trade against the limits,
+then `Decision:`. Every comparison and sum is computed in code and recomputed by the tests.
+`scenarios-v4.ts` adds compound AND, percentage sizing, rebalancing bands, per-side caps,
+alternation, day-over-day change and vague wording (`scenarios-eval-v2.jsonl`).
+
+`scenarios-v5.ts` adds (`scenarios-eval-v3.jsonl`, held-out frame 3):
+
+| family | thesis | the skill |
+|---|---|---|
+| `or` | buy $N when A or B (either / whichever comes first / if any of) | one branch per condition; the first met applies |
+| `fit` | buy or sell the most the limits allow | `Size: min(max trade, spendable USDC, room under the allocation cap)`, one line per term |
+| `alternate` | rebuilt: a fresh strategy holds none of the asset, outcomes balanced | v4's version biased toward an over-cap block |
+| `classic` | the six original theses (frames 0-2) | with the frequency fields production prompts carry |
+
+About 78% of v5 rows carry the frequency fields the app seals for every strategy:
+`max_trades_per_day` and `min_minutes_between_trades` under limits, `trades_today` under
+short_term, and `max_lifetime_trades` for every autopilot strategy. The trace then checks each
+(`Trades today: 2. Max per day: 3. 2 < 3 is true → ok.`, spacing from `recent_trades[0].seconds_ago`
+in minutes), and about one HOLD in six is a met thesis that one of them blocks. The rest of the v4
+families are reused with those fields added; v4's own alternate rows stay out of the training mix.
+Percentages are written out as a multiplication (`25% of spendable_usdc 1710 = 1710 × 0.25 = 427.5`).
+
+**Frozen eval files.** `scenarios-eval.jsonl` (sha256 `1be25383…`) and `scenarios-eval-v2.jsonl`
+keep their bytes: each set comes from its own seed, and `ft:build` only checks eval-v2 against the
+regenerated set once it exists. Check the hash after every build.
+
+**Held out of every training set:** the tick test's theses and numbers, and three tick shapes
+(`unless`, `two_assets`, `daily_cap`: an "unless" exception, a condition on two assets at once, a
+cap per day in the thesis). The tests fail if a training thesis comes close.
+
 ## Run it
 
 ```sh
@@ -58,7 +91,16 @@ finetune/.venv/bin/mlx_lm.server --model mlx-community/Qwen3-4B-Instruct-2507-4b
 ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model pnpm ft:eval --name mlx-4b-lora
 
 pnpm ft:eval --compare ollama-qwen3-4b,mlx-4b-base,mlx-4b-lora
+
+# Tick-loop test: the agent's real tick() on scripted markets. Strategies are sealed the way the
+# app seals them (frequency fields on); --no-freq reproduces the prompts of runs before v5.
+ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model pnpm ft:ticktest --name mlx-4b-lora
+
+# Score several checkpoints on all three evals and the tick test (copy runs/score-v5.sh)
+cd finetune && caffeinate -ims zsh runs/score-v5.sh 1600 1400 1200 > runs/score-v5.log 2>&1
 ```
+
+Train and score on AC power with the lid open: on battery the Mac throttles until requests time out.
 
 `LOCAL_MODEL=default_model` tells `mlx_lm.server` to use the model and adapter it was started with.
 `mlx_lm.server` ignores `response_format`, so unlike Ollama nothing forces the output into the

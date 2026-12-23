@@ -10,8 +10,20 @@
 // then the verdict. Every number is read the way the prompt shows it (prompt.ts rounding), and every
 // "a op b is true/false" is computed here, never written by hand, so the tests can recompute them.
 // Gold for the v4 families comes from the same evaluation, and every gold SWAP passes validateDecision.
-import { type AgentDecision, type Asset, type GuardrailContext, allocationPct, effectiveMaxTradeUsd, validateDecision } from "@shade/shared";
+import {
+  type AgentDecision,
+  type Asset,
+  type GuardrailContext,
+  type GuardrailRule,
+  allocationPct,
+  effectiveMaxTradeUsd,
+  effectiveMaxTradesPerDay,
+  effectiveMinTradeGapMin,
+  portfolioValueUsd,
+  validateDecision,
+} from "@shade/shared";
 import type { PromptInput } from "../src/llm/prompt";
+import { tradesOn, utcDay } from "../src/state";
 
 export type Coin = Exclude<Asset, "USDC">;
 export type Op = "<" | ">" | "<=" | ">=";
@@ -27,8 +39,12 @@ export type Cond =
   | { k: "gap"; hours: number }
   /** The last trade of `a` was one of these (none: no trade of `a` yet). */
   | { k: "last"; a: Coin; is: (Side | "none")[] };
-/** usd: a fixed amount. pct: percent of spendable USDC (buy) or of the holding's value (sell). */
-export type Size = { k: "usd"; usd: number } | { k: "pct"; pct: number };
+/**
+ * usd: a fixed amount. pct: percent of spendable USDC (buy) or of the holding's value (sell).
+ * max: the most the limits allow: min(max trade, spendable USDC, room under the allocation cap)
+ * for a buy, min(max trade, the holding) for a sell, rounded down to whole dollars.
+ */
+export type Size = { k: "usd"; usd: number } | { k: "pct"; pct: number } | { k: "max" };
 export interface Branch {
   when: Cond[];
   side: Side;
@@ -48,6 +64,11 @@ export interface Traced {
   acceptAlt: boolean;
   /** The pair of the branch that applied, or null when none did. */
   pair: { from: Asset; to: Asset } | null;
+  /**
+   * A "max" size the guardrails still reject on size, balance or allocation: the shown numbers are
+   * rounded, so the most they allow can sit a cent over the real limit. Generators drop these.
+   */
+  bad?: boolean;
 }
 
 export const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
@@ -58,18 +79,25 @@ const stmt = (a: number, op: Op, b: number) => {
   return { ok, text: `${a} ${op} ${b} is ${ok}` };
 };
 
+/** Does the prompt show the frequency limits (max_trades_per_day, min_minutes_between_trades, trades_today)? prompt.ts's rule. */
+export const showsFrequency = (p: PromptInput) => p.levers.maxTradesPerDay !== undefined || p.levers.minTradeGapMin !== undefined;
+
 /** The guardrail context for a prompt, as the agent would build it before any quote. */
-// The guardrails as the model can see them from its prompt. Each scenario is one evaluation, not a
-// run of trades, so the frequency rules (daily cap, spacing) are left out, and so is the rule
-// that Autopilot needs Max trades: in production such a strategy stands down before the model
-// runs, so no prompt ever reaches it. Leaving them out keeps the gold decisions, and so the
-// scenario files, unchanged.
+// The guardrails as the model can see them from its prompt. The frequency rules (daily cap,
+// spacing) apply only when the prompt shows them: the app seals them for every strategy, but the
+// original and v4 scenarios predate them, and their gold (and so the scenario files) must not
+// change. Left out too is the rule that Autopilot needs Max trades: in production such a strategy
+// stands down before the model runs, so no prompt ever reaches it.
 export function guardrailContext(p: PromptInput): GuardrailContext {
   const levers = p.levers.autonomy === "autopilot" && p.levers.maxLifetimeTrades === undefined ? { ...p.levers, maxLifetimeTrades: Number.MAX_SAFE_INTEGER } : p.levers;
+  const freq = showsFrequency(p);
   return {
     levers, balances: p.balances, prices: p.prices, paused: false, dayStartValueUsd: p.state.dayStartValueUsd,
     quote: null, requireQuote: false, now: p.now, lifetimeTrades: p.state.lifetimeTrades,
-    tradesToday: 0, lastTradeAt: null, exit: false,
+    // As the loop computes them (loop.ts frequency()).
+    tradesToday: freq ? tradesOn(p.state, utcDay(p.now)) : 0,
+    lastTradeAt: freq ? (p.state.lastTradeAt ?? p.state.trades.at(-1)?.at ?? null) : null,
+    exit: false,
   };
 }
 
@@ -84,6 +112,8 @@ export interface Shown {
   pnl: (a: Coin) => number | null;
   value: (a: Coin) => number;
   spendable: number;
+  /** portfolio.value_usd */
+  total: number;
   lifetime: number;
   /** recent_trades as shown: newest first, at most 10. */
   recent: { from: Asset; to: Asset; usd: number; secs: number }[];
@@ -105,6 +135,7 @@ export function shown(p: PromptInput): Shown {
     },
     value: (a) => (p.balances[a] > 0 ? round(p.balances[a] * p.prices[a]) : 0),
     spendable: Math.max(0, round(p.balances.USDC - p.levers.reserveFloorUsdc)),
+    total: round(portfolioValueUsd(p.balances, p.prices)),
     lifetime: p.state.lifetimeTrades,
     recent: [...p.state.trades].reverse().slice(0, 10).map((t) => ({ from: t.fromAsset, to: t.toAsset, usd: round(t.amountUsd), secs: Math.max(0, Math.round((p.now - t.at) / 1000)) })),
   };
@@ -181,6 +212,7 @@ function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
 }
 
 function actionText(b: Branch): string {
+  if (b.size.k === "max") return b.side === "buy" ? `buy ${b.a} with as much USDC as the limits allow` : `sell as much ${b.a} as the limits allow for USDC`;
   if (b.size.k === "usd") return b.side === "buy" ? `buy ${b.a} with $${b.size.usd} of USDC` : `sell $${b.size.usd} of ${b.a} for USDC`;
   return b.side === "buy" ? `buy ${b.a} with ${b.size.pct}% of spendable USDC` : `sell ${b.size.pct}% of the ${b.a} holding for USDC`;
 }
@@ -189,9 +221,13 @@ const list = (ns: number[]) => (ns.length === 1 ? `rule ${ns[0]}` : `rules ${ns.
 
 // ---- limits ----------------------------------------------------------------------------------
 
+/** Failures that come from how often the strategy trades, not from this trade's size. */
+const FREQUENCY_FAILS = new Set(["trade limit reached", "daily trade limit reached", "too soon after the last trade"]);
+
 /**
  * The trade against the limits. Each explicit line is kept only when it agrees with
- * validateDecision; anything else the guardrails reject is quoted in their words.
+ * validateDecision; anything else the guardrails reject is quoted in their words. The lifetime
+ * cap, the daily cap and the spacing get a line each when the prompt shows them.
  */
 export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number): { lines: string[]; fails: string[] } {
   const swap: AgentDecision = { action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8, thesisConditionsMet: [], reasoning: "", memoryNote: null, suggestPause: null };
@@ -222,6 +258,31 @@ export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number)
       lines.push(`Spendable USDC: ${spendable}. Needed: ${amt}. ${c.text} → ${c.ok ? "ok" : "not enough spendable USDC"}.`);
       if (!c.ok) fails.push("not enough spendable USDC");
       shownRules.add("reserve_floor").add("insufficient_balance");
+    }
+  }
+  const explicit = (rule: GuardrailRule, ok: boolean, line: string, fail: string) => {
+    if (ok !== !hit(rule)) return;
+    lines.push(line);
+    if (!ok) fails.push(fail);
+    shownRules.add(rule);
+  };
+  const s = shown(p);
+  if (p.levers.maxLifetimeTrades !== undefined) {
+    const c = stmt(s.lifetime, "<", p.levers.maxLifetimeTrades);
+    explicit("trade_limit", c.ok, `Lifetime trades: ${s.lifetime}. Max lifetime trades: ${p.levers.maxLifetimeTrades}. ${c.text} → ${c.ok ? "ok" : "limit reached"}.`, "trade limit reached");
+  }
+  if (showsFrequency(p)) {
+    const today = tradesOn(p.state, utcDay(p.now));
+    const perDay = effectiveMaxTradesPerDay(p.levers);
+    const c = stmt(today, "<", perDay);
+    explicit("daily_trade_limit", c.ok, `Trades today: ${today}. Max per day: ${perDay}. ${c.text} → ${c.ok ? "ok" : "limit reached"}.`, "daily trade limit reached");
+    const gap = effectiveMinTradeGapMin(p.levers);
+    const last = s.recent[0];
+    if (!last) explicit("trade_spacing", true, `No trades yet → spacing ok.`, "");
+    else {
+      const mins = Math.floor(last.secs / 60);
+      const g = stmt(mins, ">=", gap);
+      explicit("trade_spacing", g.ok, `Last trade ${last.secs} seconds ago = ${mins} minutes. Min gap: ${gap} minutes. ${g.text} → ${g.ok ? "ok" : "too soon"}.`, "too soon after the last trade");
     }
   }
   for (const x of v) {
@@ -302,12 +363,23 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
   const to: Asset = b.side === "buy" ? b.a : "USDC";
   let amt: number;
   if (b.size.k === "usd") amt = b.size.usd;
-  else {
+  else if (b.size.k === "pct") {
     const base = b.side === "buy" ? s.spendable : s.value(b.a);
     amt = round((b.size.pct / 100) * base);
-    lines.push(`Size: ${b.size.pct}% of ${b.side === "buy" ? "spendable_usdc" : `${b.a} value_usd`} ${base} = ${amt}.`);
+    lines.push(`Size: ${b.size.pct}% of ${b.side === "buy" ? "spendable_usdc" : `${b.a} value_usd`} ${base} = ${base} × ${mult(b.size.pct)} = ${amt}.`);
     if (amt < 1) {
       lines.push(`Decision: HOLD, $${amt} is too small to trade.`);
+      const trace = lines.join("\n");
+      return { trace, gold: holdDecision(trace), acceptAlt: false, pair: { from, to } };
+    }
+  } else {
+    const terms = maxTerms(p, s, b);
+    lines.push(...terms.lines);
+    const m = round(Math.min(...terms.values));
+    amt = Math.floor(m);
+    lines.push(`Size: min(${terms.values.join(", ")}) = ${m}${amt === m ? "" : `, rounded down to ${amt}`}.`);
+    if (amt < 1) {
+      lines.push(`Decision: HOLD, no room to trade.`);
       const trace = lines.join("\n");
       return { trace, gold: holdDecision(trace), acceptAlt: false, pair: { from, to } };
     }
@@ -317,7 +389,9 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
   if (lim.fails.length) {
     lines.push(`Decision: HOLD, ${lim.fails.join(" and ")}.`);
     const trace = lines.join("\n");
-    return { trace, gold: holdDecision(trace), acceptAlt: true, pair: { from, to } };
+    // A "max" trade is sized to fit, so only the frequency limits may block it.
+    const bad = b.size.k === "max" && lim.fails.some((f) => !FREQUENCY_FAILS.has(f));
+    return { trace, gold: holdDecision(trace), acceptAlt: b.size.k !== "max", pair: { from, to }, ...(bad ? { bad } : {}) };
   }
   lines.push(`Decision: SWAP $${amt} ${from} → ${to}.`);
   const trace = lines.join("\n");
@@ -326,6 +400,30 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
     thesisConditionsMet: metTexts.slice(0, 10).map((t) => t.slice(0, 200)), reasoning: trace, memoryNote: null, suggestPause: null,
   };
   return { trace, gold, acceptAlt: false, pair: { from, to } };
+}
+
+/** 25 → "0.25", 5 → "0.05", 150 → "1.50": the multiplier a percentage stands for, written out. */
+const mult = (pct: number) => (pct / 100).toFixed(Number.isInteger(pct) ? 2 : 4);
+
+/**
+ * The terms of a "max" size, one line each: the max trade size, then what there is to spend
+ * (spendable USDC for a buy, the holding for a sell), then for a buy the room left under the
+ * asset's allocation cap, from portfolio.value_usd and the holding's value_usd as the prompt shows them.
+ */
+function maxTerms(p: PromptInput, s: Shown, b: Branch): { lines: string[]; values: number[] } {
+  const maxT = effectiveMaxTradeUsd(p.levers);
+  const lines = [`Max trade: ${maxT}.`];
+  if (b.side === "sell") {
+    const held = s.value(b.a);
+    lines.push(`${b.a} holding: value_usd ${held}.`);
+    return { lines, values: [maxT, held] };
+  }
+  lines.push(`Spendable USDC: ${s.spendable}.`);
+  const capPct = p.levers.maxAllocationPct[b.a];
+  const ceiling = round(s.total * (capPct / 100));
+  const room = round(ceiling - s.value(b.a));
+  lines.push(`${b.a} room under its ${capPct}% cap: portfolio ${s.total} × ${mult(capPct)} = ${ceiling}. ${ceiling} − ${b.a} value_usd ${s.value(b.a)} = ${room}.`);
+  return { lines, values: [maxT, s.spendable, room] };
 }
 
 /** The trace's verdict, for checking it against the gold action. */

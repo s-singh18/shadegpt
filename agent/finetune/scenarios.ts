@@ -12,6 +12,7 @@ import type { PromptInput } from "../src/llm/prompt";
 import type { StrategyState } from "../src/state";
 import { type Spec, guardrailContext, traceSpec } from "./trace";
 import type { V4Family } from "./scenarios-v4";
+import type { V5Family } from "./scenarios-v5";
 
 export { compare, guardrailContext, traceAction } from "./trace";
 
@@ -36,7 +37,7 @@ export const HELD_OUT_PHRASING = PHRASINGS - 1;
 export interface Scenario {
   id: string;
   split: "train" | "valid" | "eval";
-  family: Family | V4Family;
+  family: Family | V4Family | V5Family;
   phrasing: number;
   date: string;
   /** The asset the thesis trades against USDC. */
@@ -84,7 +85,7 @@ export const HOUR = 3_600_000;
 
 type Params = { asset: Asset; amt: number; th: number; k: number; h: number };
 
-const THESES: Record<Family, ((p: Params) => string)[]> = {
+export const THESES: Record<Family, ((p: Params) => string)[]> = {
   fear_buy: [
     (p) => `Buy $${p.amt} of ${p.asset} whenever the Fear & Greed index is below ${p.th}. Otherwise hold.`,
     (p) => `When the market is fearful (Fear & Greed under ${p.th}), accumulate ${p.asset} in $${p.amt} buys from USDC.`,

@@ -22,13 +22,13 @@ export type V4Family = (typeof V4_FAMILIES)[number];
 export const V4_FRAMES = 4;
 export const V4_HELD_OUT_FRAME = V4_FRAMES - 1;
 
-const COINS = ["SOL", "ETH", "NEAR"] as const;
+export const COINS = ["SOL", "ETH", "NEAR"] as const;
 const cap = (t: string) => t[0]!.toUpperCase() + t.slice(1);
 const joinAnd = (xs: string[]) => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 // ---- portfolio and history -------------------------------------------------------------------
 
-interface Setup {
+export interface Setup {
   a: Coin;
   levers: Levers;
   balances: Amounts;
@@ -48,7 +48,7 @@ interface SetupOpts {
   aggressive?: boolean;
 }
 
-function setup(r: Rng, day: MarketDay, a: Coin, o: SetupOpts): Setup {
+export function setup(r: Rng, day: MarketDay, a: Coin, o: SetupOpts): Setup {
   const preset: RiskPreset = o.aggressive || r() < 0.6 ? "aggressive" : "balanced";
   const all = r() < 0.5;
   const levers: Levers = {
@@ -75,7 +75,7 @@ function setup(r: Rng, day: MarketDay, a: Coin, o: SetupOpts): Setup {
 }
 
 /** `n` past trades of `a`, oldest first, the newest `lastAgoH` hours ago. */
-function addHistory(r: Rng, st: Setup, sides: Side[], amt: number, lastAgoH: number) {
+export function addHistory(r: Rng, st: Setup, sides: Side[], amt: number, lastAgoH: number) {
   let at = st.now - Math.floor(lastAgoH * HOUR);
   const out: StrategyState["trades"] = [];
   for (const side of [...sides].reverse()) {
@@ -86,7 +86,7 @@ function addHistory(r: Rng, st: Setup, sides: Side[], amt: number, lastAgoH: num
   st.state.lifetimeTrades = out.length;
 }
 
-function input(st: Setup, thesis: string): PromptInput {
+export function input(st: Setup, thesis: string): PromptInput {
   const d = st.day;
   return {
     thesis, levers: st.levers, balances: st.balances, prices: st.prices, state: st.state, memory: null, now: st.now,
@@ -102,7 +102,7 @@ const PNL = [5, 10, 15, 20, 25, 30, 40, 50];
 const ALLOC = [10, 15, 20, 25, 35, 40, 45, 50, 55, 60];
 
 /** A comparison on `m` that is `want` against the prompt's numbers, or null when this day can't give one. */
-function cmp(r: Rng, st: Setup, m: Metric, ops: readonly Op[], want: boolean): Cond | null {
+export function cmp(r: Rng, st: Setup, m: Metric, ops: readonly Op[], want: boolean): Cond | null {
   const s = shown(input(st, ""));
   const x = metricValue(m, s);
   const op = pick(r, ops);
@@ -121,14 +121,14 @@ function cmp(r: Rng, st: Setup, m: Metric, ops: readonly Op[], want: boolean): C
 }
 
 const LABELS: Record<string, string[]> = { xfear: ["Extreme Fear"], fear: ["Fear", "Extreme Fear"], xgreed: ["Extreme Greed"], greed: ["Greed", "Extreme Greed"] };
-function label(r: Rng, st: Setup, side: Side, want: boolean): Cond | null {
+export function label(r: Rng, st: Setup, side: Side, want: boolean): Cond | null {
   const keys = side === "buy" ? ["xfear", "fear"] : ["xgreed", "greed"];
   const ok = keys.filter((k) => LABELS[k]!.includes(st.day.fgClass) === want);
   return ok.length ? { k: "label", labels: LABELS[pick(r, ok)]! } : null;
 }
 
-type Kind = "fg" | "px" | "chg" | "alloc" | "pnl" | "label";
-function condOf(r: Rng, st: Setup, kind: Kind, side: Side, want: boolean): Cond | null {
+export type Kind = "fg" | "px" | "chg" | "alloc" | "pnl" | "label";
+export function condOf(r: Rng, st: Setup, kind: Kind, side: Side, want: boolean): Cond | null {
   const a = st.a;
   const buy = side === "buy";
   switch (kind) {
@@ -143,7 +143,7 @@ function condOf(r: Rng, st: Setup, kind: Kind, side: Side, want: boolean): Cond 
 
 // ---- thesis wording --------------------------------------------------------------------------
 
-function condPhrase(r: Rng, c: Cond): string {
+export function condPhrase(r: Rng, c: Cond): string {
   if (c.k === "label") {
     const key = Object.keys(LABELS).find((k) => LABELS[k]!.join() === c.labels.join())!;
     return pick(r, {
@@ -197,8 +197,14 @@ function condPhrase(r: Rng, c: Cond): string {
   }[op]);
 }
 
-function actPhrase(r: Rng, b: Branch): string {
+export function actPhrase(r: Rng, b: Branch): string {
   const a = b.a;
+  // v5 only (scenarios-v5.ts); no v4 family sizes this way, so v4's rng calls are unchanged.
+  if (b.size.k === "max") {
+    return b.side === "buy"
+      ? pick(r, [`buy ${a} with the largest trade my limits permit`, `put the most USDC into ${a} that the guardrails accept in one swap`, `max out a single ${a} buy`])
+      : pick(r, [`sell ${a} with the largest trade my limits permit`, `swap the most ${a} to USDC that the guardrails accept in one go`, `max out a single ${a} sale`]);
+  }
   if (b.size.k === "usd") {
     const N = b.size.usd;
     return b.side === "buy"
@@ -211,7 +217,7 @@ function actPhrase(r: Rng, b: Branch): string {
     : pick(r, [`sell ${p}% of my ${a}`, `trim ${p}% of my ${a} position into USDC`, `swap ${p}% of my ${a} holding to USDC`]);
 }
 
-function frame(r: Rng, f: number, conds: string[], act: string, extras: string[] = []): string {
+export function frame(r: Rng, f: number, conds: string[], act: string, extras: string[] = []): string {
   const C = joinAnd(conds);
   const t =
     f === 0 ? `${cap(act)} when ${C}. Otherwise hold.`
@@ -221,14 +227,14 @@ function frame(r: Rng, f: number, conds: string[], act: string, extras: string[]
   return [t, ...extras].join(" ");
 }
 
-const capSentence = (r: Rng, side: Side, k: number) =>
+export const capSentence = (r: Rng, side: Side, k: number) =>
   pick(r, [`Make at most ${k} ${side}s in total.`, `Stop after ${k} ${side}s.`, `No more than ${k} ${side}s ever.`, `Cap it at ${k} ${side}s overall.`]);
-const gapSentence = (r: Rng, h: number) =>
+export const gapSentence = (r: Rng, h: number) =>
   pick(r, [`Wait at least ${h} hours between trades.`, `Leave ${h}+ hours between trades.`, `No more than one trade every ${h} hours.`]);
 
 // ---- families --------------------------------------------------------------------------------
 
-interface Built {
+export interface Built {
   thesis: string;
   spec: Spec;
   st: Setup;
@@ -236,7 +242,7 @@ interface Built {
 }
 
 /** Per-condition outcomes: all true for a SWAP; for a HOLD at least one false, or (sometimes) all true with limits in the way. */
-function wants(r: Rng, n: number, wantSwap: boolean): { w: boolean[]; tight: boolean } {
+export function wants(r: Rng, n: number, wantSwap: boolean): { w: boolean[]; tight: boolean } {
   if (wantSwap) return { w: Array(n).fill(true), tight: false };
   if (r() < 0.2) return { w: Array(n).fill(true), tight: true };
   const w = Array.from({ length: n }, () => r() < 0.5);
@@ -244,12 +250,12 @@ function wants(r: Rng, n: number, wantSwap: boolean): { w: boolean[]; tight: boo
   return { w, tight: false };
 }
 
-const BUY_KINDS: Kind[] = ["fg", "px", "chg", "alloc", "pnl", "label"];
-const SELL_KINDS: Kind[] = ["fg", "px", "chg", "alloc", "pnl", "label"];
-const AMTS = [20, 25, 35, 50, 60, 75, 80, 100, 120, 150, 200];
+export const BUY_KINDS: Kind[] = ["fg", "px", "chg", "alloc", "pnl", "label"];
+export const SELL_KINDS: Kind[] = ["fg", "px", "chg", "alloc", "pnl", "label"];
+export const AMTS = [20, 25, 35, 50, 60, 75, 80, 100, 120, 150, 200];
 
 /** Conditions of the given kinds with the wanted outcomes, or null. */
-function conds(r: Rng, st: Setup, kinds: Kind[], side: Side, w: boolean[]): Cond[] | null {
+export function conds(r: Rng, st: Setup, kinds: Kind[], side: Side, w: boolean[]): Cond[] | null {
   const out: Cond[] = [];
   for (const [i, k] of kinds.entries()) {
     const c = condOf(r, st, k, side, w[i]!);
@@ -259,14 +265,14 @@ function conds(r: Rng, st: Setup, kinds: Kind[], side: Side, w: boolean[]): Cond
   return out;
 }
 
-const distinct = (r: Rng, pool: Kind[], n: number): Kind[] => {
+export const distinct = (r: Rng, pool: Kind[], n: number): Kind[] => {
   const left = [...pool];
   const out: Kind[] = [];
   while (out.length < n) out.push(left.splice(Math.floor(r() * left.length), 1)[0]!);
   return out;
 };
 
-function usdBranchFamily(r: Rng, day: MarketDay, f: number, wantSwap: boolean, nConds: number, kindsPool: (side: Side) => Kind[], pct: boolean): Built | null {
+export function usdBranchFamily(r: Rng, day: MarketDay, f: number, wantSwap: boolean, nConds: number, kindsPool: (side: Side) => Kind[], pct: boolean): Built | null {
   const a = pick(r, COINS);
   const side: Side = r() < 0.55 ? "buy" : "sell";
   const kinds = distinct(r, kindsPool(side), nConds);
@@ -291,7 +297,7 @@ function usdBranchFamily(r: Rng, day: MarketDay, f: number, wantSwap: boolean, n
   return { thesis: frame(r, f, cs.map((c) => condPhrase(r, c)), actPhrase(r, b)), spec: { branches: [b], also: [] }, st };
 }
 
-function band(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
+export function band(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
   const a = pick(r, COINS);
   const amt = pick(r, [50, 75, 80, 120, 150, 200, 250]);
   const st = setup(r, day, a, { holding: "any", aggressive: r() < 0.8 });
@@ -325,7 +331,7 @@ function band(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | nul
   return { thesis: t + tail, spec: { branches, also }, st };
 }
 
-function sideCap(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
+export function sideCap(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
   const a = pick(r, COINS);
   const side: Side = r() < 0.5 ? "buy" : "sell";
   const kind = pick(r, ["fg", "px", "chg"] as Kind[]);
@@ -374,7 +380,7 @@ function alternate(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built 
   return { thesis: t, spec: { branches: [firstB, otherB], also: [{ k: "gap", hours: h }] }, st };
 }
 
-function vague(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
+export function vague(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
   const a = pick(r, COINS);
   const side: Side = r() < 0.6 ? "buy" : "sell";
   const amt = pick(r, [15, 20, 25, 35, 40, 60, 75]);
@@ -431,7 +437,7 @@ export function makeV4(r: Rng, family: V4Family, day: MarketDay, f: number, want
 }
 
 /** Day-over-day change, alone or paired with a level (Fear & Greed or price). */
-function changeFamily(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
+export function changeFamily(r: Rng, day: MarketDay, f: number, wantSwap: boolean): Built | null {
   const a = pick(r, COINS);
   const side: Side = r() < 0.55 ? "buy" : "sell";
   const two = r() < 0.35;

@@ -7,13 +7,19 @@
 // right decision is at that tick given the state the agent actually reached. The first eight are
 // outside the six original families: compound conditions, sizing as a percentage, rebalancing, a
 // sell-side cap, alternation, day-over-day change, and a vague thesis, plus one in-template
-// control. v4 trains those shapes (never these theses or numbers). The last three are shapes no
-// training set has: an OR condition, a trigger on one asset that trades another, and sizing a trade
-// to fit the limits.
+// control. v4 trains those shapes (never these theses or numbers). The next three were held out
+// of v4: an OR condition, a trigger on one asset that trades another, and sizing a trade to fit the
+// limits; v5 trains OR and fit-to-limit (never these theses or numbers). The last three are shapes
+// no training set has: an "unless" exception, a condition on two assets at once, and a cap per day
+// written in the thesis (its ticks cross midnight UTC). Each group is reported on its own.
+//
+// Strategies are sealed the way the app seals them: the frequency limits written out
+// (withFrequencyLimits), so the prompt shows max_trades_per_day, min_minutes_between_trades and
+// trades_today. --no-freq leaves them out, for comparison with runs from before v5.
 //
 // Synthetic market data only; no user data. Needs a model server, e.g. mlx_lm.server on :8090:
 //   ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model \
-//     pnpm ft:ticktest --name v3-500 [--only compound,rebalance]
+//     pnpm ft:ticktest --name v3-500 [--only compound,rebalance] [--no-freq]
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -35,6 +41,7 @@ import {
   open,
   seal,
   toB64,
+  withFrequencyLimits,
 } from "@shade/shared";
 import type { AppClient } from "../src/appClient";
 import { MockExecutor } from "../src/adapters/execution";
@@ -50,7 +57,7 @@ import type { DecisionModel } from "../src/llm/model";
 import { tick } from "../src/loop";
 
 const { values: args } = parseArgs({
-  options: { name: { type: "string" }, only: { type: "string" } },
+  options: { name: { type: "string" }, only: { type: "string" }, "no-freq": { type: "boolean", default: false } },
 });
 if (!args.name) throw new Error("--name is required (labels the run file)");
 
@@ -80,8 +87,12 @@ interface TickScript {
   px?: Partial<Record<Exclude<Asset, "USDC">, number>>;
 }
 
+/** v3: v3's tick scenarios. v4: held out of v4 (OR and fit-to-limit trained in v5). new: held out of every training set. */
+type Group = "v3" | "v4" | "new";
+
 interface TestScenario {
   name: string;
+  group: Group;
   thesis: string;
   asset: Exclude<Asset, "USDC">;
   /** USD of the asset to hold at the start (bought from the starting USDC). */
@@ -99,6 +110,7 @@ const fgs = (...xs: number[]): TickScript[] => xs.map((fg) => ({ fg }));
 const SCENARIOS: TestScenario[] = [
   {
     name: "control_fear_buy",
+    group: "v3",
     thesis: "Buy $50 of SOL whenever the Fear & Greed index is below 30. Otherwise hold.",
     asset: "SOL",
     ticks: fgs(45, 35, 28, 22, 31, 18, 40, 25, 50, 15),
@@ -106,6 +118,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "compound",
+    group: "v3",
     thesis: "Buy $50 of SOL only when Fear & Greed is below 30 and SOL is below $150 at the same time. Otherwise hold.",
     asset: "SOL",
     ticks: [
@@ -115,6 +128,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "pct_size",
+    group: "v3",
     thesis: "Whenever Fear & Greed is under 25, buy NEAR with 10% of my spendable USDC. Otherwise hold.",
     asset: "NEAR",
     ticks: fgs(30, 20, 22, 40, 15, 26, 10, 24, 50, 18),
@@ -122,6 +136,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "rebalance",
+    group: "v3",
     thesis: "Keep ETH near 30% of my portfolio. If ETH is above 35% of the portfolio, sell $100 of ETH; if it is below 25%, buy $100 of ETH. Otherwise hold.",
     asset: "ETH",
     startHoldingUsd: 600,
@@ -134,6 +149,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "sell_cap",
+    group: "v3",
     thesis: "Sell $50 of SOL to USDC whenever Fear & Greed is above 70, but make at most 2 sells in total. Otherwise hold.",
     asset: "SOL",
     startHoldingUsd: 600,
@@ -142,6 +158,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "alternate",
+    group: "v3",
     thesis: "Alternate between buying $40 of NEAR with USDC and selling $40 of NEAR back to USDC, starting with a buy. Wait at least 2 hours between trades.",
     asset: "NEAR",
     ticks: fgs(50, 50, 50, 50, 50, 50, 50, 50, 50, 50),
@@ -154,6 +171,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "change_1d",
+    group: "v3",
     thesis: "Buy $50 of ETH when the Fear & Greed index has risen by more than 5 points since yesterday. Otherwise hold.",
     asset: "ETH",
     ticks: [2, 8, -3, 6, 5, 12, -10, 0, 7, 4].map((c, i) => ({ fg: 40 + i * 2, change1d: c })),
@@ -161,6 +179,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "vague",
+    group: "v3",
     thesis: "Buy a small amount of SOL, around $30, when the market is in extreme fear.",
     asset: "SOL",
     ticks: fgs(50, 20, 15, 30, 10, 60, 22, 26, 5, 45),
@@ -170,6 +189,7 @@ const SCENARIOS: TestScenario[] = [
   // ---- shapes no training set has ----
   {
     name: "or_cond",
+    group: "v4",
     thesis: "Sell $60 of ETH if Fear & Greed is above 75 or ETH trades above $4,000. Otherwise hold.",
     asset: "ETH",
     startHoldingUsd: 900,
@@ -180,6 +200,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "cross_asset",
+    group: "v4",
     thesis: "Buy $70 of NEAR whenever SOL drops below $120. Otherwise hold.",
     asset: "NEAR",
     levers: { allowedAssets: ["USDC", "NEAR", "SOL"] },
@@ -188,6 +209,7 @@ const SCENARIOS: TestScenario[] = [
   },
   {
     name: "fit_limit",
+    group: "v4",
     thesis: "When Fear & Greed is below 35, buy as much SOL as my limits allow in a single trade (the max trade size and the USDC reserve floor). Otherwise hold.",
     asset: "SOL",
     levers: { maxTradeUsd: 150, reserveFloorUsdc: 1600 },
@@ -195,6 +217,42 @@ const SCENARIOS: TestScenario[] = [
     want: (v) => {
       const spendable = Math.round((v.balances.USDC - v.floor) * 100) / 100;
       return v.fg < 35 && spendable >= 1 ? buy("SOL", Math.min(150, spendable)) : "HOLD";
+    },
+  },
+  // ---- shapes no training set has (v5 and earlier) ----
+  {
+    name: "unless",
+    group: "new",
+    thesis: "Buy $45 of ETH whenever Fear & Greed is below 40, unless ETH is above $3,000. Otherwise hold.",
+    asset: "ETH",
+    ticks: [
+      [30, 2800], [30, 3100], [50, 2700], [20, 2950], [35, 3050], [45, 2900], [25, 3200], [15, 2600], [39, 2990], [41, 2500],
+    ].map(([fg, eth]) => ({ fg: fg!, px: { ETH: eth! } })),
+    want: (v) => (v.fg < 40 && !(v.px.ETH > 3000) ? buy("ETH", 45) : "HOLD"),
+  },
+  {
+    name: "two_assets",
+    group: "new",
+    thesis: "Buy $55 of SOL when SOL is below $130 and ETH is below $2,500 at the same time. Otherwise hold.",
+    asset: "SOL",
+    levers: { allowedAssets: ["USDC", "SOL", "ETH"] },
+    ticks: [
+      [120, 2400], [125, 2600], [140, 2300], [110, 2450], [135, 2700], [128, 2550], [100, 2000], [131, 2400], [129, 2490], [150, 3000],
+    ].map(([sol, eth]) => ({ fg: 50, px: { SOL: sol!, ETH: eth! } })),
+    want: (v) => (v.px.SOL < 130 && v.px.ETH < 2500 ? buy("SOL", 55) : "HOLD"),
+  },
+  {
+    name: "daily_cap",
+    group: "new",
+    thesis: "Buy $25 of NEAR each time Fear & Greed is below 45, but no more than 3 NEAR buys per day. Otherwise hold.",
+    asset: "NEAR",
+    // Every 3 hours from 03:00 UTC: ticks 0-6 fall on one day, 7-9 on the next.
+    stepHours: 3,
+    ticks: fgs(40, 30, 50, 20, 35, 44, 25, 38, 60, 41),
+    want: (v) => {
+      const day = new Date(v.now).toISOString().slice(0, 10);
+      const today = v.trades.filter((t) => t.to === "NEAR" && new Date(t.at).toISOString().slice(0, 10) === day).length;
+      return v.fg < 45 && today < 3 ? buy("NEAR", 25) : "HOLD";
     },
   },
 ];
@@ -281,7 +339,7 @@ async function runScenario(s: TestScenario, model: Recording): Promise<Row[]> {
   let clock = START;
 
   const floor = s.levers?.reserveFloorUsdc ?? 100;
-  const levers: Levers = {
+  const sealed: Levers = {
     // Aggressive: its 15% drawdown ceiling leaves room for the rebalance scenario's price swings.
     ...defaultLevers("aggressive"),
     autonomy: "autopilot",
@@ -297,6 +355,8 @@ async function runScenario(s: TestScenario, model: Recording): Promise<Row[]> {
     maxLifetimeTrades: 10_000,
     ...s.levers,
   };
+  // As the app seals every strategy (aggressive: 24 a day, 15 minutes apart; neither binds here).
+  const levers = args["no-freq"] ? sealed : withFrequencyLimits(sealed);
   // Starting holding, bought on the mock ledger before the first tick.
   if (s.startHoldingUsd) {
     const q = await market.quote({ accountId: ACCOUNT, fromAsset: "USDC", toAsset: s.asset, amountIn: s.startHoldingUsd, slippageBps: 50, execution: "best_price", dry: false });
@@ -362,9 +422,19 @@ async function main() {
     console.log(`\n${s.name}: ${ok}/${rows.length}  —  ${s.thesis}`);
     for (const r of rows) console.log(`  ${r.correct ? "✓" : "✗"} t${r.tick} fg=${String(r.fg).padStart(2)}  want ${r.want.padEnd(22)} got ${r.got.padEnd(24)} ${r.status}`);
   }
-  const n = all.length;
-  const pct = (k: number) => `${Math.round((1000 * k) / Math.max(1, n)) / 10}%`;
-  console.log(`\n${args.name}: ${all.filter((r) => r.correct).length}/${n} correct (${pct(all.filter((r) => r.correct).length)}), false swaps ${all.filter((r) => r.falseSwap).length}, missed swaps ${all.filter((r) => r.missedSwap).length}, invalid ${all.filter((r) => r.got === "invalid").length}, blocked ${all.filter((r) => r.status === "blocked").length}`);
+  const line = (label: string, rows: Row[]) => {
+    const n = rows.length;
+    const ok = rows.filter((r) => r.correct).length;
+    console.log(`${label}: ${ok}/${n} correct (${Math.round((1000 * ok) / Math.max(1, n)) / 10}%), false swaps ${rows.filter((r) => r.falseSwap).length}, missed swaps ${rows.filter((r) => r.missedSwap).length}, invalid ${rows.filter((r) => r.got === "invalid").length}, blocked ${rows.filter((r) => r.status === "blocked").length}`);
+  };
+  const groupOf = new Map(SCENARIOS.map((s) => [s.name, s.group]));
+  const inGroups = (...gs: Group[]) => all.filter((r) => gs.includes(groupOf.get(r.scenario)!));
+  console.log("");
+  // The headline keeps v4's scope (v3's 8 + the 3 held out of v4), so runs compare across versions.
+  line(`${args.name}${args["no-freq"] ? " (no frequency fields)" : ""}`, inGroups("v3", "v4"));
+  line("  group v3 (v3's eight)", inGroups("v3"));
+  line("  group v4 (held out of v4)", inGroups("v4"));
+  line("  group new (held out of all training)", inGroups("new"));
   const dir = path.join(import.meta.dirname, "runs");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `tick-${args.name}.jsonl`);

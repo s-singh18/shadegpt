@@ -4,13 +4,14 @@
 model: mlx-community/Qwen3-4B-Instruct-2507-4bit
 train: true
 data: data/mlx
-adapter_path: adapters/qwen3-4b-v4
+adapter_path: adapters/qwen3-4b-v5
 fine_tune_type: lora
 seed: 7
 
-# v4: 7,200 examples (the six original families + the v4 shapes) / batch 4 = 1,800 steps per
-# epoch. v3 peaked at 500 of 900; 1,200 is about two thirds of an epoch. Checkpoints every 100.
-iters: 1200
+# v5: 11,550 examples (3,600 original + 3,150 v4 without its alternate family + 4,800 v5) / batch 4
+# = 2,888 steps per epoch. A fresh run from the base model (v4 peaked at 800 of 1,200, 0.44 epoch);
+# 1,600 is 0.55 epoch. Checkpoints every 200. (v4's run: iters 1200, adapters/qwen3-4b-v4.)
+iters: 1600
 batch_size: 4
 learning_rate: 1.0e-4
 num_layers: 16
@@ -21,10 +22,10 @@ lora_parameters:
 
 # Train only on the assistant's decision, not on the (long, repeated) system prompt.
 mask_prompt: true
-max_seq_length: 1792  # v4 examples: median ~1,130 tokens, max ~1,580
+max_seq_length: 1792  # v5 mix: median 1,173 tokens, p99 1,538, max 1,704
 grad_checkpoint: true
 
 steps_per_report: 10
-steps_per_eval: 100
+steps_per_eval: 200
 val_batches: 20
-save_every: 100
+save_every: 200
