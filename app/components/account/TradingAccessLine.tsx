@@ -9,9 +9,16 @@ import { useAccountDrawer } from "./AccountDrawer";
 
 function VaultStatus() {
   const { enclave } = useApp();
-  const { data } = useVault();
+  const { data, error } = useVault();
   if (!VAULT_PROGRAM_ID) return <Pill tone="dim">mock ledger</Pill>;
-  if (!data) return <Pill tone="dim">checking…</Pill>;
+  if (!data)
+    return error ? (
+      <span title={error}>
+        <Pill tone="warn">couldn&apos;t read vault</Pill>
+      </span>
+    ) : (
+      <Pill tone="dim">checking…</Pill>
+    );
   if (!data.state) return <Pill tone="warn">create a vault</Pill>;
   const agent = enclave?.agentSolanaDelegate?.delegate ?? null;
   if (!data.state.delegate) return <Pill tone="warn">give the agent access</Pill>;

@@ -20,7 +20,6 @@ import {
   ASSETS,
   type Asset,
   defaultVaultProgramId,
-  SOLANA_CLUSTERS,
   type SolanaCluster,
   ataAddress,
   decodeVault,
@@ -29,19 +28,14 @@ import {
   type VaultState,
   zeroAmounts,
 } from "@shade/shared";
+import { resolveSolanaCluster, resolveSolanaRpcUrl } from "../solanaEndpoint";
 import type { Wallet } from "./wallet";
 
-const clusterEnv = (process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? "devnet") as SolanaCluster;
-export const SOLANA_CLUSTER: SolanaCluster = (SOLANA_CLUSTERS as readonly string[]).includes(clusterEnv) ? clusterEnv : "devnet";
+export const SOLANA_CLUSTER: SolanaCluster = resolveSolanaCluster(process.env.NEXT_PUBLIC_SOLANA_CLUSTER);
+/** The RPC every browser read and send goes to. next.config.ts allows exactly its origin in the CSP. */
+export const SOLANA_RPC_URL = resolveSolanaRpcUrl(process.env.NEXT_PUBLIC_SOLANA_RPC_URL, SOLANA_CLUSTER);
 
-const DEFAULT_RPC: Record<SolanaCluster, string> = {
-  "mainnet-beta": "https://api.mainnet-beta.solana.com",
-  devnet: "https://api.devnet.solana.com",
-  localnet: "http://127.0.0.1:8899",
-};
-export const SOLANA_RPC_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_RPC[SOLANA_CLUSTER];
-
-/** The vault program on this cluster, or null where it isn't deployed yet (devnet, mainnet today). */
+/** The vault program on this cluster (NEXT_PUBLIC_VAULT_PROGRAM_ID, else the deployed default), or null where none is deployed (mainnet today). */
 export const VAULT_PROGRAM_ID: string | null = process.env.NEXT_PUBLIC_VAULT_PROGRAM_ID || defaultVaultProgramId(SOLANA_CLUSTER);
 
 /** The mints this deployment uses. USDC can be overridden on localnet only. */

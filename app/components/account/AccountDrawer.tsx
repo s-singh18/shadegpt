@@ -114,8 +114,15 @@ function AccountSection({ id, title, open, aside, children }: { id: Section; tit
 
 /** What the vault holds, visible without opening the section. */
 function VaultBalance({ hidden }: { hidden: boolean }) {
-  const { data } = useVault();
-  if (!data) return <span className="text-xs text-faint">…</span>;
+  const { data, error } = useVault();
+  if (!data)
+    return error ? (
+      <span className="text-xs text-bad" title={error} data-testid="vault-balance">
+        couldn&apos;t read
+      </span>
+    ) : (
+      <span className="text-xs text-faint">…</span>
+    );
   if (!data.state) return <span className="text-xs text-faint">not created</span>;
   const held = SOLANA_ASSET_LIST.filter((a) => data.amounts[a] > 0);
   return (

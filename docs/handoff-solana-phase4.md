@@ -25,6 +25,8 @@ _Written 2026-12-23, at the end of the session that built phase 4._ Read `CLAUDE
 
 ## Bugs to fix first (seen by the user in the browser)
 
+> **Fixed 2026-12-23 (uncommitted):** 1–3 below. The CSP's `connect-src` is built from `app/lib/solanaEndpoint.ts`, which the client also uses: the RPC's origin and its websocket, never its path or key. NEAR hosts and MyNearWallet are gone. `VaultBalance` and `TradingAccessLine` show read errors. `Holdings` shows the vault's on-chain balances (unpriced) until the first snapshot when `DEPOSITS=live`. 4 is left alone. Tests: `app/test/solanaEndpoint.test.ts`.
+
 ### 1. The drawer can't read balances: "Couldn't read your wallet: Failed to fetch", and the vault stuck on "…"
 
 **Cause, confirmed:** `app/next.config.ts:14`. The CSP's `connect-src` still lists only NEAR RPC hosts (`rpc.*.near.org`, `*.fastnear.com`, `near-testnet.drpc.org`). So the browser blocks every call to the Solana RPC: `api.devnet.solana.com`, or whatever `NEXT_PUBLIC_SOLANA_RPC_URL` names. That blocks:

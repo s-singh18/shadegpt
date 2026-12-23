@@ -1,21 +1,25 @@
 import type { NextConfig } from "next";
+import { resolveSolanaCluster, resolveSolanaRpcUrl, rpcConnectSources } from "./lib/solanaEndpoint";
 
 const isDev = process.env.NODE_ENV !== "production";
 
-// The page loads code, styles and fonts only from this origin. It talks to this origin plus the
-// NEAR RPC endpoints the wallet selector needs. Everything else (1Click, signals, the model) is
-// called from the server or the enclave, never from the browser.
+// The page loads code, styles and fonts only from this origin. It talks to this origin plus the one
+// Solana RPC the client is built with (NEXT_PUBLIC_SOLANA_RPC_URL, else the cluster's public RPC),
+// by origin only, so a private RPC's key stays out of the header. Like every NEXT_PUBLIC_* value,
+// this is fixed at build time. Everything else (Jupiter, signals, the model) is called from the
+// server or the enclave, never from the browser; the wallet signs through its own extension.
+const solanaRpc = rpcConnectSources(resolveSolanaRpcUrl(process.env.NEXT_PUBLIC_SOLANA_RPC_URL, resolveSolanaCluster(process.env.NEXT_PUBLIC_SOLANA_CLUSTER)));
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  `connect-src 'self' https://rpc.mainnet.near.org https://rpc.testnet.near.org https://*.fastnear.com https://near-testnet.drpc.org${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
+  `connect-src 'self' ${solanaRpc.join(" ")}${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self' https://app.mynearwallet.com https://testnet.mynearwallet.com",
+  "form-action 'self'",
   "frame-ancestors 'none'",
   ...(isDev ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
