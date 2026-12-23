@@ -63,7 +63,7 @@ These come from memory and the 2026-12-06 decision.
   - Plain vault: the user's wallet is the PDA authority and can always withdraw.
   - Encrypted balances in an MXE: the exit depends on the **Arcium cluster** being live, not on us.
 
-  **Open question:** what is the emergency exit if the cluster stalls? Look at Arcium's recovery set, and consider a timelocked, user-signed public-withdraw fallback. Raise this with the user, since it extends the custody rule.
+  **Decided 2026-12-21:** a timelocked multisig holds the MXE authority, and a commitment escape hatch is added. See [Phase 1 decisions](#phase-1-decisions-2026-12-21).
 - The rejected design stays rejected: netting everyone's orders inside our TEE is pooled custody.
 
 ### Per-user vault (replaces NEAR's implicit trading account, recovery key and withdraw sweep)
@@ -79,7 +79,7 @@ These come from memory and the 2026-12-06 decision.
 | **B. Integrate Umbra** | Shielded balance, then an Umbra encrypted swap | L2/L3 | Depends on Umbra's SDK and terms. Check its liquidity, the assets it supports and how it handles custody |
 | **C. Our own MXE swap against SHLP** | Users hold **encrypted balances** in our MXE; a swap circuit debits and credits them at the Pyth price against pool custodies. Only the **net flow per batch or epoch** is revealed, and that is what settles the custody token accounts | L3 for amounts and direction | Shares state with the dark pool, so swaps and perps run on one encrypted ledger. Per-swap custody changes would leak trades, so batching is required |
 
-**Leaning C, with A as the public mode**, because the encrypted ledger is the same thing the dark pool needs. Confirm with the user.
+**Decided 2026-12-21: A first, then C.** The encrypted ledger is the same thing the dark pool needs.
 
 ### Dark pool (SHLP) and private leveraged agent trading
 
@@ -125,10 +125,38 @@ These come from memory and the 2026-12-06 decision.
 | Agent key card | `AgentKeyCard.tsx`, `keys.ts` | Set the enclave's pubkey as the vault delegate |
 | Config | `agent/src/config.ts`, `app/lib/server/config.ts` | `SOLANA_RPC_URL`, `SOLANA_CLUSTER`, program ids, Arcium cluster offset and MXE ids |
 
+## Phase 1 decisions (2026-12-21)
+
+1. **Only agent inference stays on NEAR.** NEAR AI E2EE stays the default engine and Phala the opt-in, for agent strategies and decisions. Wallet, sign-in, custody, execution and assets move to Solana. NEAR Intents and 1Click are dropped. NEAR stays a traded asset only if it has a liquid SPL form (checked in phase 2). Arcium is used only for the confidential DeFi side. Blackthorn inference is deferred ([below](#blackthorn-deferred)).
+2. **Swaps: A (Direct, Jupiter) first, then C (our own MXE ledger).** Umbra (B) is not integrated.
+3. **The NEAR testnet code is retired.** It moves behind the chain adapter in phase 3 and is deleted once the Solana vault replaces it in phase 4. The parked smoke test is not finished.
+4. **Exit if the Arcium cluster stalls.**
+
+   **Arcium's own recovery is not enough on its own:**
+   - Only the **MXE authority** can start a cluster migration or key recovery (`arcium migrate-cluster`). The docs describe no timeout and no permissionless trigger. The authority can be transferred (`set-mxe-authority`), but renouncing it is not documented. ([cluster migration](https://docs.arcium.com/clusters/cluster-migration), [deployment](https://docs.arcium.com/developers/deployment))
+   - The recovery set (at least 4 Recovery Peers, staked separately from the cluster's Arx nodes) holds shares of the MXE **key**. State lives in Solana accounts. The reconstruction threshold is not documented. ([network stakeholders](https://docs.arcium.com/getting-started/network-stakeholders))
+   - A queued computation expires after 180 slots if it is not promoted, and the payer can reclaim the fee. ([queue ordering](https://docs.arcium.com/computations/queue-ordering-and-fault-handling))
+
+   So recovery alone would make the user's exit depend on whoever holds the authority, which is us.
+
+   **Design, two layers:**
+   - **(a) The MXE authority is a timelocked multisig**, never a single team key. It handles the normal path, which is migrating to a new cluster.
+   - **(b) A commitment escape hatch.** Every circuit that changes a user's balance also reveals `c = SHA3-256(owner ‖ balances ‖ epoch ‖ salt)`. Arcis documents SHA3-256 with `.reveal()` ([primitives](https://docs.arcium.com/developers/arcis/primitives)). The callback stores `c` in the user's ledger account. The same circuit returns `(balances, salt)` as `Enc<Shared>`, so only the user can open it. Every state change goes through MPC, so the last stored commitment is always current.
+     - **Trigger:** a public pending request older than T (default 7 days) with no callback since it was queued. Once that holds, anyone can call `enter_exit_mode`.
+     - **Exit mode** is one-way. It freezes the MXE instructions. Each user calls `exit_withdraw(balances, salt)`, and the program recomputes the SHA3-256 on chain and pays out from custody.
+     - **Privacy cost:** none in normal operation. Balances are revealed only at exit.
+   - **Known limits:**
+     - Per-user account writes reveal *when* an account was touched. Epoch batching mitigates this, and so would dummy writes.
+     - Open perps positions in exit mode need marking at the last Pyth price. That is deferred along with liquidations.
+   - **To prove in the phase 2 spike** (all three proven on localnet; see [arcium-spike.md](arcium-spike.md)). The spike also found that a stalled cluster can finish old computations after exit mode, so every callback must do nothing once exit mode is on:
+     - The client can decrypt `Enc<Shared>` offline.
+     - SHA3-256 over secret values works in a circuit.
+     - The on-chain SHA3-256 cost. Solana's syscall is Keccak-256, which pads differently.
+
 ## Phases
 
-1. **Confirm scope with the user.** Is NEAR removed entirely, or kept as an Intents on-ramp? (Recommended: keep NEAR AI inference, since it doesn't depend on the chain.) Pick swap option A/B/C, and decide the custody exit if the Arcium cluster stalls. Record the decisions in ROADMAP and memory.
-2. **Toolchain plus an Arcium devnet spike.** Install Anchor, Solana and the `arcium` CLI. Build a minimal MXE: deposit to an encrypted balance, swap at a mocked price, withdraw. Measure time and SOL per step.
+1. **Confirm scope with the user.** _Done 2026-12-21; see above._ Is NEAR removed entirely, or kept as an Intents on-ramp? (Recommended: keep NEAR AI inference, since it doesn't depend on the chain.) Pick swap option A/B/C, and decide the custody exit if the Arcium cluster stalls. Record the decisions in ROADMAP and memory.
+2. **Toolchain plus an Arcium devnet spike.** _Localnet done 2026-12-21, devnet not run yet. Results and the design changes they force are in [arcium-spike.md](arcium-spike.md)._ Install Anchor, Solana and the `arcium` CLI. Build a minimal MXE: deposit to an encrypted balance, swap at a mocked price, withdraw. Measure time and SOL per step.
 3. **Chain adapter seam.** Put wallet, sign-in, account model and executors behind interfaces. Add Solana mocks first, and keep `pnpm test` green throughout.
 4. **Vault program** (Anchor): a PDA per user, a delegate with on-chain caps, deposit and withdraw, with tests. Wire it into the account drawer (Deposit, Agent key, Withdraw).
 5. **Swaps.** Ship Direct (Jupiter) first, then Confidential (Umbra or our MXE). Make the Swap page live, with privacy labels and a chart.
@@ -150,3 +178,22 @@ These come from memory and the 2026-12-06 decision.
 ## Prompt to start the new session
 
 > Read `docs/solana-arcium-handoff.md`, `docs/private-defi-feasibility.md`, `CLAUDE.md` and `ROADMAP.md`. We're moving ShadeGPT.AI to Solana and using Arcium to build confidential swaps and a dark liquidity pool for private leveraged agent trading. Liquidations are out of scope for now. Start in plan mode: settle the phase 1 questions with me (what stays on NEAR, swap option A/B/C, the custody exit if the Arcium cluster stalls), then plan phase 2 (toolchain + Arcium devnet spike) and phase 3 (chain adapter seam).
+
+## Blackthorn (deferred)
+
+_Researched 2026-12-21. The user decided to keep NEAR AI (default) and Phala (opt-in) for agent inference for now, and to use Arcium only for confidential DeFi. These notes are for when Blackthorn is reconsidered._
+
+- **Modes:**
+  - **CVM** runs Intel TDX with NVIDIA Confidential Computing GPUs (B300). The model is `deepseek-ai/DeepSeek-V4.1-Flash-1214`, at $0.30/M input, $0.03/M cached and $1.20/M output. It accepts text and image input.
+  - **Sealed** runs on the GPU only, with keys held by MPC parties and no CPU TEE. The model is `qwen4-35b-a3b-bllm`, an "abliterated" Qwen4-35B-A3B. It is free for approved accounts and only reachable through the CLI.
+- **Attestation (CVM):** the client verifies a `fides-ratls/2` RA-TLS quote.
+  - The TDX quote's REPORT_DATA binds the TLS SPKI, the client's nonce and each GPU's SPDM evidence.
+  - RTMR3 pins the model id, the container digest and the weights manifest.
+  - The allowlist is signed by Arcium.
+- **The plain OpenAI SDK against `bt-api.arcium.com/v1` is not end-to-end encrypted.** TLS ends in Arcium's gateway, an SEV-SNP VM that reads the request. This has the same gap that keeps Phala opt-in, so it must never be used. End-to-end encryption needs the `blackthorn` CLI (`--mode cvm serve` on loopback, version 0.9.13 or later), or `@arcium/blackthorn-sdk`, which appears only in a portal code sample.
+- **No signed per-response receipt.** There is only a session attestation, re-checked at least every 5 minutes. This is weaker than NEAR AI's signed responses.
+- **Structured output:** `response_format` is listed, but `json_schema` support is unconfirmed. Our `json_object` fallback would cover the gap.
+- **Unresolved:** the docs give a context of 131k for CVM, while the API JSON says 1M. A community client reports a default reply cap of 512 tokens, so set `max_tokens`. No rate limits are published.
+- **Custom weights are not self-serve.** They need a "dedicated Blackthorn unit, or bLLM on your own NVIDIA fleet", and our weights would have to be signed into Arcium's allowlist. A LoRA on their Qwen4-35B-A3B base would be the ask. Our own-model plan stays as it is: self-host on a Phala GPU TEE.
+- **Arcis/MPC circuits can't run LLM inference.** They take seconds per step.
+- **Sources:** [Blackthorn docs](https://docs.arcium.com/blackthorn), [models](https://www.arcium.com/blackthorn/models), [status](https://www.arcium.com/blackthorn/status), [blackthorn-chat](https://github.com/miliansolberg/blackthorn-chat).
