@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isActive, NAV, type NavIcon, type NavItem } from "@/lib/nav";
+import { Brand } from "./Brand";
 import { cx } from "./ui";
 
 // ── state: collapsed (desktop, persisted) and open (mobile drawer, per visit) ──
@@ -45,7 +46,7 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-// ── icons: 12×12 pixel glyphs, drawn like the header's LogoMark so no icon library is needed ──
+// ── icons: 12×12 pixel glyphs, drawn like the brand's LogoMark so no icon library is needed ──
 
 const GLYPHS: Record<NavIcon, string[]> = {
   // Each string is one row; "#" is a lit pixel.
@@ -182,10 +183,12 @@ export function Sidebar() {
         data-collapsed={collapsed ? "1" : "0"}
         className={cx(
           "sticky top-0 z-20 hidden h-dvh shrink-0 flex-col border-r border-line bg-ink/80 backdrop-blur transition-[width] duration-150 sm:flex",
-          collapsed ? "w-16" : "w-56",
+          collapsed ? "w-20" : "w-60",
         )}
       >
-        <div className={cx("flex h-14 items-center border-b border-line", collapsed ? "justify-center" : "justify-end px-3")}>
+        {/* Logo and name on the left, the expand/collapse button to their right; the name drops out when collapsed. */}
+        <div className={cx("flex h-14 items-center gap-1.5 border-b border-line", collapsed ? "justify-center px-2" : "justify-between px-3")}>
+          <Brand showName={!collapsed} />
           <button
             type="button"
             onClick={toggleCollapsed}
@@ -213,7 +216,7 @@ export function Sidebar() {
           <button type="button" aria-label="Close menu" onClick={() => setMobileOpen(false)} className="absolute inset-0 bg-ink/70" />
           <aside className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-line bg-ink shadow-[4px_0_24px_-6px_rgb(139_108_240/0.5)]">
             <div className="flex h-14 items-center justify-between border-b border-line px-4">
-              <span className="font-pixel text-[10px] uppercase text-accent">Menu</span>
+              <Brand showName onNavigate={() => setMobileOpen(false)} />
               <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="p-1 text-dim hover:text-text">
                 ✕
               </button>
