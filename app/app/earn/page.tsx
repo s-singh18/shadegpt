@@ -8,7 +8,7 @@ export default function EarnPage() {
   return (
     <>
       <PageTitle kicker="▶ Private yield" title="Earn">
-        Lend and borrow NEAR and USDC without showing anyone your position. Balances live sealed inside the enclave; only pool totals are public.
+        Lend and borrow SOL and USDC without showing anyone your position. Balances live sealed inside the enclave; only pool totals are public.
       </PageTitle>
       <EarnMarkets />
     </>

@@ -23,7 +23,7 @@ type SnapshotData = NonNullable<ReturnType<typeof useSnapshot>["data"]>;
 const FINANCIAL_EXAMPLES = [
   "Accumulate SOL on dips when market sentiment turns fearful (Fear & Greed under 30). Take profit at 15%.",
   "Buy ETH when perp funding turns negative while sentiment is neutral or better; otherwise hold USDC.",
-  "Keep most capital in USDC. Rotate a small slice into NEAR only when sentiment is improving day over day.",
+  "Keep most capital in USDC. Rotate a small slice into SOL only when sentiment is improving day over day.",
 ];
 
 function BriefCard({

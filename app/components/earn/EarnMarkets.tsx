@@ -23,8 +23,8 @@ import { Button, Modal, Pill, cx } from "../ui";
 const pct = (n: number, signed = false) => `${signed && n > 0 ? "+" : ""}${(n * 100).toFixed(2)}%`;
 const usdCompact = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
 
-const TOKEN_COLOR: Record<string, string> = { USDC: "#4f8bff", NEAR: "#e8e8e8", stNEAR: "#39ff88", ETH: "#9c9cff", SOL: "#c06bff" };
-const TOKEN_GLYPH: Record<string, string> = { USDC: "$", NEAR: "N", stNEAR: "sN", ETH: "E", SOL: "S" };
+const TOKEN_COLOR: Record<string, string> = { USDC: "#4f8bff", SOL: "#c06bff", jitoSOL: "#39ff88", ETH: "#9c9cff" };
+const TOKEN_GLYPH: Record<string, string> = { USDC: "$", SOL: "S", jitoSOL: "jS", ETH: "E" };
 
 /** Generic pixel coin per asset (no brand logos). */
 function TokenIcon({ symbol, size = 32, className }: { symbol: string; size?: number; className?: string }) {
@@ -189,7 +189,7 @@ function Stat({ label, value, good }: { label: string; value: string; good?: boo
 
 const CHIPS = [
   { id: "all", label: "All markets", enabled: true },
-  { id: "near", label: "NEAR market", enabled: true },
+  { id: "solana", label: "Solana market", enabled: true },
   { id: "xchain", label: "Cross-chain", enabled: false },
 ] as const;
 
@@ -243,13 +243,13 @@ export function EarnMarkets() {
               key={m.asset}
               icon={<TokenIcon symbol={m.asset} />}
               title={m.asset}
-              sub={`NEAR market · ${m.label}`}
+              sub={`Solana market · ${m.label}`}
               mid={<span className="text-good">{pct(marketSupplyApy(m))}</span>}
               right={usdCompact(m.totalSuppliedUsd)}
               onClick={() => setDetail({ market: m, mode: "supply" })}
             />
           ))}
-          <MoreRow count={UPCOMING_ASSETS.length} names={UPCOMING_ASSETS.join(", ")} note="Cross-chain soon" />
+          <MoreRow count={UPCOMING_ASSETS.length} names={UPCOMING_ASSETS.join(", ")} note="Bridged assets soon" />
           <PrivacyLine />
         </Panel>
 
@@ -262,14 +262,14 @@ export function EarnMarkets() {
                 key={`${l.collateral}-${l.debt}`}
                 icon={<TokenPair a={l.collateral} b={l.debt} />}
                 title={`${l.collateral} / ${l.debt}`}
-                sub={`NEAR market · ${usdCompact(debt.totalSuppliedUsd - debt.totalBorrowedUsd)} available`}
+                sub={`Solana market · ${usdCompact(debt.totalSuppliedUsd - debt.totalBorrowedUsd)} available`}
                 mid={<span className="text-good">{pct(marketBorrowApy(debt))}</span>}
                 right={pct(coll.maxLtv).replace(".00", "")}
                 onClick={() => setDetail({ market: debt, mode: "borrow", collateral: coll })}
               />
             );
           })}
-          <MoreRow count={UPCOMING_ASSETS.length} names={UPCOMING_ASSETS.map((a) => `${a} pairs`).join(", ")} note="Cross-chain soon" />
+          <MoreRow count={UPCOMING_ASSETS.length} names={UPCOMING_ASSETS.map((a) => `${a} pairs`).join(", ")} note="Bridged assets soon" />
           <PrivacyLine />
         </Panel>
 
