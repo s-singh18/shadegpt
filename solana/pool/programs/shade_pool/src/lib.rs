@@ -1,0 +1,1959 @@
+// shade_pool: confidential swaps against our own pool, on Arcium.
+//
+// Each user (or the user's agent, as a capped delegate) holds an encrypted balance in a per-owner
+// Ledger. A swap debits one encrypted balance and credits the other at the pool's price; no token
+// moves. Once per epoch, settle_epoch reveals one net amount per asset, and only that net crosses
+// between the two sets of token accounts the pool owns:
+//
+//   custody_{base,quote}  users' deposits. Deposits come in here, withdrawals and exits go out.
+//   reserve_{base,quote}  the pool's own inventory, seeded by `lp_authority`. The swap fee accrues
+//                         here. Liquidity actions touch only these, so they can never reach users'
+//                         funds.
+//
+// Promoted from spikes/arcium_ledger (docs/arcium-spike.md). Plan: docs/handoff-confidential-swap-pool.md.
+//
+// Custody rules (memory: solana-vault-decisions, arcium-cluster-exit-decision):
+//   - Only the owner withdraws, and only to a token account the owner controls.
+//   - The delegate can only swap, within per-trade caps checked inside the circuit and a daily
+//     count checked here, on top of the agent's guardrails (packages/shared/src/guardrails.ts).
+//   - Escape hatch: every balance change re-commits SHA3-256(quote ‖ base ‖ salt). If a request goes
+//     unserved for `stall_slots`, anyone may switch the pool into a one-way exit mode, where owners
+//     withdraw by opening their last commitment. Every callback is a no-op in exit mode: a stalled
+//     cluster that comes back must not pay anyone twice or break the openings.
+//
+// Pricing (M2): `refresh_price` reads Pyth on chain, permissionlessly, and the pool pins the feed id.
+// The trusted `set_price` stub exists only in the `localnet` feature build.
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
+use arcium_anchor::prelude::*;
+use arcium_client::idl::arcium::types::{CallbackAccount, CircuitSource};
+#[cfg(not(feature = "localnet"))]
+use arcium_client::idl::arcium::types::OffChainCircuitSource;
+use sha3::{Digest, Sha3_256};
+
+const COMP_DEF_OFFSET_DEPOSIT: u32 = comp_def_offset("deposit");
+const COMP_DEF_OFFSET_SWAP: u32 = comp_def_offset("swap");
+const COMP_DEF_OFFSET_SETTLE_EPOCH: u32 = comp_def_offset("settle_epoch");
+const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("withdraw");
+
+/// Byte offset of an Enc<Mxe> blob (nonce ‖ ciphertexts) inside an account: right after Anchor's
+/// 8-byte discriminator. Read at execution time with packed_account, so a computation always sees
+/// the state the previous callback wrote, never a nonce captured when it was queued.
+const ENC_OFFSET: u32 = 8;
+const BAL_LEN: u32 = 16 + 32 * 2;
+const FLOW_LEN: u32 = 16 + 32 * 4;
+
+const BPS: u64 = 10_000;
+const SECONDS_PER_DAY: i64 = 86_400;
+
+pub const POOL_SEED: &[u8] = b"pool";
+pub const LEDGER_SEED: &[u8] = b"ledger";
+pub const CUSTODY_SEED: &[u8] = b"custody";
+pub const RESERVE_SEED: &[u8] = b"reserve";
+
+/// Where the ARX nodes fetch each circuit, pinned by the SHA-256 compiled in by `circuit_hash!`.
+/// On localnet the circuits are uploaded on chain instead (free there), so nothing has to be
+/// published to iterate. A circuit change means a new release tag: never replace files under one.
+#[cfg(not(feature = "localnet"))]
+const CIRCUIT_BASE_URL: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v1";
+
+#[cfg(not(feature = "localnet"))]
+fn circuit_source(name: &str, hash: [u8; 32]) -> Option<CircuitSource> {
+    Some(CircuitSource::OffChain(OffChainCircuitSource { source: format!("{CIRCUIT_BASE_URL}/{name}.arcis"), hash }))
+}
+#[cfg(feature = "localnet")]
+fn circuit_source(_name: &str, _hash: [u8; 32]) -> Option<CircuitSource> {
+    None
+}
+
+macro_rules! circuit {
+    ($name:literal) => {
+        circuit_source($name, arcium_macros::circuit_hash!($name))
+    };
+}
+
+// Localnet builds keep the throwaway id whose keypair is in keys/. Every other
+// build gets the devnet id, whose keypair lives outside the repo
+// (~/.config/solana/shade_pool-devnet.json), so the localnet key can never be
+// the deployed program's upgrade-signing identity.
+#[cfg(feature = "localnet")]
+declare_id!("9jq8yjLzeEJVsPUJZ3PQNoA9Ncz16F5JCu8w7K5fLcan");
+#[cfg(not(feature = "localnet"))]
+declare_id!("FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo");
+
+#[arcium_program]
+pub mod shade_pool {
+    use super::*;
+
+    // ---- computation definitions ---------------------------------------------------------------
+
+    pub fn init_deposit_comp_def(ctx: Context<InitDepositCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("deposit"))
+    }
+    pub fn init_swap_comp_def(ctx: Context<InitSwapCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("swap"))
+    }
+    pub fn init_settle_epoch_comp_def(ctx: Context<InitSettleEpochCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("settle_epoch"))
+    }
+    pub fn init_withdraw_comp_def(ctx: Context<InitWithdrawCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("withdraw"))
+    }
+
+    // ---- pool setup and liquidity --------------------------------------------------------------
+
+    /// Creates the pool for one pair and its four token accounts. The payer becomes `lp_authority`
+    /// and `price_authority` (a multisig on mainnet; the user's own wallet on devnet).
+    pub fn init_pool(ctx: Context<InitPool>, params: PoolParams) -> Result<()> {
+        params.check()?;
+        let p = &mut ctx.accounts.pool;
+        p.base_mint = ctx.accounts.base_mint.key();
+        p.quote_mint = ctx.accounts.quote_mint.key();
+        p.base_scale = 10u64.checked_pow(ctx.accounts.base_mint.decimals as u32).ok_or(PoolError::BadParams)?;
+        p.custody_base = ctx.accounts.custody_base.key();
+        p.custody_quote = ctx.accounts.custody_quote.key();
+        p.reserve_base = ctx.accounts.reserve_base.key();
+        p.reserve_quote = ctx.accounts.reserve_quote.key();
+        p.lp_authority = ctx.accounts.payer.key();
+        p.price_authority = ctx.accounts.payer.key();
+        p.fee_bps = params.fee_bps;
+        p.epoch_slots = params.epoch_slots;
+        p.min_orders = params.min_orders;
+        p.stall_slots = params.stall_slots;
+        p.lp_exit_delay_slots = params.lp_exit_delay_slots;
+        p.max_price_age_secs = params.max_price_age_secs;
+        p.quote_decimals = ctx.accounts.quote_mint.decimals;
+        p.quote_scale = 10u64.checked_pow(p.quote_decimals as u32).ok_or(PoolError::BadParams)?;
+        p.price_source = params.price_source;
+        p.expected_feed_id = params.expected_feed_id;
+        p.max_conf_bps = params.max_conf_bps;
+        p.k_conf_bps = params.k_conf_bps;
+        p.k_skew_bps = params.k_skew_bps;
+        p.target_base_bps = params.target_base_bps;
+        p.max_spread_bps = params.max_spread_bps;
+        p.epoch_start_slot = Clock::get()?.slot;
+        p.bump = ctx.bumps.pool;
+        Ok(())
+    }
+
+    /// `lp_authority` adds to the pool's reserve. Allowed mid-epoch: a bigger reserve only makes the
+    /// solvency check each queued swap already passed more conservative.
+    pub fn seed_liquidity(ctx: Context<Liquidity>, is_base: bool, amount: u64) -> Result<()> {
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(amount > 0, PoolError::ZeroAmount);
+        let (reserve, lp) = ctx.accounts.side(is_base)?;
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.key(),
+                Transfer { from: lp, to: reserve, authority: ctx.accounts.lp_authority.to_account_info() },
+            ),
+            amount,
+        )?;
+        emit!(LiquidityChanged { is_base, amount, added: true });
+        Ok(())
+    }
+
+    /// `lp_authority` takes reserve back. Only between epochs (no unsettled order could be counting
+    /// on it), or in exit mode once `lp_exit_delay_slots` have passed, so owners exit first.
+    pub fn remove_liquidity(ctx: Context<Liquidity>, is_base: bool, amount: u64) -> Result<()> {
+        let pool = &ctx.accounts.pool;
+        require!(amount > 0, PoolError::ZeroAmount);
+        if pool.exit_mode {
+            let now = Clock::get()?.slot;
+            require!(now >= pool.exit_mode_slot.saturating_add(pool.lp_exit_delay_slots), PoolError::LpExitTooEarly);
+        } else {
+            require!(pool.orders_in_epoch == 0 && pool.swaps_pending == 0 && pool.settle_since == 0, PoolError::EpochOpen);
+        }
+        let (reserve, lp) = ctx.accounts.side(is_base)?;
+        let seeds: &[&[u8]] = &[POOL_SEED, pool.base_mint.as_ref(), pool.quote_mint.as_ref(), &[pool.bump]];
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.key(),
+                Transfer { from: reserve, to: lp, authority: ctx.accounts.pool.to_account_info() },
+                &[seeds],
+            ),
+            amount,
+        )?;
+        emit!(LiquidityChanged { is_base, amount, added: false });
+        Ok(())
+    }
+
+    /// Localnet-only stand-in for the oracle: `price_authority` posts quote base units per whole
+    /// base token. Compiled out everywhere else, so no deployment can be priced by a trusted human.
+    /// Real pricing is `refresh_price`.
+    #[cfg(feature = "localnet")]
+    pub fn set_price(ctx: Context<SetPrice>, price: u64, conf_bps: u16) -> Result<()> {
+        require!(price > 0, PoolError::BadPrice);
+        let p = &mut ctx.accounts.pool;
+        require!(p.price_source == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
+        p.price = price;
+        p.conf_bps = conf_bps;
+        p.price_publish_time = Clock::get()?.unix_timestamp;
+        Ok(())
+    }
+
+    /// Read the oracle and store the price. **Permissionless**: anyone may call it with any price
+    /// update account that passes every check, so the pool is never hostage to one keeper. It only
+    /// ever writes a price that is fully verified, on the pinned feed, fresh, and inside the
+    /// confidence ceiling — otherwise it errors and the old price stands until it goes stale, at
+    /// which point `swap` refuses rather than filling at a guess.
+    pub fn refresh_price(ctx: Context<RefreshPrice>) -> Result<()> {
+        let p = &mut ctx.accounts.pool;
+        require!(!p.exit_mode, PoolError::ExitMode);
+        require!(p.price_source == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
+
+        let now = Clock::get()?;
+        let o = read_pyth_pull(&ctx.accounts.price_update, &p.expected_feed_id, p.quote_decimals)?;
+        let spread = p.accept_oracle(&o, now.unix_timestamp, ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount)?;
+
+        p.price = o.price;
+        p.conf_bps = o.conf_bps;
+        p.price_publish_time = o.publish_time;
+        emit!(PriceRefreshed {
+            price: o.price,
+            conf_bps: o.conf_bps,
+            spread_bps: spread,
+            posted_slot: o.posted_slot,
+            publish_time: o.publish_time,
+        });
+        Ok(())
+    }
+
+    // ---- ledger --------------------------------------------------------------------------------
+
+    pub fn init_ledger(ctx: Context<InitLedger>, x25519: [u8; 32]) -> Result<()> {
+        let l = &mut ctx.accounts.ledger;
+        l.pool = ctx.accounts.pool.key();
+        l.owner = ctx.accounts.owner.key();
+        l.x25519 = x25519;
+        l.bump = ctx.bumps.ledger;
+        Ok(())
+    }
+
+    /// Name the agent's key: `delegate` signs its swaps, `delegate_x25519` encrypts its orders and
+    /// opens its copy of the balance. Takes effect for the agent's opening at the next MPC step.
+    pub fn set_delegate(
+        ctx: Context<OwnerLedger>,
+        delegate: Pubkey,
+        delegate_x25519: [u8; 32],
+        max_in_quote: u64,
+        max_in_base: u64,
+        max_trades_per_day: u16,
+    ) -> Result<()> {
+        require_keys_neq!(delegate, ctx.accounts.owner.key(), PoolError::BadDelegate);
+        require!(delegate != Pubkey::default() && max_trades_per_day > 0, PoolError::BadDelegate);
+        let l = &mut ctx.accounts.ledger;
+        l.delegate = delegate;
+        l.delegate_x25519 = delegate_x25519;
+        l.max_in_quote = max_in_quote;
+        l.max_in_base = max_in_base;
+        l.max_trades_per_day = max_trades_per_day;
+        Ok(())
+    }
+
+    pub fn revoke_delegate(ctx: Context<OwnerLedger>) -> Result<()> {
+        let l = &mut ctx.accounts.ledger;
+        l.delegate = Pubkey::default();
+        l.delegate_x25519 = [0; 32];
+        l.max_in_quote = 0;
+        l.max_in_base = 0;
+        l.max_trades_per_day = 0;
+        Ok(())
+    }
+
+    // ---- deposit -------------------------------------------------------------------------------
+
+    /// The owner moves tokens into custody now; the encrypted credit lands at the callback. Until
+    /// then the amount is a public pending deposit, which exit mode pays back if it never lands.
+    pub fn deposit(ctx: Context<Deposit>, computation_offset: u64, is_base: bool, amount: u64) -> Result<()> {
+        require!(amount > 0, PoolError::ZeroAmount);
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require_keys_eq!(ctx.accounts.custody.key(), pool.custody(is_base), PoolError::WrongAccount);
+        {
+            let l = &ctx.accounts.ledger;
+            require!(l.pending_since == 0, PoolError::Pending);
+            require!(!l.exited, PoolError::AlreadyExited);
+        }
+        token::transfer(
+            CpiContext::new(
+                ctx.accounts.token_program.key(),
+                Transfer {
+                    from: ctx.accounts.source.to_account_info(),
+                    to: ctx.accounts.custody.to_account_info(),
+                    authority: ctx.accounts.payer.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+        let l = &mut ctx.accounts.ledger;
+        if is_base {
+            l.pending_base = amount;
+        } else {
+            l.pending_quote = amount;
+        }
+        l.pending_since = Clock::get()?.slot;
+        let ledger_key = l.key();
+        let args = ArgBuilder::new()
+            .packed_account(ledger_key, ENC_OFFSET, BAL_LEN)
+            .x25519_pubkey(l.x25519)
+            .x25519_pubkey(l.agent_key())
+            .plaintext_bool(!l.funded)
+            .plaintext_bool(is_base)
+            .plaintext_u64(amount)
+            .build();
+        let pool_key = ctx.accounts.pool.key();
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![DepositCallback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &[writable(ledger_key), writable(pool_key)])?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "deposit")]
+    pub fn deposit_callback(ctx: Context<DepositCallback>, output: SignedComputationOutputs<DepositOutput>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(DepositOutput { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        require_keys_eq!(ctx.accounts.ledger.pool, ctx.accounts.pool.key(), PoolError::WrongAccount);
+        let pool = &mut ctx.accounts.pool;
+        // After exit mode began, change nothing: the owner is paid from the last commitment plus
+        // the public pending amounts.
+        if pool.exit_mode {
+            return Ok(());
+        }
+        pool.last_callback_slot = Clock::get()?.slot;
+        let l = &mut ctx.accounts.ledger;
+        l.store(o.field_0.nonce, o.field_0.ciphertexts, (o.field_1.nonce, o.field_1.ciphertexts), (o.field_2.nonce, o.field_2.ciphertexts), o.field_3);
+        l.funded = true;
+        l.clear_pending();
+        emit!(Updated { ledger: l.key(), commitment: l.commitment });
+        Ok(())
+    }
+
+    // ---- swap ----------------------------------------------------------------------------------
+
+    /// Queue an encrypted order (buy_base, amount). Signed by the owner, or by the delegate within
+    /// its caps. `order_pubkey` must be the signer's x25519 key. Fills at the pool's price with the
+    /// fee applied: a buy pays the ask, a sell receives the bid.
+    pub fn swap(ctx: Context<Swap>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 2]) -> Result<()> {
+        let now = Clock::get()?;
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.flow_seeded, PoolError::NotSeeded);
+        require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
+        pool.require_fresh_price(now.unix_timestamp)?;
+        require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
+        require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
+        let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
+        let (ask, bid) = pool.ask_bid(reserve_base, reserve_quote)?;
+        let base_scale = pool.base_scale;
+        let open_epoch = pool.epoch + 1;
+
+        let signer = ctx.accounts.payer.key();
+        let l = &mut ctx.accounts.ledger;
+        require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
+        require!(l.funded, PoolError::NotFunded);
+        require!(l.pending_since == 0, PoolError::Pending);
+        require!(!l.exited, PoolError::AlreadyExited);
+        let (max_in_quote, max_in_base) = if signer == l.owner {
+            // The opening goes back to the key the order was encrypted with.
+            require!(order_pubkey == l.x25519, PoolError::WrongKey);
+            (u64::MAX, u64::MAX)
+        } else if l.delegate != Pubkey::default() && signer == l.delegate {
+            require!(order_pubkey == l.delegate_x25519, PoolError::WrongKey);
+            let day = now.unix_timestamp.div_euclid(SECONDS_PER_DAY);
+            if l.day != day {
+                l.day = day;
+                l.trades_today = 0;
+            }
+            require!(l.trades_today < l.max_trades_per_day, PoolError::DailyLimit);
+            l.trades_today += 1;
+            (l.max_in_quote, l.max_in_base)
+        } else {
+            return err!(PoolError::NotAuthorized);
+        };
+        l.pending_since = now.slot;
+        l.swap_epoch = open_epoch;
+        let ledger_key = l.key();
+        let pool_key = ctx.accounts.pool.key();
+        let args = ArgBuilder::new()
+            .packed_account(ledger_key, ENC_OFFSET, BAL_LEN)
+            .x25519_pubkey(order_pubkey)
+            .plaintext_u128(order_nonce)
+            .encrypted_bool(order_cts[0])
+            .encrypted_u64(order_cts[1])
+            .x25519_pubkey(l.x25519)
+            .x25519_pubkey(l.agent_key())
+            .packed_account(pool_key, ENC_OFFSET, FLOW_LEN)
+            .plaintext_u64(ask)
+            .plaintext_u64(bid)
+            .plaintext_u64(base_scale)
+            .plaintext_u64(max_in_quote)
+            .plaintext_u64(max_in_base)
+            .plaintext_u64(reserve_quote)
+            .plaintext_u64(reserve_base)
+            .build();
+        let pool = &mut ctx.accounts.pool;
+        pool.orders_in_epoch += 1;
+        pool.swaps_pending += 1;
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![SwapCallback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &[writable(ledger_key), writable(pool_key)])?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "swap")]
+    pub fn swap_callback(ctx: Context<SwapCallback>, output: SignedComputationOutputs<SwapOutput>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(SwapOutput { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        require_keys_eq!(ctx.accounts.ledger.pool, ctx.accounts.pool.key(), PoolError::WrongAccount);
+        let pool = &mut ctx.accounts.pool;
+        if pool.exit_mode {
+            return Ok(());
+        }
+        pool.last_callback_slot = Clock::get()?.slot;
+        pool.swaps_pending = pool.swaps_pending.saturating_sub(1);
+        pool.flow_nonce = o.field_3.nonce;
+        pool.flow = o.field_3.ciphertexts;
+        let l = &mut ctx.accounts.ledger;
+        l.store(o.field_0.nonce, o.field_0.ciphertexts, (o.field_1.nonce, o.field_1.ciphertexts), (o.field_2.nonce, o.field_2.ciphertexts), o.field_4);
+        l.clear_pending();
+        emit!(Updated { ledger: l.key(), commitment: l.commitment });
+        Ok(())
+    }
+
+    // ---- settle --------------------------------------------------------------------------------
+
+    /// Permissionless. Allowed once the epoch is `epoch_slots` old, holds at least
+    /// max(min_orders, 1) orders, and every queued swap has landed; or once, to seed the encrypted
+    /// zero (the pool's first call). Swaps are refused while a settle is in flight, so none can be
+    /// lost when settle resets the accumulator.
+    pub fn settle_epoch(ctx: Context<SettleEpoch>, computation_offset: u64) -> Result<()> {
+        let now = Clock::get()?.slot;
+        let pool = &mut ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.settle_since == 0, PoolError::Settling);
+        let fresh = !pool.flow_seeded;
+        if !fresh {
+            match pool.settle_readiness(now) {
+                SettleReadiness::NotReady => return err!(PoolError::EpochNotReady),
+                // Close the epoch to new orders and return without queuing: a steady stream of swaps
+                // (honest or a griefer's zero-amount orders) would otherwise keep `swaps_pending`
+                // above zero forever. The next call, once the in-flight swaps land, queues the settle.
+                SettleReadiness::Close => {
+                    if !pool.closing {
+                        pool.closing = true;
+                        emit!(EpochClosing { epoch: pool.epoch + 1 });
+                    }
+                    return Ok(());
+                }
+                SettleReadiness::Queue => {}
+            }
+        }
+        pool.settle_since = now;
+        let pool_key = pool.key();
+        let (cb, cq, rb, rq) = (pool.custody(true), pool.custody(false), pool.reserve(true), pool.reserve(false));
+        let args = ArgBuilder::new().packed_account(pool_key, ENC_OFFSET, FLOW_LEN).plaintext_bool(fresh).build();
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![SettleEpochCallback::callback_ix(
+                computation_offset,
+                &ctx.accounts.mxe_account,
+                &[writable(pool_key), writable(cb), writable(cq), writable(rb), writable(rq), readonly(token::ID)],
+            )?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "settle_epoch")]
+    pub fn settle_epoch_callback(ctx: Context<SettleEpochCallback>, output: SignedComputationOutputs<SettleEpochOutput>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(SettleEpochOutput { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        if ctx.accounts.pool.exit_mode {
+            return Ok(());
+        }
+        {
+            let p = &ctx.accounts.pool;
+            require_keys_eq!(ctx.accounts.custody_base.key(), p.custody(true), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.custody_quote.key(), p.custody(false), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.reserve_base.key(), p.reserve(true), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.reserve_quote.key(), p.reserve(false), PoolError::WrongAccount);
+        }
+        let (quote_net_in, quote_amount, base_net_in, base_amount) = (o.field_1, o.field_2, o.field_3, o.field_4);
+        // The net is what moves between users' custody and the pool's reserve. Users paid in on net
+        // means custody → reserve; users took out on net means reserve → custody. The swap circuit's
+        // solvency check guarantees the reserve covers it.
+        ctx.accounts.move_net(false, quote_net_in, quote_amount)?;
+        ctx.accounts.move_net(true, base_net_in, base_amount)?;
+
+        let now = Clock::get()?.slot;
+        let pool = &mut ctx.accounts.pool;
+        pool.last_callback_slot = now;
+        pool.flow_nonce = o.field_0.nonce;
+        pool.flow = o.field_0.ciphertexts;
+        if pool.flow_seeded {
+            pool.epoch += 1;
+        }
+        pool.flow_seeded = true;
+        pool.settle_since = 0;
+        pool.closing = false;
+        pool.orders_in_epoch = 0;
+        pool.epoch_start_slot = now;
+        emit!(EpochSettled { epoch: pool.epoch, quote_net_in, quote_amount, base_net_in, base_amount });
+        Ok(())
+    }
+
+    // ---- withdraw ------------------------------------------------------------------------------
+
+    /// The owner asks to take `amount` out to `destination` (a token account the owner controls).
+    /// Refused until the epoch of the owner's last swap has settled: until then custody may not yet
+    /// hold what the swap credited.
+    pub fn withdraw(ctx: Context<Withdraw>, computation_offset: u64, is_base: bool, amount: u64) -> Result<()> {
+        require!(amount > 0, PoolError::ZeroAmount);
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        let mint = if is_base { pool.base_mint } else { pool.quote_mint };
+        require_keys_eq!(ctx.accounts.destination.mint, mint, PoolError::WrongAccount);
+        let epoch = pool.epoch;
+        let pool_key = pool.key();
+        let custody = pool.custody(is_base);
+        let destination = ctx.accounts.destination.key();
+        let l = &mut ctx.accounts.ledger;
+        require!(l.funded, PoolError::NotFunded);
+        require!(l.pending_since == 0, PoolError::Pending);
+        require!(!l.exited, PoolError::AlreadyExited);
+        require!(l.swap_epoch <= epoch, PoolError::Unsettled);
+        l.pending_since = Clock::get()?.slot;
+        l.pending_withdraw_base = is_base;
+        l.pending_withdraw = amount;
+        l.pending_withdraw_to = destination;
+        let ledger_key = l.key();
+        let args = ArgBuilder::new()
+            .packed_account(ledger_key, ENC_OFFSET, BAL_LEN)
+            .x25519_pubkey(l.x25519)
+            .x25519_pubkey(l.agent_key())
+            .plaintext_bool(is_base)
+            .plaintext_u64(amount)
+            .build();
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![WithdrawCallback::callback_ix(
+                computation_offset,
+                &ctx.accounts.mxe_account,
+                &[writable(ledger_key), writable(pool_key), writable(custody), writable(destination), readonly(token::ID)],
+            )?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "withdraw")]
+    pub fn withdraw_callback(ctx: Context<WithdrawCallback>, output: SignedComputationOutputs<WithdrawOutput>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(WithdrawOutput { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        if ctx.accounts.pool.exit_mode {
+            return Ok(());
+        }
+        let (is_base, amount) = {
+            let l = &ctx.accounts.ledger;
+            let p = &ctx.accounts.pool;
+            require_keys_eq!(l.pool, p.key(), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.custody.key(), p.custody(l.pending_withdraw_base), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.destination.key(), l.pending_withdraw_to, PoolError::WrongAccount);
+            (l.pending_withdraw_base, l.pending_withdraw)
+        };
+        let ok = o.field_4;
+        if ok {
+            let p = &ctx.accounts.pool;
+            let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+            token::transfer(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.key(),
+                    Transfer {
+                        from: ctx.accounts.custody.to_account_info(),
+                        to: ctx.accounts.destination.to_account_info(),
+                        authority: ctx.accounts.pool.to_account_info(),
+                    },
+                    &[seeds],
+                ),
+                amount,
+            )?;
+        }
+        ctx.accounts.pool.last_callback_slot = Clock::get()?.slot;
+        let l = &mut ctx.accounts.ledger;
+        l.store(o.field_0.nonce, o.field_0.ciphertexts, (o.field_1.nonce, o.field_1.ciphertexts), (o.field_2.nonce, o.field_2.ciphertexts), o.field_3);
+        emit!(Withdrawn { ledger: l.key(), ok, is_base, amount });
+        l.clear_pending();
+        Ok(())
+    }
+
+    // ---- escape hatch --------------------------------------------------------------------------
+
+    /// Anyone may call this once a request has waited `stall_slots` with no callback of any kind
+    /// landing since it was queued: a ledger's pending request, or the pool's pending settle. One-way.
+    pub fn enter_exit_mode(ctx: Context<EnterExitMode>) -> Result<()> {
+        let now = Clock::get()?.slot;
+        let pool = &mut ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        let since = match &ctx.accounts.ledger {
+            Some(l) => {
+                require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
+                l.pending_since
+            }
+            None => pool.settle_since,
+        };
+        require!(since != 0, PoolError::NothingPending);
+        require!(now >= since.saturating_add(pool.stall_slots), PoolError::NotStalled);
+        require!(pool.last_callback_slot < since, PoolError::NotStalled);
+        pool.exit_mode = true;
+        pool.exit_mode_slot = now;
+        emit!(ExitModeEntered { slot: now });
+        Ok(())
+    }
+
+    /// The owner opens their last commitment and is paid it, plus any public pending deposit. Paid
+    /// from custody first, then from the reserve: an epoch that never settled may have credited
+    /// users with tokens still sitting in the reserve.
+    pub fn exit_withdraw(ctx: Context<ExitWithdraw>, quote: u64, base: u64, salt: u128) -> Result<()> {
+        require!(ctx.accounts.pool.exit_mode, PoolError::NotExitMode);
+        let (pay_quote, pay_base) = {
+            let l = &ctx.accounts.ledger;
+            require!(!l.exited, PoolError::AlreadyExited);
+            let (q, b) = if l.funded {
+                require!(commitment(quote, base, salt) == l.commitment, PoolError::BadOpening);
+                (quote, base)
+            } else {
+                (0, 0)
+            };
+            (q.checked_add(l.pending_quote).ok_or(PoolError::Overflow)?, b.checked_add(l.pending_base).ok_or(PoolError::Overflow)?)
+        };
+        ctx.accounts.ledger.exited = true;
+        ctx.accounts.pay(false, pay_quote)?;
+        ctx.accounts.pay(true, pay_base)?;
+        emit!(Exited { ledger: ctx.accounts.ledger.key(), quote: pay_quote, base: pay_base });
+        Ok(())
+    }
+}
+
+/// SHA3-256(quote_le8 ‖ base_le8 ‖ salt_le16): the same 32 bytes the circuits hash.
+pub fn commitment(quote: u64, base: u64, salt: u128) -> [u8; 32] {
+    let mut msg = [0u8; 32];
+    msg[..8].copy_from_slice(&quote.to_le_bytes());
+    msg[8..16].copy_from_slice(&base.to_le_bytes());
+    msg[16..].copy_from_slice(&salt.to_le_bytes());
+    Sha3_256::digest(msg).into()
+}
+
+fn writable(pubkey: Pubkey) -> CallbackAccount {
+    CallbackAccount { pubkey, is_writable: true }
+}
+fn readonly(pubkey: Pubkey) -> CallbackAccount {
+    CallbackAccount { pubkey, is_writable: false }
+}
+
+// ---- oracle --------------------------------------------------------------------------------------
+
+/// Pyth's Solana receiver program: the same id on devnet and mainnet. A `PriceUpdateV2` account it
+/// owns has already had its Wormhole signatures verified by that program, which is what makes it
+/// safe to read an update somebody else posted and paid for. We therefore pin the **feed id**, not
+/// an account address: any fresh, fully verified SOL/USD update is acceptable, so `refresh_price`
+/// stays permissionless and no keeper sits in the trust path.
+pub const PYTH_RECEIVER_ID: Pubkey = pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");
+
+/// Price sources, stored on `Pool` as a `u8` so the account layout never depends on enum encoding.
+pub const PRICE_SOURCE_STUB: u8 = 0;
+pub const PRICE_SOURCE_PYTH_PULL: u8 = 1;
+
+/// A Pyth `PriceUpdateV2`, hand-decoded.
+///
+/// The official `pyth-solana-receiver-sdk` is not usable here: it declares `anchor-lang` with
+/// default features, which re-enables the `solana-v3` cohort and collides with this workspace's
+/// `solana-v4`, and that cannot be overridden from a transitive dependency. The layout below is
+/// fixed, and `tests/` golden-tests it against bytes captured from a live devnet account, the same
+/// way `packages/shared/src/vault.ts` golden-tests its hand-written `Vault` decoder against the IDL.
+///
+/// ```text
+///   0    discriminator       8
+///   8    write_authority     32
+///   40   verification_level  1   (0 = Partial, then 1 byte num_signatures; 1 = Full)
+///   41   feed_id             32
+///   73   price               i64
+///   81   conf                u64
+///   89   exponent            i32
+///   93   publish_time        i64
+///   101  prev_publish_time   i64
+///   109  ema_price           i64
+///   117  ema_conf            u64
+///   125  posted_slot         u64
+///   133  (1 padding byte: the account is allocated at the Partial size, 134)
+/// ```
+mod price_update_v2 {
+    /// Anchor's account discriminator for `PriceUpdateV2`. The receiver owns other account types
+    /// too (its config, TWAP updates), so the owner check alone doesn't say which one this is.
+    pub const DISCRIMINATOR: [u8; 8] = [0x22, 0xf1, 0x23, 0x63, 0x9d, 0x7e, 0xf4, 0xcd];
+    pub const MIN_LEN: usize = 133;
+    pub const VERIFICATION_LEVEL: usize = 40;
+    pub const FULL: u8 = 1;
+    pub const FEED_ID: usize = 41;
+    pub const PRICE: usize = 73;
+    pub const CONF: usize = 81;
+    pub const EXPONENT: usize = 89;
+    pub const PUBLISH_TIME: usize = 93;
+    pub const POSTED_SLOT: usize = 125;
+}
+
+/// One oracle read, normalised so nothing downstream knows which oracle it came from.
+pub struct OraclePrice {
+    /// Quote base units per whole base token, the unit `Pool::price` is in.
+    pub price: u64,
+    /// The oracle's confidence interval, as a fraction of the price in bps.
+    pub conf_bps: u16,
+    /// The slot the update was posted to Solana in. Informational only: anyone can post an old
+    /// signed update into a fresh account, so this says nothing about how old the *price* is.
+    pub posted_slot: u64,
+    /// When Pyth's publishers produced the price (unix seconds). The only honest staleness clock.
+    pub publish_time: i64,
+}
+
+fn le_i64(d: &[u8], at: usize) -> i64 {
+    i64::from_le_bytes(d[at..at + 8].try_into().unwrap())
+}
+fn le_u64(d: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(d[at..at + 8].try_into().unwrap())
+}
+
+/// Is a price published at `publish_time` still usable at cluster time `now_ts`?
+///
+/// Measured on Pyth's `publish_time`, as Pyth's own `get_price_no_older_than` does, and never on
+/// `posted_slot`: the receiver accepts any validly signed update, however old, so an update posted
+/// a moment ago can carry an hour-old price. A `publish_time` slightly ahead of the cluster clock
+/// (validator clock drift) counts as age zero.
+pub fn price_is_fresh(now_ts: i64, publish_time: i64, max_age_secs: u64) -> bool {
+    let age = now_ts.saturating_sub(publish_time);
+    age <= 0 || (age as u64) <= max_age_secs
+}
+
+/// Read a Pyth pull update, checking everything that stands between us and a forged or dead price:
+/// the owning program, the feed id, full signature verification, and a positive price. Staleness
+/// and the ceilings are `Pool::accept_oracle`'s, which has the pool's parameters.
+fn read_pyth_pull(ai: &UncheckedAccount, expected_feed_id: &[u8; 32], quote_decimals: u8) -> Result<OraclePrice> {
+    require_keys_eq!(*ai.owner, PYTH_RECEIVER_ID, PoolError::BadFeed);
+    let d = ai.try_borrow_data()?;
+    decode_price_update(&d, expected_feed_id, quote_decimals)
+}
+
+/// The pure half of the read: everything that depends only on the account's bytes. Split out so the
+/// layout can be golden-tested against bytes captured from a live devnet account without a validator.
+fn decode_price_update(d: &[u8], expected_feed_id: &[u8; 32], quote_decimals: u8) -> Result<OraclePrice> {
+    require!(d.len() >= price_update_v2::MIN_LEN, PoolError::BadFeed);
+    require!(d[..8] == price_update_v2::DISCRIMINATOR, PoolError::BadFeed);
+    require!(d[price_update_v2::VERIFICATION_LEVEL] == price_update_v2::FULL, PoolError::PartialVerification);
+    require!(&d[price_update_v2::FEED_ID..price_update_v2::FEED_ID + 32] == expected_feed_id, PoolError::FeedMismatch);
+
+    let raw = le_i64(d, price_update_v2::PRICE);
+    require!(raw > 0, PoolError::BadPrice);
+    let raw = raw as u128;
+    let conf = le_u64(d, price_update_v2::CONF) as u128;
+    let expo = i32::from_le_bytes(d[price_update_v2::EXPONENT..price_update_v2::EXPONENT + 4].try_into().unwrap());
+
+    // conf_bps is a ratio, so it is computed before any unit conversion. Rounded up: a wider stated
+    // uncertainty is the conservative reading.
+    let conf_bps = conf
+        .saturating_mul(BPS as u128)
+        .div_ceil(raw)
+        .min(u16::MAX as u128) as u16;
+
+    // Pyth reports price × 10^expo in USD. We want quote base units per whole base token, so the
+    // net power of ten is `expo + quote_decimals`, i.e. a multiply or divide by `quote_scale`.
+    // Rounded down; `ask_bid` applies the pool-favouring rounding on top.
+    let shift = expo
+        .checked_add(quote_decimals as i32)
+        .ok_or(PoolError::BadPrice)?;
+    let price = if shift >= 0 {
+        let m = 10u128.checked_pow(u32::try_from(shift).map_err(|_| PoolError::BadPrice)?).ok_or(PoolError::BadPrice)?;
+        raw.checked_mul(m).ok_or(PoolError::Overflow)?
+    } else {
+        let dvs = 10u128
+            .checked_pow(u32::try_from(-shift).map_err(|_| PoolError::BadPrice)?)
+            .ok_or(PoolError::BadPrice)?;
+        raw / dvs
+    };
+    let price = u64::try_from(price).map_err(|_| PoolError::Overflow)?;
+    require!(price > 0, PoolError::BadPrice);
+
+    Ok(OraclePrice {
+        price,
+        conf_bps,
+        posted_slot: le_u64(d, price_update_v2::POSTED_SLOT),
+        publish_time: le_i64(d, price_update_v2::PUBLISH_TIME),
+    })
+}
+
+// ---- state ---------------------------------------------------------------------------------------
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy)]
+pub struct PoolParams {
+    /// Charged on both sides: a buy pays price × (1 + fee), a sell receives price × (1 − fee).
+    pub fee_bps: u16,
+    /// Settle is allowed once an epoch is this old (about 150 slots = 1 minute).
+    pub epoch_slots: u64,
+    /// Settle also needs this many orders (0 means one is enough). Raise it for a bigger anonymity set.
+    pub min_orders: u32,
+    /// How long a request may go unserved before anyone can enter exit mode (7 days on mainnet).
+    pub stall_slots: u64,
+    /// In exit mode, how long owners have before `lp_authority` may take the reserve back.
+    pub lp_exit_delay_slots: u64,
+    /// A price older than this many seconds, by Pyth's `publish_time` against the cluster clock, is
+    /// refused by `refresh_price` and by `swap`.
+    pub max_price_age_secs: u64,
+    /// Which oracle `refresh_price` decodes: `PRICE_SOURCE_*`. `Stub` is localnet-only.
+    pub price_source: u8,
+    /// The Pyth feed id this pool prices from. Pinned instead of a feed *account*, because Pyth's
+    /// pull updates live at addresses third-party keepers own and recycle.
+    pub expected_feed_id: [u8; 32],
+    /// Refuse a price whose confidence interval is wider than this, in bps of the price.
+    pub max_conf_bps: u16,
+    /// How much of the oracle's confidence to charge as spread: `k_conf_bps · conf_bps / BPS`.
+    pub k_conf_bps: u16,
+    /// Inventory skew strength. 0 disables skew and reproduces M1's flat-fee behaviour.
+    pub k_skew_bps: u16,
+    /// The base-asset share of the reserve the pool aims to hold, in bps (5_000 = 50/50 by value).
+    pub target_base_bps: u16,
+    /// Ceiling on the total one-sided spread. Over it, `refresh_price` refuses rather than quoting
+    /// an absurd price: reject, never clamp (CLAUDE.md rule 2).
+    pub max_spread_bps: u16,
+}
+
+impl PoolParams {
+    fn check(&self) -> Result<()> {
+        require!((self.fee_bps as u64) < BPS, PoolError::BadParams);
+        require!(self.epoch_slots > 0 && self.stall_slots > 0 && self.max_price_age_secs > 0, PoolError::BadParams);
+        require!(
+            matches!(self.price_source, PRICE_SOURCE_STUB | PRICE_SOURCE_PYTH_PULL),
+            PoolError::BadParams
+        );
+        // A stub price is a trusted human posting a number: never outside localnet tests.
+        #[cfg(not(feature = "localnet"))]
+        require!(self.price_source != PRICE_SOURCE_STUB, PoolError::StubPriceNotAllowed);
+        require!(self.price_source == PRICE_SOURCE_STUB || self.expected_feed_id != [0u8; 32], PoolError::BadParams);
+        require!((self.max_conf_bps as u64) < BPS && (self.max_spread_bps as u64) < BPS, PoolError::BadParams);
+        require!(self.target_base_bps as u64 <= BPS, PoolError::BadParams);
+        // The widest spread these parameters can ever produce must fit under the ceiling. Otherwise
+        // one-sided flow can push the skew past it, and then every swap is refused, including the
+        // ones that would rebalance the reserve, and `refresh_price` stops too. Reject such a pool
+        // at creation rather than clamp trades later (CLAUDE.md rule 2).
+        require!(self.worst_spread_bps() <= self.max_spread_bps as u64, PoolError::BadParams);
+        // In exit mode, owners get at least a full stall period before the LP can take the reserve
+        // back. A zero delay would let the LP drain it before anyone credited in an unsettled epoch
+        // could exit.
+        require!(self.lp_exit_delay_slots >= self.stall_slots, PoolError::BadParams);
+        Ok(())
+    }
+
+    /// fee + the conf term at the confidence ceiling + the largest possible |skew|.
+    fn worst_spread_bps(&self) -> u64 {
+        let target = self.target_base_bps as u64;
+        let max_gap = target.max(BPS - target);
+        self.fee_bps as u64 + (self.k_conf_bps as u64) * (self.max_conf_bps as u64) / BPS + (self.k_skew_bps as u64) * max_gap / BPS
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SettleReadiness {
+    NotReady,
+    /// Due, but swaps are in flight: close the epoch to new orders and wait for them.
+    Close,
+    Queue,
+}
+
+#[account]
+#[derive(InitSpace)]
+#[cfg_attr(test, derive(Default))]
+pub struct Pool {
+    // Must stay first: ENC_OFFSET points at these two fields.
+    pub flow_nonce: u128,
+    pub flow: [[u8; 32]; 4],
+    pub flow_seeded: bool,
+    pub base_mint: Pubkey,
+    pub quote_mint: Pubkey,
+    /// 10^base_decimals: prices are quote base units per whole base token.
+    pub base_scale: u64,
+    /// The pool's four token accounts (PDAs, authority = the pool), kept here so handlers don't
+    /// re-derive them.
+    pub custody_base: Pubkey,
+    pub custody_quote: Pubkey,
+    pub reserve_base: Pubkey,
+    pub reserve_quote: Pubkey,
+    pub lp_authority: Pubkey,
+    pub price_authority: Pubkey,
+    pub fee_bps: u16,
+    pub epoch_slots: u64,
+    pub min_orders: u32,
+    pub stall_slots: u64,
+    pub lp_exit_delay_slots: u64,
+    pub max_price_age_secs: u64,
+    pub price: u64,
+    /// Pyth's `publish_time` of the stored price (unix seconds). Freshness and the never-backwards
+    /// rule are both measured on it, never on when the price was posted or refreshed.
+    pub price_publish_time: i64,
+    /// 10^quote_decimals, and the decimals themselves: the oracle conversion needs the exponent.
+    pub quote_scale: u64,
+    pub quote_decimals: u8,
+    pub price_source: u8,
+    pub expected_feed_id: [u8; 32],
+    pub max_conf_bps: u16,
+    pub k_conf_bps: u16,
+    pub k_skew_bps: u16,
+    pub target_base_bps: u16,
+    pub max_spread_bps: u16,
+    /// The confidence of the price currently stored, in bps: `ask_bid` widens the spread by it.
+    pub conf_bps: u16,
+    /// Settles done so far. A swap belongs to epoch `epoch + 1` until the next settle lands.
+    pub epoch: u64,
+    pub epoch_start_slot: u64,
+    pub orders_in_epoch: u32,
+    /// Swaps queued whose callback hasn't landed. Settle waits for zero.
+    pub swaps_pending: u32,
+    /// Slot the in-flight settle was queued at; 0 when none is.
+    pub settle_since: u64,
+    /// The epoch is due and a settle was asked for while swaps were still in flight: new swaps are
+    /// refused until the settle lands, so the in-flight ones can drain.
+    pub closing: bool,
+    pub last_callback_slot: u64,
+    pub exit_mode: bool,
+    pub exit_mode_slot: u64,
+    pub bump: u8,
+}
+
+impl Pool {
+    fn custody(&self, is_base: bool) -> Pubkey {
+        if is_base { self.custody_base } else { self.custody_quote }
+    }
+    fn reserve(&self, is_base: bool) -> Pubkey {
+        if is_base { self.reserve_base } else { self.reserve_quote }
+    }
+    /// The share of the oracle's confidence charged as spread, in bps. A wider oracle means a wider
+    /// quote: uncertainty is priced, not ignored.
+    fn conf_term_bps(&self, conf_bps: u16) -> u32 {
+        (self.k_conf_bps as u32).saturating_mul(conf_bps as u32) / (BPS as u32)
+    }
+
+    /// Inventory skew, in bps, signed. Positive when the reserve holds **less** base than target, so
+    /// the mid moves up: buying base from the pool costs more and selling base to it pays more, and
+    /// arbitrage refills the depleted side. This is the one thing an AMM curve gave for free, and it
+    /// is computed only from the pool's **public** reserves and the public oracle price, so it adds
+    /// no information to what an observer already has — unlike a curve, whose per-order fills would
+    /// leak the hidden flow of the epoch.
+    fn skew_bps(&self, reserve_base: u64, reserve_quote: u64, price: u64) -> Result<i64> {
+        if self.k_skew_bps == 0 {
+            return Ok(0);
+        }
+        let base_value = (reserve_base as u128)
+            .checked_mul(price as u128)
+            .ok_or(PoolError::Overflow)?
+            / (self.base_scale as u128);
+        let total = base_value
+            .checked_add(reserve_quote as u128)
+            .ok_or(PoolError::Overflow)?;
+        if total == 0 {
+            return Ok(0);
+        }
+        let base_frac_bps = (base_value * (BPS as u128) / total) as i64;
+        let gap = (self.target_base_bps as i64) - base_frac_bps;
+        Ok(gap * (self.k_skew_bps as i64) / (BPS as i64))
+    }
+
+    /// The widening part of the quote plus the magnitude of the skew, for the ceiling check. One
+    /// conservative number: if this exceeds `max_spread_bps` the pool refuses to quote at all.
+    fn spread_bps_for(&self, conf_bps: u16, reserve_base: u64, reserve_quote: u64, price: u64) -> Result<u16> {
+        let total = (self.fee_bps as i64)
+            + (self.conf_term_bps(conf_bps) as i64)
+            + (self.skew_bps(reserve_base, reserve_quote, price)?.unsigned_abs() as i64);
+        u16::try_from(total).map_err(|_| PoolError::Overflow.into())
+    }
+
+    /// Everything `refresh_price` checks before it stores an oracle read, given the cluster time:
+    /// freshness by `publish_time`, never moving backwards in time, the confidence ceiling and the
+    /// spread ceiling. Returns the spread, for the event. Pure, so each refusal is unit-tested.
+    fn accept_oracle(&self, o: &OraclePrice, now_ts: i64, reserve_base: u64, reserve_quote: u64) -> Result<u16> {
+        require!(price_is_fresh(now_ts, o.publish_time, self.max_price_age_secs), PoolError::StalePrice);
+        // Every fresh update in the window is validly signed, so without this a caller could pick
+        // whichever recent price suits them, back and forth. Equal is allowed: an idempotent refresh.
+        require!(o.publish_time >= self.price_publish_time, PoolError::PriceRegressed);
+        require!(o.conf_bps <= self.max_conf_bps, PoolError::WideConfidence);
+        // Refuse rather than store a price whose spread would breach the ceiling.
+        let spread = self.spread_bps_for(o.conf_bps, reserve_base, reserve_quote, o.price)?;
+        require!(spread <= self.max_spread_bps, PoolError::SpreadTooWide);
+        Ok(spread)
+    }
+
+    /// Whether `settle_epoch` may queue now, given the slot. Pure, so the epoch rules are unit-tested.
+    fn settle_readiness(&self, now_slot: u64) -> SettleReadiness {
+        let due = self.orders_in_epoch >= self.min_orders.max(1) && now_slot >= self.epoch_start_slot.saturating_add(self.epoch_slots);
+        if !due {
+            SettleReadiness::NotReady
+        } else if self.swaps_pending > 0 {
+            SettleReadiness::Close
+        } else {
+            SettleReadiness::Queue
+        }
+    }
+
+    /// `swap`'s check: there is a price, and it is still fresh by its own `publish_time`.
+    fn require_fresh_price(&self, now_ts: i64) -> Result<()> {
+        require!(self.price > 0 && price_is_fresh(now_ts, self.price_publish_time, self.max_price_age_secs), PoolError::StalePrice);
+        Ok(())
+    }
+
+    /// Ask rounds up and bid rounds down, both in the pool's favour.
+    ///
+    /// `ask = price · (1 + fee + conf + skew)`, `bid = price · (1 − fee − conf + skew)`: the fee and
+    /// the confidence term widen the quote symmetrically, while the skew shifts both sides together,
+    /// moving the mid toward the asset the pool is short of.
+    fn ask_bid(&self, reserve_base: u64, reserve_quote: u64) -> Result<(u64, u64)> {
+        let p = self.price as u128;
+        let bps = BPS as i128;
+        let widen = (self.fee_bps as i128) + (self.conf_term_bps(self.conf_bps) as i128);
+        let skew = self.skew_bps(reserve_base, reserve_quote, self.price)? as i128;
+
+        require!(
+            u16::try_from(widen + skew.abs()).map(|t| t <= self.max_spread_bps).unwrap_or(false),
+            PoolError::SpreadTooWide
+        );
+
+        let ask_num = bps + widen + skew;
+        let bid_num = bps - widen + skew;
+        // A quote must stay strictly positive and the ask must stay above the bid, or the pool would
+        // be paying people to trade with it.
+        require!(bid_num > 0 && ask_num > bid_num, PoolError::BadPrice);
+
+        let ask = (p * (ask_num as u128)).div_ceil(bps as u128);
+        let bid = p * (bid_num as u128) / (bps as u128);
+        require!(bid > 0, PoolError::BadPrice);
+        Ok((u64::try_from(ask).map_err(|_| PoolError::Overflow)?, u64::try_from(bid).map_err(|_| PoolError::Overflow)?))
+    }
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Ledger {
+    // Must stay first: ENC_OFFSET points at these two fields.
+    pub bal_nonce: u128,
+    pub bal: [[u8; 32]; 2],
+    /// Enc<Shared, Opening> (quote, base, salt, ok) for the owner's x25519 key.
+    pub opening_nonce: u128,
+    pub opening: [[u8; 32]; 4],
+    /// The same opening for the agent's key (the owner's when no delegate is set).
+    pub agent_opening_nonce: u128,
+    pub agent_opening: [[u8; 32]; 4],
+    pub commitment: [u8; 32],
+    pub pool: Pubkey,
+    pub owner: Pubkey,
+    pub x25519: [u8; 32],
+    /// Pubkey::default() when there is no delegate.
+    pub delegate: Pubkey,
+    pub delegate_x25519: [u8; 32],
+    pub max_in_quote: u64,
+    pub max_in_base: u64,
+    pub max_trades_per_day: u16,
+    /// Unix day of `trades_today` (the delegate's count only).
+    pub day: i64,
+    pub trades_today: u16,
+    /// The open epoch (pool.epoch + 1 at the time) of the owner's last swap.
+    pub swap_epoch: u64,
+    pub funded: bool,
+    pub pending_since: u64,
+    pub pending_quote: u64,
+    pub pending_base: u64,
+    pub pending_withdraw: u64,
+    pub pending_withdraw_base: bool,
+    pub pending_withdraw_to: Pubkey,
+    pub exited: bool,
+    pub bump: u8,
+}
+
+impl Ledger {
+    fn agent_key(&self) -> [u8; 32] {
+        if self.delegate == Pubkey::default() {
+            self.x25519
+        } else {
+            self.delegate_x25519
+        }
+    }
+    fn store(&mut self, nonce: u128, bal: [[u8; 32]; 2], owner: (u128, [[u8; 32]; 4]), agent: (u128, [[u8; 32]; 4]), c: [u8; 32]) {
+        self.bal_nonce = nonce;
+        self.bal = bal;
+        self.opening_nonce = owner.0;
+        self.opening = owner.1;
+        self.agent_opening_nonce = agent.0;
+        self.agent_opening = agent.1;
+        self.commitment = c;
+    }
+    fn clear_pending(&mut self) {
+        self.pending_since = 0;
+        self.pending_quote = 0;
+        self.pending_base = 0;
+        self.pending_withdraw = 0;
+        self.pending_withdraw_base = false;
+        self.pending_withdraw_to = Pubkey::default();
+    }
+}
+
+// ---- accounts: setup and liquidity ---------------------------------------------------------------
+
+#[derive(Accounts)]
+pub struct InitPool<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub base_mint: Box<Account<'info, Mint>>,
+    pub quote_mint: Box<Account<'info, Mint>>,
+    #[account(
+        init, payer = payer, space = 8 + Pool::INIT_SPACE,
+        seeds = [POOL_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref()], bump
+    )]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(init, payer = payer, seeds = [CUSTODY_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    pub custody_base: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = payer, seeds = [CUSTODY_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    pub custody_quote: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = payer, seeds = [RESERVE_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = payer, seeds = [RESERVE_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct Liquidity<'info> {
+    pub lp_authority: Signer<'info>,
+    #[account(has_one = lp_authority @ PoolError::NotAuthorized)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub reserve: Box<Account<'info, TokenAccount>>,
+    /// The LP's own token account for the same mint.
+    #[account(mut, constraint = lp_token.owner == lp_authority.key() @ PoolError::WrongAccount)]
+    pub lp_token: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+}
+
+impl<'info> Liquidity<'info> {
+    fn side(&self, is_base: bool) -> Result<(AccountInfo<'info>, AccountInfo<'info>)> {
+        require_keys_eq!(self.reserve.key(), self.pool.reserve(is_base), PoolError::WrongAccount);
+        Ok((self.reserve.to_account_info(), self.lp_token.to_account_info()))
+    }
+}
+
+#[cfg(feature = "localnet")]
+#[derive(Accounts)]
+pub struct SetPrice<'info> {
+    pub price_authority: Signer<'info>,
+    #[account(mut, has_one = price_authority @ PoolError::NotAuthorized)]
+    pub pool: Box<Account<'info, Pool>>,
+}
+
+/// No signer: `refresh_price` is permissionless. `price_update` is unchecked by Anchor on purpose —
+/// `read_pyth_pull` verifies its owning program, feed id and verification level, which is stricter
+/// than any account constraint could express.
+#[derive(Accounts)]
+pub struct RefreshPrice<'info> {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    /// CHECK: validated in `read_pyth_pull` (owner = Pyth receiver, pinned feed id, Full verification).
+    pub price_update: UncheckedAccount<'info>,
+    #[account(address = pool.reserve_base @ PoolError::BadParams)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(address = pool.reserve_quote @ PoolError::BadParams)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+}
+
+#[derive(Accounts)]
+pub struct InitLedger<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(init, payer = owner, space = 8 + Ledger::INIT_SPACE, seeds = [LEDGER_SEED, pool.key().as_ref(), owner.key().as_ref()], bump)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct OwnerLedger<'info> {
+    pub owner: Signer<'info>,
+    #[account(mut, has_one = owner @ PoolError::NotAuthorized)]
+    pub ledger: Box<Account<'info, Ledger>>,
+}
+
+#[derive(Accounts)]
+pub struct EnterExitMode<'info> {
+    pub caller: Signer<'info>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    pub ledger: Option<Account<'info, Ledger>>,
+}
+
+#[derive(Accounts)]
+pub struct ExitWithdraw<'info> {
+    pub owner: Signer<'info>,
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, has_one = owner @ PoolError::NotAuthorized, has_one = pool @ PoolError::WrongAccount)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub custody_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub custody_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = owner_base.owner == owner.key() && owner_base.mint == pool.base_mint @ PoolError::WrongAccount)]
+    pub owner_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = owner_quote.owner == owner.key() && owner_quote.mint == pool.quote_mint @ PoolError::WrongAccount)]
+    pub owner_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+}
+
+impl<'info> ExitWithdraw<'info> {
+    /// Pay `amount` of one asset to the owner: custody first, then the reserve.
+    fn pay(&self, is_base: bool, amount: u64) -> Result<()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        let p = &self.pool;
+        let (custody, reserve, to) = if is_base {
+            (&self.custody_base, &self.reserve_base, &self.owner_base)
+        } else {
+            (&self.custody_quote, &self.reserve_quote, &self.owner_quote)
+        };
+        require_keys_eq!(custody.key(), p.custody(is_base), PoolError::WrongAccount);
+        require_keys_eq!(reserve.key(), p.reserve(is_base), PoolError::WrongAccount);
+        let from_custody = amount.min(custody.amount);
+        let from_reserve = amount - from_custody;
+        require!(from_reserve <= reserve.amount, PoolError::Insolvent);
+        let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+        for (from, n) in [(custody, from_custody), (reserve, from_reserve)] {
+            if n == 0 {
+                continue;
+            }
+            token::transfer(
+                CpiContext::new_with_signer(
+                    self.token_program.key(),
+                    Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
+                    &[seeds],
+                ),
+                n,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+// ---- accounts: queue / callback / comp def, one set per circuit --------------------------------
+
+// `$payer` is passed in (always `payer`) so the field and the call site's seeds share one
+// hygiene context: an identifier declared inside a macro_rules body is invisible to tokens
+// written at the call site.
+macro_rules! queue_accounts {
+    ($name:ident, $ix:literal, $offset:ident, $payer:ident, { $($extra:tt)* }) => {
+        #[queue_computation_accounts($ix, $payer)]
+        #[derive(Accounts)]
+        #[instruction(computation_offset: u64)]
+        pub struct $name<'info> {
+            #[account(mut)]
+            pub $payer: Signer<'info>,
+            #[account(init_if_needed, space = 9, payer = $payer, seeds = [&SIGN_PDA_SEED], bump, address = derive_sign_pda!())]
+            pub sign_pda_account: Account<'info, ArciumSignerAccount>,
+            #[account(address = derive_mxe_pda!())]
+            pub mxe_account: Box<Account<'info, MXEAccount>>,
+            #[account(mut, address = derive_mempool_pda!(mxe_account))]
+            /// CHECK: checked by the arcium program.
+            pub mempool_account: UncheckedAccount<'info>,
+            #[account(mut, address = derive_execpool_pda!(mxe_account))]
+            /// CHECK: checked by the arcium program.
+            pub executing_pool: UncheckedAccount<'info>,
+            #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account))]
+            /// CHECK: checked by the arcium program.
+            pub computation_account: UncheckedAccount<'info>,
+            #[account(address = derive_comp_def_pda!($offset))]
+            pub comp_def_account: Box<Account<'info, ComputationDefinitionAccount>>,
+            #[account(mut, address = derive_cluster_pda!(mxe_account))]
+            pub cluster_account: Box<Account<'info, Cluster>>,
+            #[account(mut, address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS)]
+            pub pool_account: Account<'info, FeePool>,
+            #[account(mut, address = ARCIUM_CLOCK_ACCOUNT_ADDRESS)]
+            pub clock_account: Account<'info, ClockAccount>,
+            pub system_program: Program<'info, System>,
+            pub arcium_program: Program<'info, Arcium>,
+            $($extra)*
+        }
+    };
+}
+
+macro_rules! callback_accounts {
+    ($name:ident, $ix:literal, $offset:ident, { $($extra:tt)* }) => {
+        #[callback_accounts($ix)]
+        #[derive(Accounts)]
+        pub struct $name<'info> {
+            pub arcium_program: Program<'info, Arcium>,
+            #[account(address = derive_comp_def_pda!($offset))]
+            pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
+            #[account(address = derive_mxe_pda!())]
+            pub mxe_account: Account<'info, MXEAccount>,
+            /// CHECK: validated by the Arcium program; verify_output reads slot data from it.
+            pub computation_account: UncheckedAccount<'info>,
+            #[account(address = derive_cluster_pda!(mxe_account))]
+            pub cluster_account: Account<'info, Cluster>,
+            #[account(address = ::arcium_anchor::solana_instructions_sysvar::ID)]
+            /// CHECK: checked by the account constraint.
+            pub instructions_sysvar: UncheckedAccount<'info>,
+            $($extra)*
+        }
+    };
+}
+
+macro_rules! comp_def_accounts {
+    ($name:ident, $ix:literal) => {
+        #[init_computation_definition_accounts($ix, payer)]
+        #[derive(Accounts)]
+        pub struct $name<'info> {
+            #[account(mut)]
+            pub payer: Signer<'info>,
+            #[account(mut, address = derive_mxe_pda!())]
+            pub mxe_account: Box<Account<'info, MXEAccount>>,
+            #[account(mut)]
+            /// CHECK: checked by the arcium program; not initialized yet.
+            pub comp_def_account: UncheckedAccount<'info>,
+            #[account(mut, address = derive_mxe_lut_pda!(mxe_account.lut_offset_slot))]
+            /// CHECK: checked by the arcium program.
+            pub address_lookup_table: UncheckedAccount<'info>,
+            #[account(address = LUT_PROGRAM_ID)]
+            /// CHECK: the Address Lookup Table program.
+            pub lut_program: UncheckedAccount<'info>,
+            pub arcium_program: Program<'info, Arcium>,
+            pub system_program: Program<'info, System>,
+        }
+    };
+}
+
+comp_def_accounts!(InitDepositCompDef, "deposit");
+comp_def_accounts!(InitSwapCompDef, "swap");
+comp_def_accounts!(InitSettleEpochCompDef, "settle_epoch");
+comp_def_accounts!(InitWithdrawCompDef, "withdraw");
+
+queue_accounts!(Deposit, "deposit", COMP_DEF_OFFSET_DEPOSIT, payer, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, seeds = [LEDGER_SEED, pool.key().as_ref(), payer.key().as_ref()], bump = ledger.bump, constraint = ledger.owner == payer.key() @ PoolError::NotAuthorized)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    /// The owner's token account the deposit comes from.
+    #[account(mut)]
+    pub source: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub custody: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+});
+queue_accounts!(Swap, "swap", COMP_DEF_OFFSET_SWAP, payer, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    /// The owner's ledger; `payer` is the owner or the ledger's delegate (checked in the handler).
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+});
+queue_accounts!(SettleEpoch, "settle_epoch", COMP_DEF_OFFSET_SETTLE_EPOCH, payer, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+});
+queue_accounts!(Withdraw, "withdraw", COMP_DEF_OFFSET_WITHDRAW, payer, {
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, seeds = [LEDGER_SEED, pool.key().as_ref(), payer.key().as_ref()], bump = ledger.bump, constraint = ledger.owner == payer.key() @ PoolError::NotAuthorized)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    /// Must belong to the owner: a withdrawal can never be pointed anywhere else.
+    #[account(constraint = destination.owner == payer.key() @ PoolError::WrongAccount)]
+    pub destination: Box<Account<'info, TokenAccount>>,
+});
+
+callback_accounts!(DepositCallback, "deposit", COMP_DEF_OFFSET_DEPOSIT, {
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+});
+callback_accounts!(SwapCallback, "swap", COMP_DEF_OFFSET_SWAP, {
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+});
+callback_accounts!(SettleEpochCallback, "settle_epoch", COMP_DEF_OFFSET_SETTLE_EPOCH, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub custody_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub custody_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+});
+callback_accounts!(WithdrawCallback, "withdraw", COMP_DEF_OFFSET_WITHDRAW, {
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub custody: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub destination: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+});
+
+impl<'info> SettleEpochCallback<'info> {
+    /// Move one asset's revealed net between custody and reserve.
+    fn move_net(&self, is_base: bool, users_paid_in: bool, amount: u64) -> Result<()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        let (custody, reserve) = if is_base { (&self.custody_base, &self.reserve_base) } else { (&self.custody_quote, &self.reserve_quote) };
+        let (from, to) = if users_paid_in { (custody, reserve) } else { (reserve, custody) };
+        let p = &self.pool;
+        let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+        token::transfer(
+            CpiContext::new_with_signer(
+                self.token_program.key(),
+                Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
+                &[seeds],
+            ),
+            amount,
+        )
+    }
+}
+
+// ---- events / errors -----------------------------------------------------------------------------
+
+#[event]
+pub struct Updated {
+    pub ledger: Pubkey,
+    pub commitment: [u8; 32],
+}
+
+#[event]
+pub struct EpochSettled {
+    pub epoch: u64,
+    pub quote_net_in: bool,
+    pub quote_amount: u64,
+    pub base_net_in: bool,
+    pub base_amount: u64,
+}
+
+#[event]
+pub struct Withdrawn {
+    pub ledger: Pubkey,
+    pub ok: bool,
+    pub is_base: bool,
+    pub amount: u64,
+}
+
+/// Emitted on every successful `refresh_price`. Carries no user data: the price, its confidence and
+/// the resulting spread are all public by construction (CLAUDE.md rule 3).
+#[event]
+pub struct PriceRefreshed {
+    pub price: u64,
+    pub conf_bps: u16,
+    pub spread_bps: u16,
+    pub posted_slot: u64,
+    pub publish_time: i64,
+}
+
+#[event]
+pub struct LiquidityChanged {
+    pub is_base: bool,
+    pub amount: u64,
+    pub added: bool,
+}
+
+#[event]
+pub struct EpochClosing {
+    pub epoch: u64,
+}
+
+#[event]
+pub struct ExitModeEntered {
+    pub slot: u64,
+}
+
+#[event]
+pub struct Exited {
+    pub ledger: Pubkey,
+    pub quote: u64,
+    pub base: u64,
+}
+
+#[error_code]
+pub enum PoolError {
+    #[msg("The computation was aborted")]
+    AbortedComputation,
+    #[msg("The pool is in exit mode")]
+    ExitMode,
+    #[msg("The pool is not in exit mode")]
+    NotExitMode,
+    #[msg("A request is already pending for this ledger")]
+    Pending,
+    #[msg("Nothing is pending")]
+    NothingPending,
+    #[msg("The cluster has not stalled long enough")]
+    NotStalled,
+    #[msg("The opening does not match the stored commitment")]
+    BadOpening,
+    #[msg("Already exited")]
+    AlreadyExited,
+    #[msg("The pool cannot cover this exit")]
+    Insolvent,
+    #[msg("The ledger has no balance yet")]
+    NotFunded,
+    #[msg("The order was encrypted to a different key than the signer's")]
+    WrongKey,
+    #[msg("The pool's flow accumulator is not seeded: settle an epoch first")]
+    NotSeeded,
+    #[msg("Bad pool parameters")]
+    BadParams,
+    #[msg("Zero amount")]
+    ZeroAmount,
+    #[msg("Not authorized")]
+    NotAuthorized,
+    #[msg("Wrong account")]
+    WrongAccount,
+    #[msg("Bad delegate")]
+    BadDelegate,
+    #[msg("The delegate's daily trade limit is reached")]
+    DailyLimit,
+    #[msg("The price is missing or stale")]
+    StalePrice,
+    #[msg("The price update is older than the price the pool already holds")]
+    PriceRegressed,
+    #[msg("Bad price")]
+    BadPrice,
+    #[msg("The price update account is not a Pyth receiver account, or is malformed")]
+    BadFeed,
+    #[msg("The price update is for a different feed than this pool prices from")]
+    FeedMismatch,
+    #[msg("The price update is only partially verified")]
+    PartialVerification,
+    #[msg("The oracle's confidence interval is too wide to quote against")]
+    WideConfidence,
+    #[msg("The resulting spread is over the pool's ceiling")]
+    SpreadTooWide,
+    #[msg("This pool is not configured for that price source")]
+    WrongPriceSource,
+    #[msg("A stub price source is only allowed on localnet")]
+    StubPriceNotAllowed,
+    #[msg("A settle is in flight")]
+    Settling,
+    #[msg("Swaps are still pending")]
+    SwapsPending,
+    #[msg("The epoch is not ready to settle")]
+    EpochNotReady,
+    #[msg("The epoch holds orders: liquidity can only be removed between epochs")]
+    EpochOpen,
+    #[msg("Exit mode: owners have not had their exit window yet")]
+    LpExitTooEarly,
+    #[msg("Your last swap's epoch has not settled yet")]
+    Unsettled,
+    #[msg("Overflow")]
+    Overflow,
+}
+
+// ---- tests ---------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A real `PriceUpdateV2`: Pyth's SOL/USD feed, read from devnet account
+    /// `HB9yUZ6mchjhWLU7EYxYNPH2Yox4uiJuSYN2KxtZ5i9T` on 2026-12-23. The golden fixture for the
+    /// hand-written layout — if Pyth ever changes it, this test is what catches it.
+    const GOLDEN: &str = "22f123639d7ef4cdf054f20d5add5750614564ec2b060a7d7bbf56ab8c7a2a8f\
+cb141960108c11ee01ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d\
+a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860010000\
+00c261210000000000100efa1f0000000000";
+
+    const SOL_USD: [u8; 32] = [
+        0xef, 0x0d, 0x8b, 0x6f, 0xda, 0x2c, 0xeb, 0xa4, 0x1d, 0xa1, 0x5d, 0x40, 0x95, 0xd1, 0xda, 0x39,
+        0x2a, 0x0d, 0x2f, 0x8e, 0xd0, 0xc6, 0xc7, 0xbc, 0x0f, 0x4c, 0xfa, 0xc8, 0xc2, 0x80, 0xb5, 0x6d,
+    ];
+
+    fn golden() -> Vec<u8> {
+        (0..GOLDEN.len() / 2)
+            .map(|i| u8::from_str_radix(&GOLDEN[i * 2..i * 2 + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn golden_layout_decodes() {
+        let d = golden();
+        assert_eq!(d.len(), 134, "PriceUpdateV2 is allocated at the Partial size");
+        let o = decode_price_update(&d, &SOL_USD, 6).unwrap();
+        // raw price 5_949_829_031 at expo -8 = $59.49829031; in USDC base units (6 dp) that is
+        // 5_949_829_031 / 10^(8-6) = 59_498_290 (truncated).
+        assert_eq!(o.price, 59_498_290);
+        // conf 2_109_457 / 5_949_829_031 = 3.545 bps, rounded up to 4.
+        assert_eq!(o.conf_bps, 4);
+        assert_eq!(o.posted_slot, 536_481_296);
+        assert_eq!(o.publish_time, 1_798_090_459);
+    }
+
+    #[test]
+    fn rejects_a_different_feed() {
+        let mut wrong = SOL_USD;
+        wrong[0] ^= 0xff;
+        assert!(decode_price_update(&golden(), &wrong, 6).is_err(), "feed id must be pinned");
+    }
+
+    #[test]
+    fn rejects_partial_verification() {
+        let mut d = golden();
+        d[price_update_v2::VERIFICATION_LEVEL] = 0; // Partial
+        assert!(decode_price_update(&d, &SOL_USD, 6).is_err(), "a partially verified update is not a price");
+    }
+
+    #[test]
+    fn rejects_a_truncated_account() {
+        let d = golden();
+        assert!(decode_price_update(&d[..price_update_v2::MIN_LEN - 1], &SOL_USD, 6).is_err());
+    }
+
+    #[test]
+    fn rejects_a_non_positive_price() {
+        let mut d = golden();
+        d[price_update_v2::PRICE..price_update_v2::PRICE + 8].copy_from_slice(&0i64.to_le_bytes());
+        assert!(decode_price_update(&d, &SOL_USD, 6).is_err());
+    }
+
+    /// The conversion must follow the quote mint's decimals, not assume USDC.
+    #[test]
+    fn scales_to_the_quote_mint_decimals() {
+        let d = golden();
+        assert_eq!(decode_price_update(&d, &SOL_USD, 8).unwrap().price, 5_949_829_031);
+        assert_eq!(decode_price_update(&d, &SOL_USD, 6).unwrap().price, 59_498_290);
+        assert_eq!(decode_price_update(&d, &SOL_USD, 2).unwrap().price, 5_949);
+    }
+
+    fn pool(fee_bps: u16, k_conf_bps: u16, k_skew_bps: u16, target_base_bps: u16) -> Pool {
+        let mut p = Pool::default();
+        p.price = 60_000_000; // 60 USDC per SOL, 6 dp
+        p.base_scale = 1_000_000_000; // SOL, 9 dp
+        p.quote_scale = 1_000_000;
+        p.quote_decimals = 6;
+        p.fee_bps = fee_bps;
+        p.k_conf_bps = k_conf_bps;
+        p.k_skew_bps = k_skew_bps;
+        p.target_base_bps = target_base_bps;
+        p.max_spread_bps = 1_000;
+        p
+    }
+
+    /// A balanced reserve: 100 SOL and 6_000 USDC at 60 USDC/SOL is 50/50 by value.
+    const BALANCED_BASE: u64 = 100_000_000_000;
+    const BALANCED_QUOTE: u64 = 6_000_000_000;
+
+    #[test]
+    fn flat_fee_reproduces_m1_when_skew_is_off() {
+        let p = pool(20, 0, 0, 5_000);
+        let (ask, bid) = p.ask_bid(BALANCED_BASE, BALANCED_QUOTE).unwrap();
+        assert_eq!(ask, 60_120_000);
+        assert_eq!(bid, 59_880_000);
+    }
+
+    #[test]
+    fn a_balanced_reserve_has_no_skew() {
+        let p = pool(20, 0, 5_000, 5_000);
+        assert_eq!(p.skew_bps(BALANCED_BASE, BALANCED_QUOTE, p.price).unwrap(), 0);
+    }
+
+    /// The property that replaces the AMM curve: when the pool is short of base, **both** sides move
+    /// up, so buying base costs more and selling base to the pool pays more.
+    #[test]
+    fn skew_moves_both_sides_up_when_base_is_drawn_down() {
+        let p = pool(20, 0, 1_000, 5_000);
+        let (ask0, bid0) = p.ask_bid(BALANCED_BASE, BALANCED_QUOTE).unwrap();
+        // Half the base sold off: base is now 1/3 of the reserve by value.
+        let (ask1, bid1) = p.ask_bid(BALANCED_BASE / 2, BALANCED_QUOTE * 2).unwrap();
+        assert!(ask1 > ask0, "ask must rise: {ask1} !> {ask0}");
+        assert!(bid1 > bid0, "bid must rise: {bid1} !> {bid0}");
+        assert!(p.skew_bps(BALANCED_BASE / 2, BALANCED_QUOTE * 2, p.price).unwrap() > 0);
+    }
+
+    #[test]
+    fn skew_moves_both_sides_down_when_base_is_heavy() {
+        let p = pool(20, 0, 1_000, 5_000);
+        let (ask0, bid0) = p.ask_bid(BALANCED_BASE, BALANCED_QUOTE).unwrap();
+        let (ask1, bid1) = p.ask_bid(BALANCED_BASE * 2, BALANCED_QUOTE / 2).unwrap();
+        assert!(ask1 < ask0 && bid1 < bid0, "a base-heavy pool should cheapen base");
+    }
+
+    #[test]
+    fn confidence_widens_the_quote_symmetrically() {
+        let mut p = pool(20, 10_000, 0, 5_000);
+        p.conf_bps = 30;
+        let (ask, bid) = p.ask_bid(BALANCED_BASE, BALANCED_QUOTE).unwrap();
+        let (ask0, bid0) = pool(20, 0, 0, 5_000).ask_bid(BALANCED_BASE, BALANCED_QUOTE).unwrap();
+        assert!(ask > ask0 && bid < bid0, "a wider oracle must widen both sides");
+        assert_eq!(ask - ask0, bid0 - bid, "confidence is symmetric about the mid");
+    }
+
+    #[test]
+    fn refuses_rather_than_clamps_over_the_ceiling() {
+        let mut p = pool(20, 10_000, 0, 5_000);
+        p.max_spread_bps = 50;
+        p.conf_bps = 500; // 20 + 500 = 520 bps, way over the 50 bps ceiling
+        assert!(p.ask_bid(BALANCED_BASE, BALANCED_QUOTE).is_err(), "reject, never clamp");
+    }
+
+    /// `ask > bid > 0` must hold across the whole parameter range, or the pool pays people to trade.
+    #[test]
+    fn ask_stays_above_bid_across_the_range() {
+        for fee in [0u16, 1, 20, 100, 500] {
+            for k_skew in [0u16, 1_000, 5_000, 10_000] {
+                for (rb, rq) in [
+                    (BALANCED_BASE, BALANCED_QUOTE),
+                    (0, BALANCED_QUOTE),
+                    (BALANCED_BASE, 0),
+                    (1, 1),
+                    (u64::MAX / 1_000_000_000, 1),
+                ] {
+                    let mut p = pool(fee, 10_000, k_skew, 5_000);
+                    p.conf_bps = 10;
+                    p.max_spread_bps = 9_999;
+                    if let Ok((ask, bid)) = p.ask_bid(rb, rq) {
+                        assert!(bid > 0 && ask > bid, "fee={fee} k_skew={k_skew} rb={rb} rq={rq}: {ask} {bid}");
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- staleness, with the cluster time passed in (no validator needed) ----
+
+    const T: i64 = 1_798_090_459; // the golden update's publish_time
+
+    #[test]
+    fn freshness_is_inclusive_at_the_limit_and_refuses_one_past_it() {
+        assert!(price_is_fresh(T, T, 60), "age 0");
+        assert!(price_is_fresh(T + 60, T, 60), "age == max is still fresh");
+        assert!(!price_is_fresh(T + 61, T, 60), "age == max + 1 is stale");
+    }
+
+    #[test]
+    fn a_publish_time_ahead_of_the_cluster_clock_counts_as_age_zero() {
+        assert!(price_is_fresh(T - 5, T, 1), "validator clock drift must not read as stale");
+    }
+
+    #[test]
+    fn freshness_survives_extreme_inputs() {
+        assert!(price_is_fresh(i64::MAX, i64::MIN, u64::MAX), "the widest gap fits u64 without overflowing");
+        assert!(!price_is_fresh(i64::MAX, 0, 60));
+        assert!(price_is_fresh(0, i64::MAX, 0), "future publish time saturates to age 0");
+        assert!(!price_is_fresh(T, 0, 60), "an unset price (publish_time 0) is stale");
+    }
+
+    fn pyth_pool(max_age_secs: u64) -> Pool {
+        let mut p = pool(20, 10_000, 0, 5_000);
+        p.max_price_age_secs = max_age_secs;
+        p.max_conf_bps = 100;
+        p.max_spread_bps = 1_000;
+        p
+    }
+
+    fn oracle(publish_time: i64) -> OraclePrice {
+        // The golden fixture, decoded, with the publish time overridden.
+        OraclePrice { publish_time, ..decode_price_update(&golden(), &SOL_USD, 6).unwrap() }
+    }
+
+    fn err_of<T>(r: Result<T>) -> anchor_lang::error::Error {
+        match r {
+            Ok(_) => panic!("expected an error"),
+            Err(e) => e,
+        }
+    }
+
+    #[test]
+    fn refresh_refuses_a_stale_price() {
+        let p = pyth_pool(60);
+        assert!(p.accept_oracle(&oracle(T), T + 60, BALANCED_BASE, BALANCED_QUOTE).is_ok());
+        assert_eq!(err_of(p.accept_oracle(&oracle(T), T + 61, BALANCED_BASE, BALANCED_QUOTE)), PoolError::StalePrice.into());
+    }
+
+    /// The attack this closes: post an old, validly signed update into a fresh account. Its
+    /// `posted_slot` is brand new, so only `publish_time` shows how old the price is.
+    #[test]
+    fn a_freshly_posted_old_price_is_stale() {
+        let p = pyth_pool(60);
+        let mut o = oracle(T - 3_600); // an hour-old price...
+        o.posted_slot = u64::MAX; // ...posted just now
+        assert_eq!(err_of(p.accept_oracle(&o, T, BALANCED_BASE, BALANCED_QUOTE)), PoolError::StalePrice.into());
+    }
+
+    #[test]
+    fn refresh_never_moves_the_price_backwards_in_time() {
+        let mut p = pyth_pool(60);
+        p.price_publish_time = T;
+        assert!(p.accept_oracle(&oracle(T), T + 1, BALANCED_BASE, BALANCED_QUOTE).is_ok(), "same update again is fine");
+        assert!(p.accept_oracle(&oracle(T + 1), T + 1, BALANCED_BASE, BALANCED_QUOTE).is_ok());
+        assert_eq!(err_of(p.accept_oracle(&oracle(T - 1), T + 1, BALANCED_BASE, BALANCED_QUOTE)), PoolError::PriceRegressed.into());
+    }
+
+    #[test]
+    fn refresh_refuses_a_wide_confidence_and_a_wide_spread() {
+        let mut p = pyth_pool(60);
+        p.max_conf_bps = 3; // the golden update is 4 bps
+        assert_eq!(err_of(p.accept_oracle(&oracle(T), T, BALANCED_BASE, BALANCED_QUOTE)), PoolError::WideConfidence.into());
+        let mut p = pyth_pool(60);
+        p.max_spread_bps = 20; // fee 20 + conf term 4 = 24
+        assert_eq!(err_of(p.accept_oracle(&oracle(T), T, BALANCED_BASE, BALANCED_QUOTE)), PoolError::SpreadTooWide.into());
+    }
+
+    /// `swap` measures age from the price's own publish time, not from when it was refreshed, so the
+    /// effective limit is `max_price_age_secs`, not twice it.
+    #[test]
+    fn swap_measures_age_from_publication_not_from_refresh() {
+        let mut p = pyth_pool(60);
+        p.price_publish_time = T;
+        assert!(p.require_fresh_price(T + 60).is_ok());
+        assert_eq!(err_of(p.require_fresh_price(T + 61)), PoolError::StalePrice.into());
+    }
+
+    #[test]
+    fn swap_refuses_when_there_is_no_price_yet() {
+        let mut p = pyth_pool(60);
+        p.price = 0;
+        p.price_publish_time = T;
+        assert_eq!(err_of(p.require_fresh_price(T)), PoolError::StalePrice.into());
+    }
+
+    #[test]
+    fn rejects_another_receiver_account_type() {
+        let mut d = golden();
+        d[0] ^= 0xff;
+        assert_eq!(err_of(decode_price_update(&d, &SOL_USD, 6)), PoolError::BadFeed.into());
+    }
+
+    // ---- epoch closing ----
+
+    fn epoch_pool(orders: u32, pending: u32) -> Pool {
+        let mut p = Pool::default();
+        p.epoch_slots = 150;
+        p.epoch_start_slot = 1_000;
+        p.orders_in_epoch = orders;
+        p.swaps_pending = pending;
+        p
+    }
+
+    #[test]
+    fn an_epoch_is_not_ready_before_its_timer_or_without_an_order() {
+        assert_eq!(epoch_pool(3, 0).settle_readiness(1_149), SettleReadiness::NotReady);
+        assert_eq!(epoch_pool(0, 0).settle_readiness(9_999), SettleReadiness::NotReady);
+        let mut p = epoch_pool(2, 0);
+        p.min_orders = 3;
+        assert_eq!(p.settle_readiness(9_999), SettleReadiness::NotReady);
+    }
+
+    #[test]
+    fn a_due_epoch_settles_when_nothing_is_in_flight() {
+        assert_eq!(epoch_pool(1, 0).settle_readiness(1_150), SettleReadiness::Queue);
+    }
+
+    /// The griefing case: one swap always in flight. A due epoch closes instead of waiting forever.
+    #[test]
+    fn a_due_epoch_with_swaps_in_flight_closes_to_new_orders() {
+        assert_eq!(epoch_pool(5, 1).settle_readiness(1_150), SettleReadiness::Close);
+        // ...but an epoch that isn't due never closes, however busy.
+        assert_eq!(epoch_pool(5, 1).settle_readiness(1_149), SettleReadiness::NotReady);
+    }
+
+    // ---- pool parameters ----
+
+    fn params() -> PoolParams {
+        PoolParams {
+            fee_bps: 20,
+            epoch_slots: 150,
+            min_orders: 0,
+            stall_slots: 1_000,
+            lp_exit_delay_slots: 1_000,
+            max_price_age_secs: 15,
+            price_source: PRICE_SOURCE_PYTH_PULL,
+            expected_feed_id: SOL_USD,
+            max_conf_bps: 50,
+            k_conf_bps: 10_000,
+            k_skew_bps: 1_000,
+            target_base_bps: 5_000,
+            max_spread_bps: 600,
+        }
+    }
+
+    #[test]
+    fn sane_params_pass() {
+        params().check().unwrap(); // worst spread 570 bps, ceiling 600
+    }
+
+    #[test]
+    fn params_whose_skew_can_breach_the_ceiling_are_refused() {
+        // Worst spread = 20 + 50 + 1_000 · 5_000 / 10_000 = 570 bps.
+        let mut p = params();
+        p.max_spread_bps = 569;
+        assert!(p.check().is_err(), "the pool could halt itself under one-sided flow");
+        p.max_spread_bps = 570;
+        p.check().unwrap();
+        // An off-centre target widens the worst case to the far side.
+        p.target_base_bps = 8_000;
+        assert!(p.check().is_err());
+    }
+
+    #[test]
+    fn the_lp_cannot_exit_before_owners_have_had_a_stall_period() {
+        let mut p = params();
+        p.lp_exit_delay_slots = p.stall_slots - 1;
+        assert!(p.check().is_err());
+    }
+
+    #[test]
+    fn an_empty_reserve_has_no_skew() {
+        let p = pool(20, 0, 5_000, 5_000);
+        assert_eq!(p.skew_bps(0, 0, p.price).unwrap(), 0);
+    }
+}

@@ -1,0 +1,250 @@
+# shade_pool: confidential swaps against our own pool (Arcium)
+
+Users, and their agents acting as capped delegates, keep **encrypted balances** in a ledger account, one per owner per pool. A swap debits one encrypted balance and credits the other at the pool's price, and no token moves. Once per epoch, `settle_epoch` reveals one net amount per asset. Only that net crosses between the pool's token accounts.
+
+This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)). The plan and milestones are in [docs/handoff-confidential-swap-pool.md](../../docs/handoff-confidential-swap-pool.md).
+
+**Status (2026-12-24):**
+- M2 is built and the pre-devnet audit fixes are in.
+- 30 Rust unit tests pass on both builds, and the localnet suite passes 12 tests, with 1 pending (the devnet-only LP exit), on a fresh localnet (2026-12-24, after the circuit fixes).
+- Devnet step 1 is done: the program id, the config, a devnet build and the test's devnet mode (§ Real clusters). Nothing is deployed yet.
+
+The price now comes from Pyth on chain. `set_price` survives only under the `localnet` feature, so no deployed build can be priced by a trusted human.
+
+It's a separate Anchor and Arcium workspace (Anchor 1.2.2, Arcium 0.20.0-rc.4), not part of `solana/`, which stays on Anchor 1.0.2 for `shade_vault`. It sits outside the pnpm workspace.
+
+## What is public and what is hidden
+
+| Public on chain | Hidden |
+|---|---|
+| Which wallet owns which ledger | Each user's balances |
+| Deposit and withdraw amounts | Each swap's size and direction |
+| *When* a ledger was touched (one write per order) | Which users' orders made up an epoch's net |
+| Each epoch's net flow, and the pool's custody and reserve balances | |
+
+**A lone order is visible.** Epochs settle on a 1-minute timer with no minimum order count (the user's decision, 2026-12-23). If an epoch holds a single order, its net flow *is* that order. `min_orders` is a pool parameter (0 by default), so it can be raised later.
+
+## Design
+
+**Token accounts.** Each pool (seeds `["pool", base_mint, quote_mint]`) owns four PDA token accounts:
+
+| Account | Holds | Moved by |
+|---|---|---|
+| `custody_{base,quote}` | Users' deposits | `deposit` (in), `withdraw` and `exit_withdraw` (out), `settle_epoch` (net) |
+| `reserve_{base,quote}` | The pool's own inventory, which the swap fee accrues to | `seed_liquidity`/`remove_liquidity` (`lp_authority` only), `settle_epoch` (net) |
+
+Because the two are separate, liquidity actions can never reach users' funds, and anyone can audit the pool's inventory from token balances alone.
+
+**Circuits** (`encrypted-ixs/src/lib.rs`). Every balance change re-commits SHA3-256(quote ‖ base ‖ salt). It also returns two encrypted openings: one for the owner's x25519 key, and one for the agent's (the owner's again when no delegate is set).
+
+| Circuit | Reveals |
+|---|---|
+| `deposit` | The commitment |
+| `swap` | The commitment only. A refused order (short balance, over the delegate's cap, or one that would overdraw the reserve) shows up only in the openings |
+| `settle_epoch` | The net per asset |
+| `withdraw` | The commitment and one ok bit |
+
+**Pricing.** A buy pays the ask, a sell receives the bid, and both roundings favour the pool:
+
+```
+ask = price · (1 + fee_bps + conf_term + skew)    (rounded up)
+bid = price · (1 − fee_bps − conf_term + skew)    (rounded down)
+
+conf_term = k_conf_bps · conf_bps / 10_000        the oracle's own uncertainty, priced
+skew      = k_skew_bps · (target_base_bps − base_frac_bps) / 10_000
+base_frac_bps = value(reserve_base) / (value(reserve_base) + reserve_quote)
+```
+
+The fee and the confidence term **widen** the quote symmetrically. The skew **shifts both sides together**, moving the mid toward whichever asset the reserve is short of, so buying the scarce asset costs more and selling it to the pool pays more. That is the rebalancing incentive an AMM curve would have given, obtained from the pool's **public** reserves and the public oracle price, so it tells an observer nothing they could not already compute. If the total spread would exceed `max_spread_bps` the pool **refuses to quote** rather than filling at an absurd price.
+
+**Why not an AMM curve** (re-examined 2026-12-23, decision unchanged). A curve prices each order off the reserves as they stand when that order fills, so a fill becomes a measurement of the hidden flow ahead of it: probe at the start and end of an epoch, and the batch's aggregate size leaks — exactly what batching exists to hide. It would also let the keeper set prices by choosing the queue order, and would need division by an encrypted reserve inside MPC, far costlier than the current divide by a public constant. A flat oracle price leaks nothing through the fill, because everyone in the epoch gets the same number.
+
+**The oracle.** `refresh_price` is **permissionless** and reads a Pyth `PriceUpdateV2` account owned by the receiver program `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` (the same id on devnet and mainnet). The pool pins the **feed id**, not an account address, because Pyth's pull updates live at addresses third-party keepers own and recycle; any fresh, fully verified update on the pinned feed is acceptable. Five checks stand in front of every price: the owning program, the feed id, `verification_level == Full`, staleness, and the confidence and spread ceilings. Because the feed id is what is pinned, no keeper — ours included — sits in the trust path.
+
+**Staleness is measured on Pyth's `publish_time`, never on `posted_slot`** (fixed 2026-12-23). The receiver accepts any validly signed update, however old, so anyone can fetch a historical update from Hermes and post it into a fresh account: its `posted_slot` is brand new while its price is an hour old. Checking the slot would let a caller choose a past price, swap against it, then refresh to the real one. So:
+- `refresh_price` refuses an update older than `max_price_age_secs` by `publish_time`, measured against the cluster's `unix_timestamp`. This is the check Pyth's own `get_price_no_older_than` makes.
+- `refresh_price` refuses an update older than the price the pool already holds (`PriceRegressed`). Without this, a caller could flip between any two prices inside the window.
+- `swap` measures age from the stored price's `publish_time`, not from when it was refreshed, so the limit is `max_price_age_secs` and not twice it.
+
+All of it is in pure functions (`price_is_fresh`, `Pool::accept_oracle`, `Pool::require_fresh_price`) that take the clock as an argument, so each refusal has a unit test and doesn't wait on devnet. The localnet suite also shows `StalePrice` on chain: the fixture's `publish_time` is fixed in the past, so a pool with a 60 s limit refuses it.
+
+**The agent's side of the seam** (CLAUDE.md rule 5): `packages/shared/src/pythPull.ts` decodes and checks a `PriceUpdateV2` with the same arithmetic as the program, and is golden-tested against the same bytes. `agent/src/adapters/priceSource.ts` has `PythPullPriceSource`, which picks the freshest update among known accounts that `refresh_price` would accept, and `MockPriceSource`. M4's keeper and executor will consume them.
+
+The `pyth-solana-receiver-sdk` is **not** used: it declares `anchor-lang` with default features, which re-enables the `solana-v3` cohort and collides with this workspace's `solana-v4`, and a transitive dependency cannot override that. The 134-byte `PriceUpdateV2` layout is therefore hand-decoded and golden-tested against bytes captured from a live devnet account, the same approach as `packages/shared/src/vault.ts`'s hand-written `Vault` decoder.
+
+### Oracle landscape on Solana devnet, measured 2026-12-23
+
+Worth recording, because it is re-researched every few months and the docs are misleading:
+
+| Oracle | State on devnet |
+|---|---|
+| **Pyth pull** (receiver `rec5EKM…`) | **Live and free.** 741,043 `PriceUpdateV2` accounts; 65,035 on SOL/USD (`ef0d8b6fda2ceba4…`). Three are *stable addresses rewritten in place* every ~2 s with zero churn over a 60 s window, at 3–4 bps confidence. Reading costs nothing: a Pyth API key is needed only to **post** an update, never to read one. |
+| **Pyth sponsored PDAs** | **Gone.** Zero accounts under the push oracle `pythWSnsw…`, consistent with the 2026-11-15 Solana push-feed deprecation. |
+| **Chainlink** | **Dead, and dangerously so.** Both programs are deployed and 708 feed accounts exist. The official SOL/USD transmissions account `CLMX73pBcseoyX8VukQCBv9vX4KjFo3NcyDCcJoSr2wz` decodes cleanly — `"SOL / USD"`, 8 decimals, $162.2481 — but its newest record is **2022-10-27, 1518 days stale**, and `latest_round_id`/`live_cursor` do not move. Its directory entry is marked `docs.hidden: true`. It reads fine and returns a confident wrong number, which is why staleness checking is not optional. |
+| **Switchboard** | **Shut down 2026-09-25**, all chains. Its tutorials are still online and are a trap. |
+| **RedStone** | **Mainnet only.** Its `solanaMultiFeed` Anchor.toml declares `localnet` and `mainnet` but no devnet, and neither id resolves on devnet. Its connector also pins solana-cli 2.1.4, i.e. pre-SBPF-v3. |
+
+**Settle** is permissionless. It needs all four of the following:
+- the epoch is at least `epoch_slots` old
+- it holds at least max(`min_orders`, 1) orders
+- every queued swap has landed
+- no other settle is in flight
+
+Swaps are refused while a settle is in flight, so a swap can't be lost when settle resets the accumulator. **Closing an epoch:** a stream of swaps can keep one always in flight, whether honest traffic or a griefer's zero-amount orders. If `settle_epoch` finds the epoch due but swaps still pending, it sets `closing` and returns without queuing. New swaps are then refused, the in-flight ones land, and the next `settle_epoch` call queues the settle. The epoch's timer still starts at the previous settle, so this doesn't shorten anyone's batch. The callback transfers each revealed net between custody and reserve. In the swap circuit, a solvency check (the epoch's outflow can't exceed reserve plus inflow) guarantees the reserve can always pay. `remove_liquidity` needs an empty epoch, so the reserve can't shrink under queued orders.
+
+**Withdrawals** go only to a token account the owner holds. They are refused until the epoch of the owner's last swap has settled, because until then custody may not hold what the swap credited.
+
+**Delegate.** `set_delegate(delegate, delegate_x25519, max_in_quote, max_in_base, max_trades_per_day)` is owner-only. The delegate can only queue swaps on the owner's ledger:
+- Its per-trade caps are checked inside the circuit, because the amount is encrypted.
+- Its daily count is checked on chain.
+- It can't withdraw.
+
+**Escape hatch** (memory `arcium-cluster-exit-decision`):
+- **Entering exit mode.** If a ledger request or a settle waits `stall_slots` with no callback, anyone can call `enter_exit_mode`. It's one-way.
+- **Exiting.** Owners call `exit_withdraw(quote, base, salt)` with their last opening. They're paid from custody first, then from the reserve: an unsettled epoch may have credited users with tokens still in the reserve.
+- **Stale callbacks.** Every callback does nothing in exit mode.
+- **Liquidity.** `lp_authority` can take the reserve back only after `lp_exit_delay_slots`.
+
+### Pre-devnet audit (2026-12-23)
+
+An independent read of the program and circuits, checked against the code and the arcium crates. **Fixed:**
+- **The oracle could be rolled back to any past price**: staleness was measured on `posted_slot`. See *The oracle* above.
+- **Settlement could be starved forever** by keeping one swap in flight. Fixed by epoch closing (see *Settle*).
+- **Parameters that let the pool halt itself.** Under one-sided flow, `|skew|` could push the spread past `max_spread_bps`. Every swap was then refused, including the ones that would rebalance the reserve, and so was `refresh_price`. `init_pool` now requires fee + `k_conf·max_conf` + the worst-case skew ≤ `max_spread_bps`, which rejects the bad parameters up front instead of clamping trades.
+- **No floor on the LP's exit delay.** `lp_exit_delay_slots ≥ stall_slots` is now required, so the LP can't drain the reserve the moment exit mode starts.
+- **The Pyth account's type was not checked.** The receiver owns other account types too. The 8-byte `PriceUpdateV2` discriminator is now checked, in both Rust and TypeScript.
+- **Dust orders were filled for nothing** (fixed 2026-12-24, in the `swap` circuit). An order whose output rounded to 0 still succeeded. On SOL/USDC that is a sell of 1–6 lamports, since `bid` < `base_scale`: the base was debited and no quote was credited. `swap` now refuses unless `amount == 0 || out > 0`. A zero-amount order stays a valid no-op for keeper dummies.
+- **Unchecked arithmetic in `swap`** (fixed 2026-12-24). The Arcis 0.20.0-rc.4 source shows two behaviours:
+  - `as u64` truncates mod 2⁶⁴ (`KeepLsBits`).
+  - `+` is field addition and never wraps, so a u64 sum past `u64::MAX` stays a larger value until `to_le_bytes` or a reveal truncates it.
+  - Either way, a huge order could fill a wrapped amount, and a flow total past u64 would make `settle_epoch` reveal the wrong net. `swap` now keeps the output, the credited balance and all four flow totals in u128, and refuses unless each one fits in u64. It narrows only after that check.
+  - `deposit` deliberately has no such refusal: its tokens are already in custody, and a balance is bounded by the mint's supply.
+  - `withdraw` and `settle_epoch` subtract only after a `<=` check.
+  - Both bugs have localnet regression tests. The overflow test is a buy of about 2.77e18 quote whose truncated fill would have passed the solvency check.
+
+**Confirmed sound:**
+- Callbacks run only as a top-level instruction right after Arcium's `callback_computation`, and `verify_output` checks every node's signature over the output.
+- Account checks on deposit, withdraw, liquidity and exit hold.
+- Token-2022 mints are rejected, because only legacy SPL is accepted.
+
+**Open, not blocking a devnet test** (fresh mints per run, our own pool):
+- **Anyone can create the canonical pool first.** The pool PDA is `["pool", base, quote]` and `init_pool` is permissionless. Whoever creates a pair first becomes `lp_authority` and chooses every parameter, including the feed id. **Decide before the app points at a real pair:** gate `init_pool` on an admin key, or add the creator to the seeds and pin the pool address in the app.
+- **A stuck settle bricks swaps.** If a settle aborts or its callback reverts (for example a frozen token account: devnet USDC has a freeze authority), swaps stay refused. Any later deposit or withdraw callback also blocks `enter_exit_mode`. The same goes for a withdraw whose destination is closed before its callback lands. The fix (re-queue after `stall_slots`, or track callbacks per request kind) is a design change.
+- **Latency arbitrage against the LP.** A swap fills at the price stored when it's queued, so a trader watching Hermes can trade against a lagging price. This is inherent to oracle pricing. Keep `max_price_age_secs` small: **5–15 s, not 60**.
+- **Verify on devnet:**
+  - Two concurrent swaps must not lose a flow update. This depends on Arcium reading `packed_account` only after the previous callback lands. The localnet suite and the spike both pass concurrent swaps, but it isn't documented.
+  - Arcium must bind each callback to the accounts registered at queue time.
+- **Smaller points:**
+  - `price_authority` is stored but unused outside localnet.
+  - Nothing checks that the feed matches the mints: SOL/USD prices SOL/USDC on the assumption that the quote is worth $1.
+  - `x25519` can't be rotated.
+  - `set_delegate` accepts an all-zero `delegate_x25519`.
+
+### Known limitations (M1)
+
+- **Not deployable:** the price comes from `set_price` (M2).
+- **An aborted computation leaves its request pending.** The ledger's `pending_since`, or the pool's `swaps_pending`/`settle_since`, then stays set until exit mode. As in the spike, a `Failure` output is refused rather than cleared, because the failure path carries no cluster signature to trust.
+- **In exit mode, base an unsettled epoch owed the reserve stays in custody.** The test leaves 2 base there, and nobody can claim it. The reverse case is handled: users are paid from the reserve. A fix needs a design decision (for example, letting the LP sweep custody's surplus once every ledger has exited, which needs a ledger count).
+- **No vault path yet.** Deposits come from the owner's wallet only. The decided `shield` instruction in `shade_vault`, which pays from the vault's ATA into custody, comes in M4.
+- **No keeper.** Settles are called by hand or by the tests. The agent's keeper loop comes in M4.
+
+## Toolchain
+
+The same toolchain as the spike: Rust 1.97.1 (`rust-toolchain.toml`), Anchor 1.2.2, Arcium 0.20.0-rc.4 (CLI, crates, `@arcium-hq/client`), and Docker (Colima). Agave **4.4.2** is used for the localnet validator. It's unpacked at `~/.local/share/solana/install/releases/4.4.2/solana-release`, and the active CLI stays at 3.1.10.
+
+```sh
+export ARCIUM_NO_UPDATE_CHECK=1
+# avm's anchor shim blocks on a lock while the localnet runs: put the real 1.2.2 binary first.
+mkdir -p /tmp/anchor-bin && ln -sf ~/.avm/bin/anchor-1.2.2 /tmp/anchor-bin/anchor
+export PATH=/tmp/anchor-bin:$HOME/.local/share/solana/install/releases/4.4.2/solana-release/bin:$PATH
+```
+
+## Build and test (localnet)
+
+`arcium build` can't pass Cargo features, so build in two steps:
+
+```sh
+cd solana/pool
+npm install
+mkdir -p target/deploy && cp keys/shade_pool-keypair.json target/deploy/
+arcium build --skip-program --skip-keys-sync       # circuits → build/*.arcis and build/*.hash
+anchor build --ignore-keys -- --features localnet  # program (SBPF v3), IDL and types
+
+(sleep 100000 | arcium localnet --skip-build) &    # stdin held open (see the spike README)
+# once `docker ps` shows the arx-node containers:
+ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=~/.config/solana/id.json \
+  npx ts-mocha -p ./tsconfig.json -t 3000000 tests/shade_pool.ts
+```
+
+- **Run time and reuse.** A run takes about 3 minutes, 30 s of which wait for the restarted cluster. Each run mints fresh test tokens and makes a fresh pool, so reruns usually reuse the localnet.
+- **Keep the Mac awake** (`caffeinate -i` in front of both commands). On 2026-12-24 idle sleep stalled one circuit fetch for 23 minutes, and a later sleep cut an escape-hatch run short. After that, the nodes aborted every computation with "Wrong MAC", 20 s each. If computations start taking 20 s or `flowSeeded` stays false, restart the localnet.
+- **Localnet only.** The test refuses any other cluster offset: it stops the cluster's nodes to simulate a stall.
+- **Circuits.** On localnet they're uploaded on chain: the `localnet` feature registers no off-chain source. Rent is free there, so iterating needs no circuit release.
+- **After a circuit change, refresh the preloaded buffer.**
+  - `arcium localnet --skip-build` preloads `artifacts/<name>_raw_circuit_0.json` into the validator, and doesn't regenerate it from `build/`.
+  - `uploadCircuit` skips a buffer account that "already exists with sufficient size" **without comparing contents**. A smaller new circuit would therefore run the old one. A larger one is re-uploaded over hundreds of transactions, and one timeout leaves a half-written buffer that the next run then skips.
+  - So after `arcium build`, stop the localnet and rewrite each changed artifact's `data` as its first 9 bytes (discriminator and bump) followed by the new `build/<name>.arcis`, then restart. Each unchanged artifact equals those 9 bytes followed by its `.arcis` exactly.
+- **Measurements** go to `pool-measurements.json`. Each MPC step takes about 2.9 s. Queue transactions use 106k–144k CU, and callbacks 23k–26k CU, settle included, even though settle now makes up to two token transfers.
+
+Circuit weights: deposit 877 M ACU, swap 1,242 M (1,220 M before the 2026-12-24 dust and overflow checks), settle_epoch 188 M, withdraw 923 M. Arcium's fee is 10,000 lamports plus 1 lamport per million ACU, about 0.00001 SOL per step.
+
+## Real clusters (devnet)
+
+A build for devnet or mainnet leaves out `--features localnet`. That build differs in four ways:
+- **Program id.** `declare_id!` is cfg-gated: the localnet build keeps `9jq8…fLcan` (keypair in `keys/`, never deployed), and every other build is **`FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`**. Its keypair is `~/.config/solana/shade_pool-devnet.json`, outside the repo. `Anchor.toml` has it under `[programs.devnet]`, and `Arcium.toml` has `[clusters.devnet] offset = 456`.
+- **Circuits.** Every circuit is registered as `CircuitSource::OffChain`, under a GitHub release tag pinned by hash (`CIRCUIT_BASE_URL`, `shade-pool-circuits-v1`). Before the first deploy, upload the four `build/*.arcis` files and a `SHA256SUMS` under that tag. Never replace files under an existing tag. Ask before publishing.
+- **No stub price.** `set_price` isn't compiled in, and `init_pool` refuses `price_source = stub` (`StubPriceNotAllowed`).
+- **Rent.** The program is 806,320 bytes: **2.077 SOL** of devnet rent, plus about 0.052 for `arcium deploy --skip-deploy`. State the cost and ask before spending devnet SOL.
+
+### Build
+
+Build order matters: `circuit_hash!` reads `build/<name>.hash` at compile time, so build the circuits first.
+
+```sh
+arcium build --skip-program --skip-keys-sync       # circuits
+anchor build --ignore-keys                         # devnet program: check e_flags (ELF offset 48) is 0x3
+mkdir -p target/devnet && cp target/deploy/shade_pool.so target/idl/shade_pool.json target/devnet/
+anchor build --ignore-keys -- --features localnet  # back to the localnet build for the local suite
+```
+
+`target/idl/shade_pool.json` is what the test loads, and it carries the program id. Before a devnet run, put the devnet IDL back: `cp target/devnet/shade_pool.json target/idl/`. Rebuild the localnet variant afterwards.
+
+### Deploy
+
+```sh
+solana program deploy target/devnet/shade_pool.so \
+  --program-id ~/.config/solana/shade_pool-devnet.json \
+  --url "$HELIUS_DEVNET_RPC" --use-rpc --buffer <buffer-keypair>
+```
+
+Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README for the flags) to initialise the MXE. Keygen on the devnet cluster can take minutes; the test waits up to 5.
+
+### Test on devnet
+
+```sh
+cp target/devnet/shade_pool.json target/idl/
+ARCIUM_CLUSTER_OFFSET=456 ANCHOR_PROVIDER_URL="$HELIUS_DEVNET_RPC" ANCHOR_WALLET=~/.config/solana/id.json \
+  npx ts-mocha -p ./tsconfig.json -t 3000000 tests/shade_pool.ts
+```
+
+The same suite, with `LOCALNET = false`:
+- **Pricing.** The main pool prices from the live Pyth SOL/USD account (`HB9yUZ6…`, about 1–5 s old when measured) with the confidence and skew terms off, so ask and bid are exactly the fee either side of the pool's price. The test refreshes before each swap (`max_price_age_secs` = 30 on this test pool) and computes every expectation from the price it just stored.
+- **Amounts** shrink 100×: the LP seeds 0.1 base and 30 quote, and users deposit 10 quote or 0.1 base. The test mints its own SPL tokens, so they cost only rent.
+- **Skipped:** the escape hatch (it stops Docker nodes), and the Pyth guards that each need a pool of their own (`FeedMismatch`, `WideConfidence`, `StalePrice`) or the stub (`WrongPriceSource`). The Rust unit tests and the localnet suite cover them. `BadFeed` and the live-feed cross-check still run.
+- **Added:** once the last epoch settles, the LP removes its whole reserve.
+- **Give-back**, in `after()`, failure or not:
+  - claim every computation account's rent back to its payer;
+  - burn and close every test token account, rent to `REFUND_TO`;
+  - sweep every throwaway signer to `REFUND_TO` (env `POOL_REFUND_TO`, default `2H89…aB4`).
+
+  Throwaway payers are funded with only what their own steps lock (ledger rent plus 8 computation accounts and fees), on localnet too.
+- **Cost per run:** about 0.03 SOL that doesn't come back: 2 pools with their 4 token accounts and 2 mints each, 5 ledgers, fees and Arcium's per-step fee. Devnet rent is cheaper than mainnet's: 0.00075 SOL per token account.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw` |
+| `programs/shade_pool/src/lib.rs` | Anchor program: pool and liquidity, ledger and delegate, queues, callbacks, escape hatch |
+| `tests/shade_pool.ts` | The localnet suite |
+| `keys/shade_pool-keypair.json` | **Localnet-only** program keypair. Never deploy it |
