@@ -23,6 +23,20 @@ _Written 2026-12-23, at the end of the session that built phase 4._ Read `CLAUDE
   - The user signs in with Phantom in Testnet Mode, on Solana devnet. Sign-in works.
 - **Checks:** `pnpm typecheck` is clean. `pnpm test` passes: shared 124, app 56, agent 216. `pnpm lint` shows only the existing `ActivityLog.tsx` `Date.now` purity error. Playwright passes 2 of 3; the Copilot flow fails, a known issue recorded in ROADMAP.
 
+## Latest state (2026-12-23, end of the bug-fix session)
+
+- **Committed `90357ed`:** the CSP follows the configured RPC, vault read errors show, and Holdings falls back to the vault's on-chain balances. See "Bugs to fix first" below.
+- **Uncommitted, SOL-first account balances:** `shownAssets()` in `app/lib/client/solana.ts` is the one display rule. SOL always shows; any other asset with a mint on this cluster (devnet USDC) shows only while it's held; NEAR never shows.
+  - It's used by the drawer's wallet line, its vault line, `Holdings` (both the snapshot and the on-chain fallback) and `VaultCard`'s balance list.
+  - The drawer's headline shows the vault's SOL until the first snapshot (with `DEPOSITS=live`), then the snapshot's USD value.
+  - It's display only. Create, deposit, withdraw and delegate caps still cover USDC too, because the agent needs USDC to trade against SOL.
+- **Dev server stopped** at the user's request. Restart with `rm -rf app/.next && pnpm dev`.
+- **The live Phantom walk is running in another session** (`docs/handoff-phantom-devnet-smoke.md`). It owns the ROADMAP update for the walk.
+- **RPC key:** put the Helius devnet URL in the agent's `SOLANA_RPC_URL` only. A keyed `NEXT_PUBLIC_SOLANA_RPC_URL` ends up in the browser bundle; the CSP never shows the key, but the JavaScript does. If the browser hits 429s, the follow-up is a same-origin RPC proxy (`/api/rpc`, forwarding reads and sends with the key held server-side), so the CSP can go back to `'self'`.
+- **Seen in the user's Phantom:** wallet `2H89…aB4` holds about 3.53 devnet SOL and 0 of our devnet USDC (`4zMMC…`). The "Unknown Token Gh9Z…" in Phantom is a different mint, which we ignore.
+- **Done 2026-12-23 (uncommitted): NEAR copy.** The Landing, swap, stake, earn, perps and pool pages, the Earn sample data (`lib/earn.ts`: SOL market, jitoSOL loop), the catalog's agent briefs and prompts, and a StrategyBuilder example now say Solana. Copy no longer claims hidden balances or Confidential Intents; it names the Arcium ledger as a later phase. The catalog id `intents-arbitrage` is kept, because saved agents may reference it.
+- **Still open:** the allocation-cap rows in `LeverPanel` and the asset picker in `GuardrailPreview` list every asset in `ASSETS`, NEAR included. The "Perp funding rates (SOL, ETH, NEAR)" label is accurate: the agent fetches all three (`agent/src/adapters/signals/index.ts`).
+
 ## Bugs to fix first (seen by the user in the browser)
 
 > **Fixed 2026-12-23 (uncommitted):** 1–3 below. The CSP's `connect-src` is built from `app/lib/solanaEndpoint.ts`, which the client also uses: the RPC's origin and its websocket, never its path or key. NEAR hosts and MyNearWallet are gone. `VaultBalance` and `TradingAccessLine` show read errors. `Holdings` shows the vault's on-chain balances (unpriced) until the first snapshot when `DEPOSITS=live`. 4 is left alone. Tests: `app/test/solanaEndpoint.test.ts`.

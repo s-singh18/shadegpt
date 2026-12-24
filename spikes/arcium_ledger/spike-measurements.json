@@ -1,0 +1,94 @@
+[
+  {
+    "step": "settle_epoch",
+    "seconds": 3.497,
+    "lamports": 5074880,
+    "queueCu": 111121,
+    "callbackCu": 23477
+  },
+  {
+    "step": "deposit USDC",
+    "seconds": 9.034,
+    "lamports": 4666240,
+    "queueCu": 120732,
+    "callbackCu": 24500
+  },
+  {
+    "step": "deposit USDC",
+    "seconds": 2.761,
+    "lamports": 4666240,
+    "queueCu": 129610,
+    "callbackCu": 24500
+  },
+  {
+    "step": "deposit SOL",
+    "seconds": 2.918,
+    "lamports": 4666240,
+    "queueCu": 129617,
+    "callbackCu": 24503
+  },
+  {
+    "step": "deposit SOL",
+    "seconds": 2.912,
+    "lamports": 4666240,
+    "queueCu": 116120,
+    "callbackCu": 24500
+  },
+  {
+    "step": "3 swaps queued concurrently (wall clock)",
+    "seconds": 8.446,
+    "lamports": 0
+  },
+  {
+    "step": "settle_epoch",
+    "seconds": 2.772,
+    "lamports": 4121344,
+    "queueCu": 107755,
+    "callbackCu": 23474
+  },
+  {
+    "step": "swap (refused)",
+    "seconds": 2.917,
+    "lamports": 5529280,
+    "queueCu": 132524,
+    "callbackCu": 25081
+  },
+  {
+    "step": "withdraw",
+    "seconds": 3.46,
+    "lamports": 4652320,
+    "queueCu": 114477,
+    "callbackCu": 24415
+  },
+  {
+    "step": "withdraw (refused)",
+    "seconds": 2.908,
+    "lamports": 4652320,
+    "queueCu": 114477,
+    "callbackCu": 24415
+  },
+  {
+    "step": "enter_exit_mode",
+    "seconds": 0,
+    "lamports": 5000,
+    "queueCu": 5432
+  },
+  {
+    "step": "exit_withdraw (no MPC, on-chain SHA3)",
+    "seconds": 0.455,
+    "lamports": 10000,
+    "queueCu": 19923
+  },
+  {
+    "step": "exit_withdraw (no MPC, on-chain SHA3)",
+    "seconds": 0.503,
+    "lamports": 10000,
+    "queueCu": 19923
+  },
+  {
+    "step": "exit_withdraw (no MPC, on-chain SHA3)",
+    "seconds": 0.491,
+    "lamports": 10000,
+    "queueCu": 19923
+  }
+]
