@@ -5,11 +5,11 @@
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAction } from "@/lib/client/action";
 import { useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
-import { SOLANA_ASSET_LIST, SOLANA_CLUSTER } from "@/lib/client/solana";
+import { PRIMARY_ASSET, SOLANA_CLUSTER, VAULT_PROGRAM_ID, shownAssets } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
-import { DayChange, Holdings, MASK } from "./Holdings";
+import { DayChange, Holdings, MASK, type Snapshot } from "./Holdings";
 import { VaultCard } from "./VaultCard";
 import { VaultDelegateCard } from "./VaultDelegateCard";
 
@@ -124,11 +124,37 @@ function VaultBalance({ hidden }: { hidden: boolean }) {
       <span className="text-xs text-faint">…</span>
     );
   if (!data.state) return <span className="text-xs text-faint">not created</span>;
-  const held = SOLANA_ASSET_LIST.filter((a) => data.amounts[a] > 0);
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="vault-balance">
-      {hidden ? MASK : held.length ? held.map((a) => `${fmtUnits(data.amounts[a])} ${a}`).join(" · ") : "empty"}
+      {hidden ? MASK : shownAssets(data.amounts).map((a) => `${fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
     </span>
+  );
+}
+
+/**
+ * The headline: the vault's value from the agent's snapshot. Before the first snapshot, with live
+ * deposits, the vault's SOL read from the chain, so a deposit shows at once.
+ */
+function AccountTotal({ s, hidden, live }: { s: Snapshot | null; hidden: boolean; live: boolean }) {
+  const { data } = useVault();
+  const { data: wallet } = useWalletHoldings();
+  const sol = (n: number) => (hidden ? MASK : `${fmtUnits(n)} ${PRIMARY_ASSET}`);
+  let text = "—";
+  let where: string | null = null;
+  if (s) text = hidden ? MASK : usd(s.valueUsd);
+  else if (live && VAULT_PROGRAM_ID && data?.state) text = sol(data.amounts[PRIMARY_ASSET]);
+  else if (live && VAULT_PROGRAM_ID && data && !data.state && wallet) {
+    // No vault yet: nothing for agents to trade, so show what the wallet holds instead, labelled.
+    text = sol(wallet.amounts[PRIMARY_ASSET]);
+    where = "in your wallet · no vault yet";
+  }
+  return (
+    <>
+      <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
+        {text}
+      </div>
+      {where && <span className="text-xs text-faint">{where}</span>}
+    </>
   );
 }
 
@@ -143,7 +169,7 @@ function WalletLine({ hidden }: { hidden: boolean }) {
     );
   return (
     <p className="text-xs text-dim" data-testid="wallet-holdings">
-      In your wallet: {SOLANA_ASSET_LIST.map((a) => `${hidden ? MASK : fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
+      In your wallet: {shownAssets(data.amounts).map((a) => `${hidden ? MASK : fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
     </p>
   );
 }
@@ -200,9 +226,7 @@ function AccountDrawer({
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-baseline gap-3">
-          <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
-            {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
-          </div>
+          <AccountTotal s={s ?? null} hidden={hidden} live={deposits === "live"} />
           {s && <DayChange s={s} hidden={hidden} />}
         </div>
         <div className="relative mt-1 flex items-center gap-2 text-xs text-faint">

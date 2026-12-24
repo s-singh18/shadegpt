@@ -1,8 +1,8 @@
 "use client";
 // Your holdings, decrypted in this browser from the agent's sealed snapshot. Shared by all your
 // agents: they all trade from this one balance.
-import { ASSETS, ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
-import { SOLANA_ASSET_LIST, VAULT_PROGRAM_ID } from "@/lib/client/solana";
+import { ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
+import { VAULT_PROGRAM_ID, shownAssets } from "@/lib/client/solana";
 import { type useSnapshot, useVault } from "@/lib/client/hooks";
 import { useApp } from "../Providers";
 import { ErrorNote, Pill, ago, fmtUnits, usd } from "../ui";
@@ -10,7 +10,7 @@ import { ErrorNote, Pill, ago, fmtUnits, usd } from "../ui";
 export const MASK = "****";
 
 type SnapshotData = ReturnType<typeof useSnapshot>["data"];
-type Snapshot = NonNullable<NonNullable<SnapshotData>["snapshot"]>;
+export type Snapshot = NonNullable<NonNullable<SnapshotData>["snapshot"]>;
 
 export function balanceSourceLabel(s: Snapshot["balanceSource"]): string {
   switch (s) {
@@ -76,15 +76,15 @@ function VaultHoldings({ hidden }: { hidden: boolean }) {
   const { data, error } = useVault();
   if (!data) return error ? <ErrorNote error={`Couldn't read your vault: ${error}`} /> : <p className="text-sm text-dim">Reading your vault…</p>;
   if (!data.state) return <p className="text-sm text-dim">No vault yet. Create one below and fund it; your agents trade from it.</p>;
-  const held = SOLANA_ASSET_LIST.filter((a) => data.amounts[a] > 0);
+  const shown = shownAssets(data.amounts);
   return (
     <div data-testid="balance-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-pixel text-[10px] uppercase fire-text">Holdings ({held.length})</span>
+        <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
         <Pill tone="warn">vault balance (on chain)</Pill>
       </div>
       <ul className="mt-3 divide-y divide-line">
-        {SOLANA_ASSET_LIST.map((a) => (
+        {shown.map((a) => (
           <HoldingRow key={a} asset={a} amount={data.amounts[a]} price={null} pct={null} hidden={hidden} />
         ))}
       </ul>
@@ -98,13 +98,11 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
   const s = data?.snapshot;
   if (!s) return deposits === "live" && VAULT_PROGRAM_ID ? <VaultHoldings hidden={hidden} /> : WAITING;
   const alloc = allocationPct(s.balances, s.prices);
-  const held = ASSETS.filter((a) => s.balances[a] > 0);
-  // Every asset this cluster has a mint for, plus anything held that it doesn't (a mock ledger).
-  const shown = ASSETS.filter((a) => SOLANA_ASSET_LIST.includes(a) || s.balances[a] > 0);
+  const shown = shownAssets(s.balances);
   return (
     <div data-testid="balance-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-pixel text-[10px] uppercase fire-text">Holdings ({held.length})</span>
+        <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
         <Pill tone={s.balanceSource === "confidential" ? "good" : "warn"}>{balanceSourceLabel(s.balanceSource)}</Pill>
       </div>
       <ul className="mt-3 divide-y divide-line">

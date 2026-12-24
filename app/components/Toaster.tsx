@@ -55,6 +55,9 @@ function Stack({ toasts }: { toasts: readonly Toast[] }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof el.showPopover !== "function") return;
+    // The dialog we're portaled into can leave the DOM in the same commit as a toast (sign-out
+    // closes the drawer and toasts). The dialog observer then re-targets body, remounting this.
+    if (!el.isConnected) return;
     const isOpen = el.matches(":popover-open");
     if (toasts.length === 0) {
       if (isOpen) el.hidePopover();

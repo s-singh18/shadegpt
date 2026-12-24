@@ -43,6 +43,18 @@ export const SPL = solanaAssets(SOLANA_CLUSTER, process.env.NEXT_PUBLIC_SOLANA_U
 /** Assets with a mint here, in registry order. */
 export const SOLANA_ASSET_LIST: Asset[] = ASSETS.filter((a) => SPL[a].mint !== null);
 
+/** The asset the account screens always show. */
+export const PRIMARY_ASSET: Asset = "SOL";
+
+/**
+ * The balances worth showing: SOL always, any other asset this cluster has a mint for only while
+ * it is held. Assets with no Solana mint (NEAR, from a mock ledger) are never shown. Only for
+ * display: deposits, withdrawals and delegate caps still cover every asset in SOLANA_ASSET_LIST.
+ */
+export function shownAssets(amounts: Partial<Amounts>): Asset[] {
+  return SOLANA_ASSET_LIST.filter((a) => a === PRIMARY_ASSET || (amounts[a] ?? 0) > 0);
+}
+
 /** Wallet Standard chain id for the cluster. */
 export const WALLET_CHAIN = `solana:${SOLANA_CLUSTER === "mainnet-beta" ? "mainnet" : SOLANA_CLUSTER}` as const;
 
