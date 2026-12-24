@@ -161,6 +161,9 @@ function AccountTotal({ s, hidden, live }: { s: Snapshot | null; hidden: boolean
 /** The connected wallet's own balances, read from the chain. */
 function WalletLine({ hidden }: { hidden: boolean }) {
   const { data, error } = useWalletHoldings();
+  const { data: vault } = useVault();
+  // With no vault, Holdings above already lists the wallet.
+  if (vault && !vault.state) return null;
   if (!data)
     return (
       <p className="text-xs text-faint" data-testid="wallet-holdings">

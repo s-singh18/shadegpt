@@ -3,7 +3,7 @@
 // agents: they all trade from this one balance.
 import { ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
 import { VAULT_PROGRAM_ID, shownAssets } from "@/lib/client/solana";
-import { type useSnapshot, useVault } from "@/lib/client/hooks";
+import { type useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
 import { useApp } from "../Providers";
 import { ErrorNote, Pill, ago, fmtUnits, usd } from "../ui";
 
@@ -75,7 +75,7 @@ const WAITING = <p className="text-sm text-dim">Waiting for the agent&apos;s fir
 function VaultHoldings({ hidden }: { hidden: boolean }) {
   const { data, error } = useVault();
   if (!data) return error ? <ErrorNote error={`Couldn't read your vault: ${error}`} /> : <p className="text-sm text-dim">Reading your vault…</p>;
-  if (!data.state) return <p className="text-sm text-dim">No vault yet. Create one below and fund it; your agents trade from it.</p>;
+  if (!data.state) return <WalletHoldings hidden={hidden} />;
   const shown = shownAssets(data.amounts);
   return (
     <div data-testid="balance-card">
@@ -89,6 +89,26 @@ function VaultHoldings({ hidden }: { hidden: boolean }) {
         ))}
       </ul>
       <p className="mt-2 text-xs text-faint">Read from the chain. Prices and totals appear after the agent&apos;s first snapshot.</p>
+    </div>
+  );
+}
+
+/** No vault yet: the connected wallet's holdings, read from the chain, so the account isn't empty. */
+function WalletHoldings({ hidden }: { hidden: boolean }) {
+  const { data, error } = useWalletHoldings();
+  if (!data) return error ? <ErrorNote error={`Couldn't read your wallet: ${error}`} /> : <p className="text-sm text-dim">Reading your wallet…</p>;
+  return (
+    <div data-testid="balance-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
+        <Pill tone="warn">wallet balance (on chain)</Pill>
+      </div>
+      <ul className="mt-3 divide-y divide-line">
+        {shownAssets(data.amounts).map((a) => (
+          <HoldingRow key={a} asset={a} amount={data.amounts[a]} price={null} pct={null} hidden={hidden} />
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-faint" data-testid="wallet-holdings">In your wallet. No vault yet: create one below and fund it; your agents trade from it.</p>
     </div>
   );
 }
