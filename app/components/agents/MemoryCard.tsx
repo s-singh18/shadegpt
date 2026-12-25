@@ -7,7 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../Providers";
 import { useAction } from "@/lib/client/action";
 import { useReceipts, useStrategies } from "@/lib/client/hooks";
-import { type ArchivedReceipt, forgetStrategy, knownForgetBefore, memoryReceipts } from "@/lib/client/memory";
+import { type ArchivedReceipt, REVISIONS_EVENT, forgetStrategy, knownForgetBefore, listRevisions, memoryReceipts } from "@/lib/client/memory";
+import { type Revision, describeChange } from "@/lib/revisions";
 import { Beacon, Button, Card, ErrorNote, InfoTip, Loading, Modal, Pager, Pill, ago, cx, useNow, usePaged } from "../ui";
 import { TONE } from "./receiptBuckets";
 
@@ -35,6 +36,23 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
     };
   }, [accountId, strategyId, receipts]);
 
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  useEffect(() => {
+    if (!accountId) return;
+    let live = true;
+    const load = () =>
+      listRevisions(accountId, strategyId)
+        .then((r) => live && setRevisions(r))
+        .catch(() => {});
+    void load();
+    window.addEventListener(REVISIONS_EVENT, load);
+    return () => {
+      live = false;
+      window.removeEventListener(REVISIONS_EVENT, load);
+    };
+  }, [accountId, strategyId]);
+  const history = usePaged(revisions, 5);
+
   const digest = useMemo(() => (mine ? buildDigest(strategyId, mine, 0) : null), [mine, strategyId]);
   // MEMORY_LESSON_LIMIT caps lessons at 8, so this is at most two pages.
   const lessons = usePaged(digest?.lessons ?? [], 4);
@@ -47,6 +65,8 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
       "forget",
       async () => {
         await forgetStrategy(accountId, strategyId);
+        // Show the empty state now rather than waiting for the next receipts poll to re-derive it.
+        setMine([]);
         setConfirming(false);
       },
       {
@@ -123,6 +143,26 @@ export function MemoryCard({ strategyId }: { strategyId: string }) {
           <ErrorNote error={error} />
         </div>
       </Modal>
+      {revisions.length > 0 && (
+        <Card flat collapsible defaultOpen title={`Strategy history (${revisions.length})`}>
+          <ul className="divide-y divide-line text-sm" data-testid="strategy-history">
+            {history.slice.map((r) => {
+              const i = revisions.indexOf(r);
+              return (
+                <li key={r.at} className="space-y-1 py-2">
+                  <div className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 text-text">{describeChange(revisions[i + 1] ?? null, r)}</span>
+                    <span className="shrink-0 font-mono text-xs text-faint">{ago(r.at)}</span>
+                  </div>
+                  <p className="line-clamp-2 text-xs text-dim">{r.thesis}</p>
+                </li>
+              );
+            })}
+          </ul>
+          <Pager {...history.pagerProps} noun="versions" />
+          <p className="mt-2 text-xs text-faint">Kept only in this browser. Forget does not clear it; terminating the agent does.</p>
+        </Card>
+      )}
       {!digest ? (
         <Loading className="text-sm" />
       ) : digest.receiptsSeen === 0 ? (

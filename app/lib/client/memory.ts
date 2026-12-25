@@ -12,6 +12,7 @@
 import { ExecutionReceipt, MemoryDigest, aad, buildDigest, canonicalJson, seal, sha256Hex } from "@shade/shared";
 import { z } from "zod";
 import { api } from "./api";
+import { Revision } from "../revisions";
 import { wrapKey } from "./keystore";
 
 const DB_NAME = "shade-memory";
@@ -168,6 +169,32 @@ export async function forgetStrategy(accountId: string, strategyId: string, opts
   await deleteNamespace(meta);
   if (!opts.deleted) await put(meta, "forgetBefore", at);
   forgetCutoffs.set(cutoffKey(accountId, strategyId), at);
+}
+
+// ---- strategy revisions ----------------------------------------------------------------------
+// Every brief and lever set this browser has sealed for an agent. Deliberately outside the meta
+// namespace: Forget wipes what the agent remembers, not what the user told it. Only deleting the
+// agent removes the history.
+
+const revisionsNs = (accountId: string, strategyId: string) => [accountId, "revisions", strategyId] as const;
+
+export async function recordRevision(accountId: string, strategyId: string, rev: Revision): Promise<void> {
+  // Zero-padded so the key order is chronological.
+  await put(revisionsNs(accountId, strategyId), String(rev.at).padStart(15, "0"), rev);
+  // The Memory card sits on the same page as the strategy form: tell it to re-read.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(REVISIONS_EVENT));
+}
+
+export const REVISIONS_EVENT = "shade:revisions";
+
+/** Newest first. */
+export async function listRevisions(accountId: string, strategyId: string): Promise<Revision[]> {
+  const all = await search(revisionsNs(accountId, strategyId), Revision);
+  return all.map((r) => r.value).sort((a, b) => b.at - a.at);
+}
+
+export async function deleteRevisions(accountId: string, strategyId: string): Promise<void> {
+  await deleteNamespace(revisionsNs(accountId, strategyId));
 }
 
 /**

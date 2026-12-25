@@ -6,7 +6,7 @@ import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
 import { type OpenedStrategy, pollKeys, useApprovals, useReceipts, useSnapshot } from "@/lib/client/hooks";
-import { forgetStrategy } from "@/lib/client/memory";
+import { deleteRevisions, forgetStrategy } from "@/lib/client/memory";
 import { reloadPoll } from "@/lib/client/poll";
 import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
@@ -156,7 +156,10 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
       "terminate",
       async () => {
         await api.deleteStrategy(agent.id);
-        if (accountId) await forgetStrategy(accountId, agent.id, { deleted: true }).catch(() => {});
+        if (accountId) {
+          await forgetStrategy(accountId, agent.id, { deleted: true }).catch(() => {});
+          await deleteRevisions(accountId, agent.id).catch(() => {});
+        }
       },
       // Reload first so My agents no longer lists it; this page says "terminated" while we navigate.
       { reload: strategiesKey, success: "Agent terminated", errorTitle: "Couldn't terminate the agent", then: () => router.push("/agents/mine") },

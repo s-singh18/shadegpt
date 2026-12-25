@@ -10,6 +10,7 @@ import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import type { AgentListing } from "@/lib/catalog";
 import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
+import { recordRevision } from "@/lib/client/memory";
 import { type OpenedStrategy, pollKeys, useSnapshot } from "@/lib/client/hooks";
 import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
@@ -136,6 +137,8 @@ export function FinancialStrategyForm({
         const userEnvelope = seal(fromB64(receiptKey.publicKeyB64), a, payload);
         setSealedPreview(envelope);
         await api.saveStrategy({ id, envelope, userEnvelope });
+        // The history is a convenience: a failed write must not fail a save that already landed.
+        await recordRevision(accountId, id, { at: Date.now(), name: payload.name, thesis: payload.thesis, levers: payload.levers }).catch(() => {});
       },
       {
         // A new agent must be in the list before we navigate to it, or its page shows "No agent here."
