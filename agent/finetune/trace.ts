@@ -38,7 +38,9 @@ export type Cond =
   /** At least `hours` full hours since the last trade (or no trades yet). */
   | { k: "gap"; hours: number }
   /** The last trade of `a` was one of these (none: no trade of `a` yet). */
-  | { k: "last"; a: Coin; is: (Side | "none")[] };
+  | { k: "last"; a: Coin; is: (Side | "none")[] }
+  /** v7: lo <= the metric <= hi, both ends included, each bound checked on its own line. */
+  | { k: "range"; m: Metric; lo: number; hi: number };
 /**
  * usd: a fixed amount. pct: percent of spendable USDC (buy) or of the holding's value (sell).
  * max: the most the limits allow: min(max trade, spendable USDC, room under the allocation cap)
@@ -62,6 +64,12 @@ export interface Spec {
   also: Cond[];
   /** v6: write a buy's room under the allocation cap even when the trade fits. */
   showAlloc?: boolean;
+  /**
+   * v7: write an allIfShort branch's "(all of it if ...)" clause only where it applies: that branch's
+   * conditions hold and the holding is under the size. Otherwise the rule reads as a plain fixed-size
+   * sell. Off for the files written before v7 (eval-v4 keeps its bytes).
+   */
+  allIfShortWhenShort?: boolean;
 }
 
 export interface Traced {
@@ -173,7 +181,18 @@ export function ruleText(c: Cond): string {
       return `at least ${c.hours} hours since the last trade`;
     case "last":
       return `last ${c.a} trade was ${c.is.map((x) => (x === "none" ? "none yet" : `a ${x}`)).join(" or ")}`;
+    case "range": {
+      const m = c.m;
+      const both = `at or above ${m.k === "px" ? "$" : ""}${c.lo}${m.k === "alloc" ? "%" : ""} and at or below ${m.k === "px" ? "$" : ""}${c.hi}${m.k === "alloc" ? "%" : ""}`;
+      return m.k === "fg" ? `Fear & Greed ${both}` : m.k === "chg" ? `Fear & Greed change1d ${both}` : m.k === "px" ? `${m.a} price ${both}` : m.k === "pnl" ? `${m.a} pnl_pct ${both}` : `${m.a} allocation ${both}`;
+    }
   }
+}
+
+/** How a check line shows the metric: "Fear & Greed is 44", "SOL price is $151.2", "SOL allocation is 12.5%". */
+function shownMetric(m: Metric, x: number): string {
+  const label = m.k === "fg" ? "Fear & Greed is" : m.k === "chg" ? "Fear & Greed change1d is" : m.k === "px" ? `${m.a} price is $` : m.k === "pnl" ? `${m.a} pnl_pct is` : `${m.a} allocation is`;
+  return m.k === "px" ? `${label}${x}` : m.k === "alloc" ? `${label} ${x}%` : `${label} ${x}`;
 }
 
 function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
@@ -183,10 +202,15 @@ function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
       const x = metricValue(c.m, s);
       const m = c.m;
       if (x === null) return { ok: false, text: `No ${(m as { a: Coin }).a} position, so no pnl_pct ${done(false)}` };
-      const label = m.k === "fg" ? "Fear & Greed is" : m.k === "chg" ? "Fear & Greed change1d is" : m.k === "px" ? `${m.a} price is $` : m.k === "pnl" ? `${m.a} pnl_pct is` : `${m.a} allocation is`;
-      const shownX = m.k === "px" ? `${label}${x}` : m.k === "alloc" ? `${label} ${x}%` : `${label} ${x}`;
       const st = stmt(x, c.op, c.v);
-      return { ok: st.ok, text: `${shownX}. ${st.text} ${done(st.ok)}` };
+      return { ok: st.ok, text: `${shownMetric(m, x)}. ${st.text} ${done(st.ok)}` };
+    }
+    case "range": {
+      const x = metricValue(c.m, s);
+      if (x === null) return { ok: false, text: `No ${(c.m as { a: Coin }).a} position, so no pnl_pct ${done(false)}` };
+      const lo = stmt(x, ">=", c.lo);
+      const hi = stmt(x, "<=", c.hi);
+      return { ok: lo.ok && hi.ok, text: `${shownMetric(c.m, x)}. ${lo.text}. ${hi.text} ${done(lo.ok && hi.ok)}` };
     }
     case "label": {
       const ok = c.labels.includes(s.cls);
@@ -218,8 +242,10 @@ function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
   }
 }
 
-function actionText(b: Branch): string {
-  if (b.size.k === "usd" && b.allIfShort && b.side === "sell") return `sell $${b.size.usd} of ${b.a} for USDC (all of it if the holding is under $${b.size.usd} but within 5%)`;
+function actionText(b: Branch, spec: Spec, s: Shown): string {
+  // v7: only where the clause decides something: this sell-back's conditions and the gates all hold, and the holding is short.
+  const applies = !spec.allIfShortWhenShort || (b.size.k === "usd" && s.value(b.a) < b.size.usd && [...b.when, ...spec.also].every((c) => checkText(c, s).ok));
+  if (b.size.k === "usd" && b.allIfShort && b.side === "sell" && applies) return `sell $${b.size.usd} of ${b.a} for USDC (all of it if the holding is under $${b.size.usd} but within 5%)`;
   if (b.size.k === "max") return b.side === "buy" ? `buy ${b.a} with as much USDC as the limits allow` : `sell as much ${b.a} as the limits allow for USDC`;
   if (b.size.k === "usd") return b.side === "buy" ? `buy ${b.a} with $${b.size.usd} of USDC` : `sell $${b.size.usd} of ${b.a} for USDC`;
   return b.side === "buy" ? `buy ${b.a} with ${b.size.pct}% of spendable USDC` : `sell ${b.size.pct}% of the ${b.a} holding for USDC`;
@@ -340,7 +366,7 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
   if (single) {
     const b = spec.branches[0]!;
     const conds = [...b.when, ...spec.also];
-    lines.push(`Rules: ${conds.map((c, i) => `(${i + 1}) ${cap(ruleText(c))}.`).join(" ")} Trade: ${actionText(b)}.`);
+    lines.push(`Rules: ${conds.map((c, i) => `(${i + 1}) ${cap(ruleText(c))}.`).join(" ")} Trade: ${actionText(b, spec, s)}.`);
     conds.forEach((c, i) => {
       const r = checkText(c, s);
       note(c, r.ok);
@@ -350,7 +376,7 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
     if (!failed.length) chosen = b;
   } else {
     const n = spec.branches.length;
-    const rules = spec.branches.map((b, i) => `(${i + 1}) If ${b.when.map(ruleText).join(" and ")}: ${actionText(b)}.`);
+    const rules = spec.branches.map((b, i) => `(${i + 1}) If ${b.when.map(ruleText).join(" and ")}: ${actionText(b, spec, s)}.`);
     rules.push(...spec.also.map((c, j) => `(${n + j + 1}) ${cap(ruleText(c))}.`));
     lines.push(`Rules: ${rules.join(" ")} Otherwise hold.`);
     spec.branches.forEach((b, i) => {

@@ -14,8 +14,11 @@
 // written in the thesis (its ticks cross midnight UTC). v6 adds three more shapes no training set
 // has, each on a behaviour v6 trains: a sell-back gated on holding the asset (the fee leaves the
 // holding just under the buy), a range on the index with ticks on both ends, and repeated buys up
-// to a tight allocation cap on a down day. Each group is reported on its own. A trade in the
-// opposite direction of the one wanted counts as a false swap.
+// to a tight allocation cap on a down day. v7 adds four more, each on a behaviour v7 trains, in
+// wording and numbers no training set has: alternation from no trades, a gap crossed on half-hour
+// ticks (seconds_ago under an hour), a price range with ticks on both ends, and buys up to a cap
+// under 10%. Each group is reported on its own. A trade in the opposite direction of the one
+// wanted counts as a false swap.
 //
 // Strategies are sealed the way the app seals them: the frequency limits written out
 // (withFrequencyLimits), so the prompt shows max_trades_per_day, min_minutes_between_trades and
@@ -94,9 +97,9 @@ interface TickScript {
 
 /**
  * v3: v3's tick scenarios. v4: held out of v4 (OR and fit-to-limit trained in v5). new: held out of
- * every training set. v6: held out of every training set, on behaviours v6 trains.
+ * every training set. v6 and v7: held out of every training set, on behaviours that version trains.
  */
-type Group = "v3" | "v4" | "new" | "v6";
+type Group = "v3" | "v4" | "new" | "v6" | "v7";
 
 interface TestScenario {
   name: string;
@@ -304,6 +307,59 @@ const SCENARIOS: TestScenario[] = [
       return ((v.balances.SOL * v.px.SOL + 70) / total) * 100 <= 13 ? buy("SOL", 70) : "HOLD";
     },
   },
+  // ---- v7: shapes no training set has, on behaviours v7 trains ----
+  {
+    name: "first_buy",
+    group: "v7",
+    thesis: "Take turns on ETH: buy $55 of it, then sell $55 back, then buy again, and so on, always waiting 3 hours or more between trades. The opening trade is a buy.",
+    asset: "ETH",
+    ticks: fgs(52, 48, 55, 50, 47, 53, 49, 51, 46, 54),
+    want: (v) => {
+      const last = v.trades.at(-1);
+      if (!last) return buy("ETH", 55);
+      if (v.now - last.at < 3 * HOUR) return "HOLD";
+      return last.from === "USDC" ? sell("ETH", 55, 0.05) : buy("ETH", 55);
+    },
+  },
+  {
+    name: "short_gap",
+    group: "v7",
+    thesis: "Buy $45 of SOL each time Fear & Greed is under 50, as long as 2 hours have passed since my last trade. Otherwise hold.",
+    asset: "SOL",
+    // Half-hour ticks: the last trade is 30, 60 or 90 minutes old (under the gap) before it crosses 2 hours.
+    stepHours: 0.5,
+    ticks: fgs(45, 40, 35, 55, 30, 42, 48, 20, 60, 44),
+    want: (v) => {
+      const last = v.trades.at(-1);
+      return v.fg < 50 && (!last || v.now - last.at >= 2 * HOUR) ? buy("SOL", 45) : "HOLD";
+    },
+  },
+  {
+    name: "px_range",
+    group: "v7",
+    thesis: "Buy $50 of NEAR whenever NEAR is in the $2.40–$2.60 window, edges included. Otherwise hold.",
+    asset: "NEAR",
+    // Both ends and just past each.
+    ticks: [2.39, 2.4, 2.45, 2.6, 2.61, 2.55, 2.3, 2.7, 2.5, 2.59].map((near) => ({ fg: 50, px: { NEAR: near } })),
+    want: (v) => (v.px.NEAR >= 2.4 && v.px.NEAR <= 2.6 ? buy("NEAR", 50) : "HOLD"),
+  },
+  {
+    name: "tight_cap",
+    group: "v7",
+    thesis: "Buy $80 of ETH each time Fear & Greed is below 60. Otherwise hold.",
+    asset: "ETH",
+    levers: { maxAllocationPct: { USDC: 100, NEAR: 70, ETH: 9, SOL: 70 } },
+    // Two buys fit under 9% of about $2,000, then the cap blocks; ETH slides until a third buy just
+    // fits (about 8.9% after it), then the cap blocks again.
+    ticks: [
+      [50, 3000], [40, 2980], [65, 2990], [45, 2950], [30, 2500], [55, 2100], [62, 1900], [35, 1700], [20, 1550], [58, 1500],
+    ].map(([fg, eth]) => ({ fg: fg!, px: { ETH: eth! } })),
+    want: (v) => {
+      if (v.fg >= 60) return "HOLD";
+      const total = portfolioValueUsd(v.balances, v.px);
+      return ((v.balances.ETH * v.px.ETH + 80) / total) * 100 <= 9 ? buy("ETH", 80) : "HOLD";
+    },
+  },
 ];
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -490,6 +546,7 @@ async function main() {
   line("  group v4 (held out of v4)", inGroups("v4"));
   line("  group new (held out of all training)", inGroups("new"));
   line("  group v6 (held out of all training, v6 behaviours)", inGroups("v6"));
+  line("  group v7 (held out of all training, v7 behaviours)", inGroups("v7"));
   const dir = path.join(import.meta.dirname, "runs");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `tick-${args.name}.jsonl`);

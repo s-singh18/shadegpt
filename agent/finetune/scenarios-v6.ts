@@ -64,7 +64,7 @@ const shuffle = <T>(r: Rng, xs: T[]): T[] => {
  * Day start away from the current value, always inside the drawdown limit (a breach never reaches
  * the model). down: the portfolio is below where the day started.
  */
-function shiftDayStart(r: Rng, st: Setup, down: boolean) {
+export function shiftDayStart(r: Rng, st: Setup, down: boolean) {
   const v = portfolioValueUsd(st.balances, st.prices);
   const lim = st.levers.maxDailyDrawdownPct;
   const dd = down || r() < 0.6 ? between(r, 0.3, lim * 0.85) : -between(r, 0.3, 12);
@@ -74,11 +74,11 @@ function shiftDayStart(r: Rng, st: Setup, down: boolean) {
 // ---- sell-backs -----------------------------------------------------------------------------------
 
 /** Sell-back sizes. Never the tick test's ($40 every 2 hours, $65 of SOL). */
-const SELLBACK_AMTS = [25, 30, 35, 45, 50, 60, 75, 80, 100, 120];
-const FEE_BPS = [5, 10, 15, 20, 25, 30, 40, 50];
+export const SELLBACK_AMTS = [25, 30, 35, 45, 50, 60, 75, 80, 100, 120];
+export const FEE_BPS = [5, 10, 15, 20, 25, 30, 40, 50];
 
 /** What the asset is worth now, given the next trade is a sell-back of `amt` and the outcome wanted. */
-function sellHolding(r: Rng, amt: number, short: boolean): number {
+export function sellHolding(r: Rng, amt: number, short: boolean): number {
   if (short) return round(amt * between(r, 0.4, 0.94));
   const x = r();
   // Mostly fee-shaved (within 5%: sell all), some exactly the size, some more.
@@ -284,14 +284,24 @@ function build(r: Rng, family: V6Family, day: MarketDay, f: number, wantSwap: bo
   }
 }
 
+/**
+ * v7's fix, opted into for v6's training rows only: a sell-back writes "(all of it if ...)" only when
+ * the holding is under the size. It changes no rng call and no gold, so the same rows come out with
+ * that text alone changed, and eval-v4 (written without it) keeps its bytes.
+ */
+export interface V6Opts {
+  allIfShortWhenShort?: boolean;
+}
+
 /** One v6 scenario, or null when this day and draw can't give the wanted outcome. */
-export function makeV6(r: Rng, family: V6Family, day: MarketDay, f: number, wantSwap: boolean, freqShare: number): Omit<Scenario, "id" | "split"> | null {
+export function makeV6(r: Rng, family: V6Family, day: MarketDay, f: number, wantSwap: boolean, freqShare: number, opts: V6Opts = {}): Omit<Scenario, "id" | "split"> | null {
   const freq = r() < (family === "alloc_near" ? 0.5 : freqShare);
   const block = freq && !wantSwap && r() < 0.15;
   const b = build(r, family, day, f, wantSwap || block);
   if (!b) return null;
   if (freq && !withFrequency(r, b.st, b.spec, block)) return null;
   if (family === "downday" || r() < 0.6) shiftDayStart(r, b.st, family === "downday");
+  if (opts.allIfShortWhenShort) b.spec.allIfShortWhenShort = true;
   const p = input(b.st, b.thesis);
   const t = traceSpec(b.spec, p);
   if (t.bad || (t.gold.action === "SWAP") !== wantSwap) return null;
@@ -302,14 +312,14 @@ export function makeV6(r: Rng, family: V6Family, day: MarketDay, f: number, want
 }
 
 /** `count` v6 scenarios over V6_CYCLE, about `swapShare` SWAP and `freqShare` with the frequency fields. Frames in `frames` only. */
-export function generateV6(r: Rng, days: MarketDay[], count: number, frames: readonly number[], swapShare = 0.45, freqShare = 0.78): Omit<Scenario, "id" | "split">[] {
+export function generateV6(r: Rng, days: MarketDay[], count: number, frames: readonly number[], swapShare = 0.45, freqShare = 0.78, opts: V6Opts = {}): Omit<Scenario, "id" | "split">[] {
   if (!days.length) throw new Error("no market days in range");
   const out: Omit<Scenario, "id" | "split">[] = [];
   for (let i = 0; i < count; i++) {
     const family = V6_CYCLE[i % V6_CYCLE.length]!;
     const wantSwap = r() < swapShare;
     for (let attempt = 0; attempt < 400; attempt++) {
-      const s = makeV6(r, family, pick(r, days), pick(r, frames), attempt < 300 ? wantSwap : !wantSwap, freqShare);
+      const s = makeV6(r, family, pick(r, days), pick(r, frames), attempt < 300 ? wantSwap : !wantSwap, freqShare, opts);
       if (s) {
         out.push(s);
         break;

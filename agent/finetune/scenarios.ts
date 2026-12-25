@@ -14,6 +14,7 @@ import { type Spec, guardrailContext, traceSpec } from "./trace";
 import type { V4Family } from "./scenarios-v4";
 import type { V5Family } from "./scenarios-v5";
 import type { V6Family } from "./scenarios-v6";
+import type { V7Family } from "./scenarios-v7";
 
 export { compare, guardrailContext, traceAction } from "./trace";
 
@@ -38,7 +39,7 @@ export const HELD_OUT_PHRASING = PHRASINGS - 1;
 export interface Scenario {
   id: string;
   split: "train" | "valid" | "eval";
-  family: Family | V4Family | V5Family | V6Family;
+  family: Family | V4Family | V5Family | V6Family | V7Family;
   phrasing: number;
   date: string;
   /** The asset the thesis trades against USDC. */

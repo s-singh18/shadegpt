@@ -71,16 +71,34 @@ v6 also moves `day_start_value_usd` away from `value_usd` on most of its rows (e
 the two equal). It stays inside the drawdown limit: the prompt shows no drawdown limit, and the loop
 stands down on a breach before the model runs, so the trace never checks drawdown.
 
+`scenarios-v7.ts` adds (`scenarios-eval-v5.jsonl`, held-out frame 3):
+
+| family | thesis | the skill |
+|---|---|---|
+| `first_trade` | alternation (v3's wording and v6's) and round trips with no trades yet, or one | make the first buy or sell (`No SOL trades yet → met.`), then its reverse |
+| `sellback_big` | sell-backs from a holding well above the size | sell exactly the size; the "all of it" clause is not written |
+| `spacing_min` | a gap in hours with the last trade minutes ago, or an hour or two past it | `1402 seconds ago = 0 hours`, read both ways |
+| `range` | a range on Fear & Greed, a price or an allocation, worded "from X to Y", "at least X and at most Y", never "between" | both bounds, ends included: `44 >= 40 is true. 44 <= 50 is true → met.` |
+| `cap_tight` | buys under a 5–20% allocation cap after earlier buys, in the tick loop's prompt form | the room line every time, never a share over 100% |
+
+From v7 the sell-all clause ("all of it if the holding is under $N but within 5%") is written only
+where it applies: that sell-back's conditions hold and the holding is under the size
+(`Spec.allIfShortWhenShort`). v6's training rows take it too, with no rng call changed, while
+eval-v4 keeps its bytes. Rows whose trace quotes an allocation over 100% (a double violation's
+guardrail message, "USDC would be 101.0% of the portfolio") stay out of the mix: v6 copied them.
+
 **Frozen eval files.** `scenarios-eval.jsonl` (sha256 `1be25383…`) and `scenarios-eval-v2.jsonl`
 keep their bytes: each set comes from its own seed, and `ft:build` only checks eval-v2 against the
-regenerated set once it exists. eval-v3 and eval-v4 are written once, then byte-checked on every
-build. Check the hash after every build.
+regenerated set once it exists. eval-v3, eval-v4 and eval-v5 are written once, then byte-checked on
+every build. Check the hash after every build.
 
 **Held out of every training set:** the tick test's theses and numbers, and six tick shapes
 (`unless`, `two_assets`, `daily_cap`: an "unless" exception, a condition on two assets at once, a
 cap per day in the thesis; v6's `round_trip`, `fg_range`, `near_cap`: a sell-back gated on holding
-the asset, a range on the index, repeated buys up to a tight allocation cap on a down day). The tests
-fail if a training thesis comes close. The tick test counts a trade in the opposite direction of the
+the asset, a range on the index, repeated buys up to a tight allocation cap on a down day), and v7's
+four (`first_buy`, `short_gap`, `px_range`, `tight_cap`: alternation from no trades in new wording,
+a 2-hour gap crossed on half-hour ticks, a price "window" with ticks on both ends, buys up to a 9%
+cap). The tests fail if a training thesis comes close. The tick test counts a trade in the opposite direction of the
 one wanted as a false swap, and `ft:eval` keeps each answer's reasoning in its run file.
 
 ## Run it
@@ -114,8 +132,10 @@ pnpm ft:eval --compare ollama-qwen3-4b,mlx-4b-base,mlx-4b-lora
 # app seals them (frequency fields on); --no-freq reproduces the prompts of runs before v5.
 ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model pnpm ft:ticktest --name mlx-4b-lora
 
-# Score several checkpoints on all four evals and the tick test, detached (runs/score-v6.sh)
-cd finetune && nohup caffeinate -ims zsh runs/score-v6.sh 800 1000 1200 1400 1600 > runs/score-v6.log 2>&1 < /dev/null &
+# Train v7 and score its checkpoints on all five evals and the tick test, detached
+# (runs/train-score-v7.sh runs runs/score-v7.sh when training ends). MARKET=mock EXECUTION_ENABLED=0
+# are exported by the scripts; set them for any ft command run by hand (agent/.env enables execution).
+cd finetune && nohup caffeinate -ims zsh runs/train-score-v7.sh > runs/train-score-v7.log 2>&1 < /dev/null &
 ```
 
 Train and score on AC power with the lid open: on battery the Mac throttles until requests time out.
