@@ -1,5 +1,5 @@
 {
-  "address": "FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo",
+  "address": "9jq8yjLzeEJVsPUJZ3PQNoA9Ncz16F5JCu8w7K5fLcan",
   "metadata": {
     "name": "shade_pool",
     "version": "0.1.0",
@@ -164,16 +164,16 @@
       ]
     },
     {
-      "name": "deposit_callback",
+      "name": "deposit_v2_callback",
       "discriminator": [
-        203,
-        84,
+        8,
         215,
-        177,
-        14,
-        39,
-        30,
-        203
+        104,
+        249,
+        29,
+        147,
+        120,
+        27
       ],
       "accounts": [
         {
@@ -216,7 +216,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "DepositOutput"
+                      "name": "DepositV2Output"
                     }
                   }
                 }
@@ -259,11 +259,86 @@
       "args": []
     },
     {
+      "name": "exit_redeem",
+      "docs": [
+        "After the owners' exit window (`lp_exit_delay_slots`), an exited owner redeems the shares their",
+        "opening showed, at the value per share frozen at the first redemption (the reserve as it then",
+        "stood, at the price stored when exit mode began). Paid from the reserve only, never from",
+        "custody, which backs other owners' custody claims: in `prefer_base` first, the rest in the",
+        "other asset at that price. Whatever the reserve can't cover is lost to the last redeemers."
+      ],
+      "discriminator": [
+        132,
+        27,
+        110,
+        11,
+        170,
+        117,
+        186,
+        22
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "ledger"
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "ledger"
+          ]
+        },
+        {
+          "name": "ledger",
+          "writable": true
+        },
+        {
+          "name": "custody_base",
+          "writable": true
+        },
+        {
+          "name": "custody_quote",
+          "writable": true
+        },
+        {
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
+          "writable": true
+        },
+        {
+          "name": "owner_base",
+          "writable": true
+        },
+        {
+          "name": "owner_quote",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "prefer_base",
+          "type": "bool"
+        }
+      ]
+    },
+    {
       "name": "exit_withdraw",
       "docs": [
-        "The owner opens their last commitment and is paid it, plus any public pending deposit. Paid",
-        "from custody first, then from the reserve: an epoch that never settled may have credited",
-        "users with tokens still sitting in the reserve."
+        "The owner opens their last commitment and is paid its custody part, plus any public pending",
+        "deposit. Paid from custody first, then from the reserve: an epoch that never settled may have",
+        "credited users with tokens still sitting in the reserve. The shares in the opening are",
+        "recorded, to be redeemed with `exit_redeem` once the exit window is over."
       ],
       "discriminator": [
         62,
@@ -285,6 +360,7 @@
         },
         {
           "name": "pool",
+          "writable": true,
           "relations": [
             "ledger"
           ]
@@ -329,6 +405,10 @@
         },
         {
           "name": "base",
+          "type": "u64"
+        },
+        {
+          "name": "shares",
           "type": "u64"
         },
         {
@@ -486,7 +566,10 @@
                   112,
                   111,
                   111,
-                  108
+                  108,
+                  95,
+                  118,
+                  50
                 ]
               },
               {
@@ -633,6 +716,51 @@
       ]
     },
     {
+      "name": "init_provide_comp_def",
+      "discriminator": [
+        59,
+        231,
+        159,
+        205,
+        25,
+        129,
+        222,
+        35
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_settle_epoch_comp_def",
       "discriminator": [
         181,
@@ -768,6 +896,218 @@
       "args": []
     },
     {
+      "name": "provide",
+      "docs": [
+        "Queue an encrypted liquidity order (add, is_base, amount): custody into the reserve for shares,",
+        "or shares back into custody, at the reserve's value per share. Signed by the owner, or by a",
+        "delegate the owner allowed to provide, within its caps and daily count. Like a swap, nothing",
+        "moves until the epoch settles, and only as part of the net; the order's direction, asset and",
+        "size stay encrypted."
+      ],
+      "discriminator": [
+        221,
+        83,
+        15,
+        115,
+        142,
+        64,
+        245,
+        37
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "ledger",
+          "docs": [
+            "The owner's ledger; `payer` is the owner or a delegate allowed to provide (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "provide_v2_callback",
+      "discriminator": [
+        171,
+        37,
+        215,
+        247,
+        16,
+        40,
+        176,
+        75
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "ledger",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "ProvideV2Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "refresh_price",
       "docs": [
         "Read the oracle and store the price. **Permissionless**: anyone may call it with any price",
@@ -806,8 +1146,11 @@
     {
       "name": "remove_liquidity",
       "docs": [
-        "`lp_authority` takes reserve back. Only between epochs (no unsettled order could be counting",
-        "on it), or in exit mode once `lp_exit_delay_slots` have passed, so owners exit first."
+        "`lp_authority` takes `amount` of one asset back out of the reserve, burning protocol shares at",
+        "the reserve's value per share (rounded up, in the pool's favour). It can never take more than",
+        "its own shares are worth: users' shares stay behind. Only between epochs (no unsettled order",
+        "could be counting on it), or in exit mode once `lp_exit_delay_slots` have passed, at the value",
+        "per share frozen when exit mode began."
       ],
       "discriminator": [
         80,
@@ -828,16 +1171,21 @@
           ]
         },
         {
-          "name": "pool"
+          "name": "pool",
+          "writable": true
         },
         {
-          "name": "reserve",
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
           "writable": true
         },
         {
           "name": "lp_token",
           "docs": [
-            "The LP's own token account for the same mint."
+            "The LP's own token account for the mint being moved."
           ],
           "writable": true
         },
@@ -887,8 +1235,11 @@
     {
       "name": "seed_liquidity",
       "docs": [
-        "`lp_authority` adds to the pool's reserve. Allowed mid-epoch: a bigger reserve only makes the",
-        "solvency check each queued swap already passed more conservative."
+        "`lp_authority` adds to the pool's reserve and is credited protocol shares at the reserve's",
+        "value per share (the first seed mints one share per quote base unit of value). Allowed",
+        "mid-epoch: a fair mint leaves the value per share unchanged, and a bigger reserve only makes",
+        "the solvency check each queued order already passed more conservative. Needs a fresh price",
+        "whenever the value depends on it (a base seed, or any seed into a reserve holding base)."
       ],
       "discriminator": [
         180,
@@ -909,16 +1260,21 @@
           ]
         },
         {
-          "name": "pool"
+          "name": "pool",
+          "writable": true
         },
         {
-          "name": "reserve",
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
           "writable": true
         },
         {
           "name": "lp_token",
           "docs": [
-            "The LP's own token account for the same mint."
+            "The LP's own token account for the mint being moved."
           ],
           "writable": true
         },
@@ -941,8 +1297,10 @@
     {
       "name": "set_delegate",
       "docs": [
-        "Name the agent's key: `delegate` signs its swaps, `delegate_x25519` encrypts its orders and",
-        "opens its copy of the balance. Takes effect for the agent's opening at the next MPC step."
+        "Name the agent's key: `delegate` signs its orders, `delegate_x25519` encrypts them and opens",
+        "its copy of the balance. Takes effect for the agent's opening at the next MPC step. With",
+        "`can_provide` the delegate may also move custody into the reserve and back (automated",
+        "liquidity), within the same caps and daily count; it can never withdraw either way."
       ],
       "discriminator": [
         242,
@@ -991,6 +1349,51 @@
         },
         {
           "name": "max_trades_per_day",
+          "type": "u16"
+        },
+        {
+          "name": "can_provide",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_price",
+      "docs": [
+        "Localnet-only stand-in for the oracle: `price_authority` posts quote base units per whole",
+        "base token. Compiled out everywhere else, so no deployment can be priced by a trusted human.",
+        "Real pricing is `refresh_price`."
+      ],
+      "discriminator": [
+        16,
+        19,
+        182,
+        8,
+        149,
+        83,
+        72,
+        181
+      ],
+      "accounts": [
+        {
+          "name": "price_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "price",
+          "type": "u64"
+        },
+        {
+          "name": "conf_bps",
           "type": "u16"
         }
       ]
@@ -1104,16 +1507,16 @@
       ]
     },
     {
-      "name": "settle_epoch_callback",
+      "name": "settle_epoch_v2_callback",
       "discriminator": [
-        190,
-        82,
-        232,
-        144,
-        76,
-        134,
-        198,
-        102
+        156,
+        212,
+        230,
+        94,
+        51,
+        216,
+        136,
+        217
       ],
       "accounts": [
         {
@@ -1172,7 +1575,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "SettleEpochOutput"
+                      "name": "SettleEpochV2Output"
                     }
                   }
                 }
@@ -1330,16 +1733,16 @@
       ]
     },
     {
-      "name": "swap_callback",
+      "name": "swap_v2_callback",
       "discriminator": [
-        103,
-        125,
-        93,
-        121,
-        54,
-        18,
-        238,
-        141
+        198,
+        160,
+        218,
+        77,
+        156,
+        251,
+        161,
+        57
       ],
       "accounts": [
         {
@@ -1382,7 +1785,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "SwapOutput"
+                      "name": "SwapV2Output"
                     }
                   }
                 }
@@ -1395,9 +1798,9 @@
     {
       "name": "withdraw",
       "docs": [
-        "The owner asks to take `amount` out to `destination` (a token account the owner controls).",
-        "Refused until the epoch of the owner's last swap has settled: until then custody may not yet",
-        "hold what the swap credited."
+        "The owner asks to take `amount` of custody out to `destination` (a token account the owner",
+        "controls). Refused until the epoch of the owner's last swap or liquidity move has settled:",
+        "until then custody may not yet hold what the order credited."
       ],
       "discriminator": [
         183,
@@ -1540,16 +1943,16 @@
       ]
     },
     {
-      "name": "withdraw_callback",
+      "name": "withdraw_v2_callback",
       "discriminator": [
-        75,
-        124,
-        115,
-        155,
-        173,
-        179,
-        40,
-        16
+        245,
+        27,
+        227,
+        4,
+        137,
+        96,
+        246,
+        232
       ],
       "accounts": [
         {
@@ -1604,7 +2007,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "WithdrawOutput"
+                      "name": "WithdrawV2Output"
                     }
                   }
                 }
@@ -1733,6 +2136,19 @@
         221,
         84,
         139
+      ]
+    },
+    {
+      "name": "Redeemed",
+      "discriminator": [
+        14,
+        29,
+        183,
+        71,
+        31,
+        165,
+        107,
+        38
       ]
     },
     {
@@ -1937,6 +2353,26 @@
       "code": 6034,
       "name": "Overflow",
       "msg": "Overflow"
+    },
+    {
+      "code": 6035,
+      "name": "NoReserve",
+      "msg": "The reserve has no shares or no value yet: the protocol seeds it first"
+    },
+    {
+      "code": 6036,
+      "name": "ProvideNotAllowed",
+      "msg": "The delegate is not allowed to move liquidity"
+    },
+    {
+      "code": 6037,
+      "name": "NotEnoughShares",
+      "msg": "Not enough shares"
+    },
+    {
+      "code": 6038,
+      "name": "NothingToRedeem",
+      "msg": "No shares to redeem"
     }
   ],
   "types": [
@@ -2312,7 +2748,7 @@
       }
     },
     {
-      "name": "DepositOutput",
+      "name": "DepositV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2324,7 +2760,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "DepositOutputStruct0"
+                "name": "DepositV2OutputStruct0"
               }
             }
           }
@@ -2332,7 +2768,7 @@
       }
     },
     {
-      "name": "DepositOutputStruct0",
+      "name": "DepositV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -2344,7 +2780,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "2"
+                    "value": "3"
                   }
                 ]
               }
@@ -2358,7 +2794,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }
@@ -2372,7 +2808,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }
@@ -2438,6 +2874,21 @@
           {
             "name": "base_amount",
             "type": "u64"
+          },
+          {
+            "name": "shares_net_minted",
+            "docs": [
+              "The net change in users' shares of the reserve this epoch, and the value per share after it."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "shares_amount",
+            "type": "u64"
+          },
+          {
+            "name": "share_value_e9",
+            "type": "u64"
           }
         ]
       }
@@ -2469,6 +2920,13 @@
           },
           {
             "name": "base",
+            "type": "u64"
+          },
+          {
+            "name": "shares",
+            "docs": [
+              "Shares recorded for redemption after the exit window."
+            ],
             "type": "u64"
           }
         ]
@@ -2577,6 +3035,9 @@
           },
           {
             "name": "bal",
+            "docs": [
+              "Enc<Mxe, Balances> (quote, base, shares)."
+            ],
             "type": {
               "array": [
                 {
@@ -2585,14 +3046,14 @@
                     32
                   ]
                 },
-                2
+                3
               ]
             }
           },
           {
             "name": "opening_nonce",
             "docs": [
-              "Enc<Shared, Opening> (quote, base, salt, ok) for the owner's x25519 key."
+              "Enc<Shared, Opening> (quote, base, shares, salt, ok) for the owner's x25519 key."
             ],
             "type": "u128"
           },
@@ -2606,7 +3067,7 @@
                     32
                   ]
                 },
-                4
+                5
               ]
             }
           },
@@ -2627,7 +3088,7 @@
                     32
                   ]
                 },
-                4
+                5
               ]
             }
           },
@@ -2686,6 +3147,13 @@
             "type": "u16"
           },
           {
+            "name": "delegate_can_provide",
+            "docs": [
+              "The delegate may also move custody into the reserve and back (`provide`)."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "day",
             "docs": [
               "Unix day of `trades_today` (the delegate's count only)."
@@ -2699,7 +3167,7 @@
           {
             "name": "swap_epoch",
             "docs": [
-              "The open epoch (pool.epoch + 1 at the time) of the owner's last swap."
+              "The open epoch (pool.epoch + 1 at the time) of the owner's last swap or liquidity move."
             ],
             "type": "u64"
           },
@@ -2736,6 +3204,13 @@
             "type": "bool"
           },
           {
+            "name": "exit_shares",
+            "docs": [
+              "Shares an exited owner's opening showed, still to be redeemed (`exit_redeem`)."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "bump",
             "type": "u8"
           }
@@ -2758,6 +3233,13 @@
           {
             "name": "added",
             "type": "bool"
+          },
+          {
+            "name": "shares",
+            "docs": [
+              "Protocol shares minted (added) or burned."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2922,6 +3404,22 @@
           },
           {
             "name": "Migration"
+          }
+        ]
+      }
+    },
+    {
+      "name": "NavPoint",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ts",
+            "type": "i64"
+          },
+          {
+            "name": "share_value_e9",
+            "type": "u64"
           }
         ]
       }
@@ -3180,7 +3678,7 @@
                     32
                   ]
                 },
-                4
+                6
               ]
             }
           },
@@ -3365,6 +3863,76 @@
           },
           {
             "name": "exit_mode_slot",
+            "type": "u64"
+          },
+          {
+            "name": "total_shares",
+            "docs": [
+              "Every share of the reserve outstanding at the last settle: the protocol's plus users'."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "protocol_shares",
+            "docs": [
+              "`lp_authority`'s shares (public). Users' shares are encrypted in their ledgers; only their",
+              "total, `total_shares - protocol_shares`, is known, and only as of the last settle."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "share_value_e9",
+            "docs": [
+              "The reserve's value per share at the oracle mid, in quote base units × SHARE_SCALE, as of the",
+              "last settle or protocol liquidity change. 0 until there are shares and a price."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "nav",
+            "docs": [
+              "Hourly `share_value_e9` history, a ring of NAV_POINTS: APR without an indexer."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "NavPoint"
+                  }
+                },
+                32
+              ]
+            }
+          },
+          {
+            "name": "nav_next",
+            "docs": [
+              "Where the next NAV point is written."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "exit_price",
+            "docs": [
+              "The price stored when exit mode began: shares are redeemed at it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "exit_nav_set",
+            "docs": [
+              "The reserve's value and share count, frozen at the first redemption after the exit window",
+              "(custody claims, paid first, may have drawn on the reserve until then), then reduced by each",
+              "redemption so every share is paid the same."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "exit_reserve_value",
+            "type": "u64"
+          },
+          {
+            "name": "exit_total_shares",
             "type": "u64"
           },
           {
@@ -3566,6 +4134,123 @@
       }
     },
     {
+      "name": "ProvideV2Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "ProvideV2OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProvideV2OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "3"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Redeemed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "ledger",
+            "type": "pubkey"
+          },
+          {
+            "name": "shares",
+            "type": "u64"
+          },
+          {
+            "name": "quote",
+            "type": "u64"
+          },
+          {
+            "name": "base",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "SetUnset",
       "docs": [
         "Utility struct to store a value that needs to be set by a certain number of participants (keys",
@@ -3604,7 +4289,7 @@
       }
     },
     {
-      "name": "SettleEpochOutput",
+      "name": "SettleEpochV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -3616,7 +4301,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "SettleEpochOutputStruct0"
+                "name": "SettleEpochV2OutputStruct0"
               }
             }
           }
@@ -3624,7 +4309,7 @@
       }
     },
     {
-      "name": "SettleEpochOutputStruct0",
+      "name": "SettleEpochV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -3636,7 +4321,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "6"
                   }
                 ]
               }
@@ -3656,6 +4341,14 @@
           },
           {
             "name": "field_4",
+            "type": "u64"
+          },
+          {
+            "name": "field_5",
+            "type": "bool"
+          },
+          {
+            "name": "field_6",
             "type": "u64"
           }
         ]
@@ -3754,7 +4447,7 @@
       }
     },
     {
-      "name": "SwapOutput",
+      "name": "SwapV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -3766,7 +4459,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "SwapOutputStruct0"
+                "name": "SwapV2OutputStruct0"
               }
             }
           }
@@ -3774,7 +4467,7 @@
       }
     },
     {
-      "name": "SwapOutputStruct0",
+      "name": "SwapV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -3786,7 +4479,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "2"
+                    "value": "3"
                   }
                 ]
               }
@@ -3800,7 +4493,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }
@@ -3814,7 +4507,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }
@@ -3828,7 +4521,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "6"
                   }
                 ]
               }
@@ -3924,7 +4617,7 @@
       }
     },
     {
-      "name": "WithdrawOutput",
+      "name": "WithdrawV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -3936,7 +4629,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "WithdrawOutputStruct0"
+                "name": "WithdrawV2OutputStruct0"
               }
             }
           }
@@ -3944,7 +4637,7 @@
       }
     },
     {
-      "name": "WithdrawOutputStruct0",
+      "name": "WithdrawV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -3956,7 +4649,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "2"
+                    "value": "3"
                   }
                 ]
               }
@@ -3970,7 +4663,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }
@@ -3984,7 +4677,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "4"
+                    "value": "5"
                   }
                 ]
               }

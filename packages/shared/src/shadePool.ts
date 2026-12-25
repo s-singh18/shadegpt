@@ -36,7 +36,7 @@ import { getTransferSolInstruction } from "@solana-program/system";
 import { RescueCipher } from "./arcium/rescueCipher";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
 import { POOL_PRICE_SOURCE } from "./pythPull";
-import { SYSTEM_PROGRAM, WSOL_MINT, accountDiscriminator, ataAddress, ixDiscriminator } from "./vault";
+import { SYSTEM_PROGRAM, WSOL_MINT, accountDiscriminator, ataAddress, ixDiscriminator, vaultAddress, withdrawIx as vaultWithdrawIx } from "./vault";
 
 export { RescueCipher };
 
@@ -67,8 +67,18 @@ export const DEVNET_PYTH_SOL_USD_ACCOUNTS = ["7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwa
  */
 export const PYTH_SOL_USD_PUSH_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
 
-export const SHADE_POOL_CIRCUITS = ["deposit", "swap", "settle_epoch", "withdraw"] as const;
+/**
+ * The pool's circuits. v2 (2026-12-25) added reserve shares to every balance, so each circuit was
+ * renamed: Arcium pins a comp def by its circuit's hash, and new names give fresh comp-def PDAs.
+ */
+export const SHADE_POOL_CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "settle_epoch_v2", "withdraw_v2"] as const;
 export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number];
+
+/** Share values are quote base units per share × SHARE_SCALE (`Pool::share_value_e9`). */
+export const SHARE_SCALE = 1_000_000_000n;
+/** The pool's hourly share-value history: NAV_POINTS points, at most one per NAV_INTERVAL_SECS. */
+export const NAV_POINTS = 32;
+export const NAV_INTERVAL_SECS = 3600n;
 
 const BPS = 10_000n;
 const U64_MAX = (1n << 64n) - 1n;
@@ -131,7 +141,7 @@ async function pda(programId: string, seeds: Uint8Array[]): Promise<Address> {
 }
 
 export const poolAddress = (programId: string, baseMint: string, quoteMint: string) =>
-  pda(programId, [utf8ToBytes("pool"), pubkey(baseMint), pubkey(quoteMint)]);
+  pda(programId, [utf8ToBytes("pool_v2"), pubkey(baseMint), pubkey(quoteMint)]);
 
 export const ledgerAddress = (programId: string, pool: string, owner: string) => pda(programId, [utf8ToBytes("ledger"), pubkey(pool), pubkey(owner)]);
 
@@ -287,11 +297,15 @@ export async function initPoolIx(p: { programId: string; payer: string; baseMint
   };
 }
 
-/** `seed_liquidity` (add) or `remove_liquidity`: the LP moves tokens into or out of the reserve. */
-export function liquidityIx(p: { programId: string; lpAuthority: string; pool: string; reserve: string; lpToken: string; add: boolean; isBase: boolean; amount: bigint }): Instruction {
+/**
+ * `seed_liquidity` (add) or `remove_liquidity`: the protocol LP moves tokens into or out of the
+ * reserve, minting or burning its public shares at the reserve's value per share. Both reserves are
+ * named because the program values the whole reserve to price the shares.
+ */
+export function liquidityIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; lpToken: string; add: boolean; isBase: boolean; amount: bigint }): Instruction {
   return {
     programAddress: address(p.programId),
-    accounts: [meta(p.lpAuthority, RS), meta(p.pool, R), meta(p.reserve, W), meta(p.lpToken, W), meta(TOKEN_PROGRAM_ADDRESS, R)],
+    accounts: [meta(p.lpAuthority, RS), meta(p.pool, W), meta(p.reserveBase, W), meta(p.reserveQuote, W), meta(p.lpToken, W), meta(TOKEN_PROGRAM_ADDRESS, R)],
     data: concat(ixDiscriminator(p.add ? "seed_liquidity" : "remove_liquidity"), bool(p.isBase), u64(p.amount)),
   };
 }
@@ -316,6 +330,12 @@ export interface LedgerDelegateCaps {
   maxInQuote: bigint;
   maxInBase: bigint;
   maxTradesPerDay: number;
+  /**
+   * Whether the delegate may also move custody into the reserve and back (`provide`). Off unless
+   * the owner turns it on: the agent doesn't provide liquidity yet, and when it does its own
+   * guardrails (packages/shared/src/guardrails.ts) gate it before signing.
+   */
+  canProvide?: boolean;
 }
 
 export function setLedgerDelegateIx(p: { programId: string; owner: string; ledger: string; delegate: string; delegateX25519: Uint8Array } & LedgerDelegateCaps): Instruction {
@@ -329,6 +349,7 @@ export function setLedgerDelegateIx(p: { programId: string; owner: string; ledge
       u64(p.maxInQuote),
       u64(p.maxInBase),
       u16(p.maxTradesPerDay),
+      bool(p.canProvide ?? false),
     ),
   };
 }
@@ -343,7 +364,17 @@ export const LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS = 30_000_000n;
 /** Name the enclave's delegate on the owner's ledger and send it SOL for fees, in one transaction. */
 export function setLedgerDelegateIxs(p: { programId: string; owner: TransactionSigner; ledger: string; delegate: string; delegateX25519: Uint8Array; feeTopUpLamports?: bigint } & LedgerDelegateCaps): Instruction[] {
   const ixs: Instruction[] = [
-    setLedgerDelegateIx({ programId: p.programId, owner: p.owner.address, ledger: p.ledger, delegate: p.delegate, delegateX25519: p.delegateX25519, maxInQuote: p.maxInQuote, maxInBase: p.maxInBase, maxTradesPerDay: p.maxTradesPerDay }),
+    setLedgerDelegateIx({
+      programId: p.programId,
+      owner: p.owner.address,
+      ledger: p.ledger,
+      delegate: p.delegate,
+      delegateX25519: p.delegateX25519,
+      maxInQuote: p.maxInQuote,
+      maxInBase: p.maxInBase,
+      maxTradesPerDay: p.maxTradesPerDay,
+      canProvide: p.canProvide,
+    }),
   ];
   const topUp = p.feeTopUpLamports ?? LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS;
   if (topUp > 0n) ixs.push(getTransferSolInstruction({ source: p.owner, destination: address(p.delegate), amount: topUp }));
@@ -358,7 +389,7 @@ export async function depositIx(p: { cfg: ShadePoolConfig; payer: string; pool: 
   return {
     programAddress: address(p.cfg.programId),
     accounts: [
-      ...(await queueAccounts(p.cfg, "deposit", p.offset, p.payer)),
+      ...(await queueAccounts(p.cfg, "deposit_v2", p.offset, p.payer)),
       meta(p.pool, W),
       meta(p.ledger, W),
       meta(p.source, W),
@@ -374,7 +405,7 @@ export async function swapIx(p: { cfg: ShadePoolConfig; payer: string; pool: str
   return {
     programAddress: address(p.cfg.programId),
     accounts: [
-      ...(await queueAccounts(p.cfg, "swap", p.offset, p.payer)),
+      ...(await queueAccounts(p.cfg, "swap_v2", p.offset, p.payer)),
       meta(p.pool, W),
       meta(p.ledger, W),
       meta(p.reserveBase, R),
@@ -391,11 +422,36 @@ export async function swapIx(p: { cfg: ShadePoolConfig; payer: string; pool: str
   };
 }
 
+/**
+ * A sealed liquidity order: custody → reserve (`add`, `amount` of the asset) or reserve → custody
+ * (`!add`, `amount` shares, paid as the asset). `order` is what `encryptLpOrder` returns. `payer`
+ * is the owner, or a delegate the owner allowed to provide.
+ */
+export async function provideIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; reserveBase: string; reserveQuote: string; offset: bigint; order: EncryptedLpOrder }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "provide_v2", p.offset, p.payer)),
+      meta(p.pool, W),
+      meta(p.ledger, W),
+      meta(p.reserveBase, R),
+      meta(p.reserveQuote, R),
+    ],
+    data: concat(
+      ixDiscriminator("provide"),
+      u64(p.offset),
+      bytes32(p.order.pubkey, "order key"),
+      u128(p.order.nonce),
+      ...p.order.ciphertexts.map((c) => bytes32(c, "order ciphertext")),
+    ),
+  };
+}
+
 /** `destination` must be a token account of the pool's mint that the owner (`payer`) holds. */
 export async function withdrawIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; destination: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction> {
   return {
     programAddress: address(p.cfg.programId),
-    accounts: [...(await queueAccounts(p.cfg, "withdraw", p.offset, p.payer)), meta(p.pool, R), meta(p.ledger, W), meta(p.destination, R)],
+    accounts: [...(await queueAccounts(p.cfg, "withdraw_v2", p.offset, p.payer)), meta(p.pool, R), meta(p.ledger, W), meta(p.destination, R)],
     data: concat(ixDiscriminator("withdraw"), u64(p.offset), bool(p.isBase), u64(p.amount)),
   };
 }
@@ -403,8 +459,48 @@ export async function withdrawIx(p: { cfg: ShadePoolConfig; payer: string; pool:
 export async function settleEpochIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; offset: bigint }): Promise<Instruction> {
   return {
     programAddress: address(p.cfg.programId),
-    accounts: [...(await queueAccounts(p.cfg, "settle_epoch", p.offset, p.payer)), meta(p.pool, W)],
+    accounts: [...(await queueAccounts(p.cfg, "settle_epoch_v2", p.offset, p.payer)), meta(p.pool, W)],
     data: concat(ixDiscriminator("settle_epoch"), u64(p.offset)),
+  };
+}
+
+/** The accounts `exit_withdraw` and `exit_redeem` name; the owner's token accounts must exist. */
+async function exitAccounts(p: { cfg: ShadePoolConfig; owner: string; pool: string }) {
+  const v = await poolVaultAddresses(p.cfg.programId, p.pool, p.cfg.baseMint, p.cfg.quoteMint);
+  const ledger = await ledgerAddress(p.cfg.programId, p.pool, p.owner);
+  const [ownerBase, ownerQuote] = await Promise.all([ataAddress(p.owner, p.cfg.baseMint), ataAddress(p.owner, p.cfg.quoteMint)]);
+  return [
+    meta(p.owner, RS),
+    meta(p.pool, W),
+    meta(ledger, W),
+    meta(v.custodyBase, W),
+    meta(v.custodyQuote, W),
+    meta(v.reserveBase, W),
+    meta(v.reserveQuote, W),
+    meta(ownerBase, W),
+    meta(ownerQuote, W),
+    meta(TOKEN_PROGRAM_ADDRESS, R),
+  ];
+}
+
+/**
+ * Escape hatch, exit mode only: open the ledger's commitment with the owner's own opening and take
+ * the custody balance out (custody first, then the reserve). Shares are recorded for `exitRedeemIx`.
+ */
+export async function exitWithdrawIx(p: { cfg: ShadePoolConfig; owner: string; pool: string; opening: Pick<Opening, "quote" | "base" | "shares" | "salt"> }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: await exitAccounts(p),
+    data: concat(ixDiscriminator("exit_withdraw"), u64(p.opening.quote), u64(p.opening.base), u64(p.opening.shares), u128(p.opening.salt)),
+  };
+}
+
+/** Escape hatch, after the LP exit delay: redeem recorded shares from the reserve, at the exit NAV. */
+export async function exitRedeemIx(p: { cfg: ShadePoolConfig; owner: string; pool: string; preferBase: boolean }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: await exitAccounts(p),
+    data: concat(ixDiscriminator("exit_redeem"), bool(p.preferBase)),
   };
 }
 
@@ -456,22 +552,60 @@ export async function withdrawToWalletIxs(p: { cfg: ShadePoolConfig; owner: Tran
   ];
 }
 
+/**
+ * "Move to private": take one asset out of the owner's public shade_vault and shield it into the
+ * pool's custody, in one owner-signed transaction (vault `withdraw` to the owner's token account,
+ * then pool `deposit` from it). No vault instruction is needed: the tokens pass through the owner's
+ * own account for an instant, so the vault's rule that withdrawals go to the owner still holds. One
+ * asset per transaction, because a ledger takes one request at a time until its callback lands.
+ */
+export async function shieldFromVaultIxs(p: { cfg: ShadePoolConfig; vaultProgramId: string; owner: TransactionSigner; pool: string; custody: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction[]> {
+  const owner = p.owner.address;
+  const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
+  const ownerToken = await ataAddress(owner, mint);
+  const vault = await vaultAddress(p.vaultProgramId, owner);
+  const ledger = await ledgerAddress(p.cfg.programId, p.pool, owner);
+  const ixs: Instruction[] = [
+    getCreateAssociatedTokenIdempotentInstruction({ payer: p.owner, ata: ownerToken, owner: address(owner), mint: address(mint) }),
+    vaultWithdrawIx({ programId: p.vaultProgramId, owner, vault, mint, vaultToken: await ataAddress(vault, mint), ownerToken, amount: p.amount }),
+    await depositIx({ cfg: p.cfg, payer: owner, pool: p.pool, ledger, source: ownerToken, custody: p.custody, offset: p.offset, isBase: p.isBase, amount: p.amount }),
+  ];
+  // wSOL: close the owner's account again so they're left holding SOL, never wSOL.
+  if (mint === WSOL_MINT) ixs.push(getCloseAccountInstruction({ account: ownerToken, destination: address(owner), owner: p.owner }));
+  return ixs;
+}
+
 /** Close the owner's wSOL account, turning its whole balance back into SOL. */
 export async function unwrapSolIxs(owner: TransactionSigner): Promise<Instruction[]> {
   return [getCloseAccountInstruction({ account: await ataAddress(owner.address, WSOL_MINT), destination: owner.address, owner })];
 }
 
-/** LP: seed or remove liquidity from the LP's wallet, wrapping or unwrapping SOL around it. */
-export async function liquidityFromWalletIxs(p: { cfg: ShadePoolConfig; lp: TransactionSigner; pool: string; reserve: string; add: boolean; isBase: boolean; amount: bigint }): Promise<Instruction[]> {
+/**
+ * Protocol LP: seed or remove liquidity from the LP's wallet, wrapping or unwrapping SOL around it.
+ * Pricing shares needs a fresh price whenever base is involved (`is_base`, or base in the reserve),
+ * so `before` carries the price refresh (`refreshPriceIx`, after a posted update) when one is due.
+ */
+export async function liquidityFromWalletIxs(p: {
+  cfg: ShadePoolConfig;
+  lp: TransactionSigner;
+  pool: string;
+  reserveBase: string;
+  reserveQuote: string;
+  add: boolean;
+  isBase: boolean;
+  amount: bigint;
+  before?: Instruction[];
+}): Promise<Instruction[]> {
   const lp = p.lp.address;
   const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
   const lpToken = await ataAddress(lp, mint);
-  const ix = liquidityIx({ programId: p.cfg.programId, lpAuthority: lp, pool: p.pool, reserve: p.reserve, lpToken, add: p.add, isBase: p.isBase, amount: p.amount });
+  const ix = liquidityIx({ programId: p.cfg.programId, lpAuthority: lp, pool: p.pool, reserveBase: p.reserveBase, reserveQuote: p.reserveQuote, lpToken, add: p.add, isBase: p.isBase, amount: p.amount });
   const ensure = getCreateAssociatedTokenIdempotentInstruction({ payer: p.lp, ata: lpToken, owner: address(lp), mint: address(mint) });
-  if (mint !== WSOL_MINT) return p.add ? [ix] : [ensure, ix];
+  const before = p.before ?? [];
+  if (mint !== WSOL_MINT) return p.add ? [...before, ix] : [...before, ensure, ix];
   const close = getCloseAccountInstruction({ account: lpToken, destination: address(lp), owner: p.lp });
-  if (p.add) return [ensure, getTransferSolInstruction({ source: p.lp, destination: lpToken, amount: p.amount }), getSyncNativeInstruction({ account: lpToken }), ix, close];
-  return [ensure, ix, close];
+  if (p.add) return [...before, ensure, getTransferSolInstruction({ source: p.lp, destination: lpToken, amount: p.amount }), getSyncNativeInstruction({ account: lpToken }), ix, close];
+  return [...before, ensure, ix, close];
 }
 
 // ---- accounts -----------------------------------------------------------------------------------
@@ -567,13 +701,30 @@ export interface PoolState {
   lastCallbackSlot: bigint;
   exitMode: boolean;
   exitModeSlot: bigint;
+  /** Every reserve share outstanding as of the last settle: the protocol's plus users'. */
+  totalShares: bigint;
+  /** `lpAuthority`'s shares (public). Users' are encrypted; only their sum is known. */
+  protocolShares: bigint;
+  /** Reserve value per share at the mid, quote base units × SHARE_SCALE, as of the last settle. */
+  shareValueE9: bigint;
+  /** The hourly share-value history, oldest first, empty points dropped. */
+  nav: NavPoint[];
+  exitPrice: bigint;
+  exitNavSet: boolean;
+  exitReserveValue: bigint;
+  exitTotalShares: bigint;
+}
+
+export interface NavPoint {
+  ts: bigint;
+  shareValueE9: bigint;
 }
 
 export function decodePool(data: Uint8Array): PoolState {
   expectDiscriminator(data, "Pool");
   const r = new Reader(data);
   r.u128(); // flow_nonce
-  r.cts(4); // flow (encrypted)
+  r.cts(6); // flow (encrypted)
   const flowSeeded = r.bool();
   const baseMint = r.key();
   const quoteMint = r.key();
@@ -596,6 +747,28 @@ export function decodePool(data: Uint8Array): PoolState {
   const quoteDecimals = r.u8();
   const priceSource = r.u8();
   const expectedFeedId = Array.from(r.bytes(32), (b) => b.toString(16).padStart(2, "0")).join("");
+  const maxConfBps = r.u16();
+  const kConfBps = r.u16();
+  const kSkewBps = r.u16();
+  const targetBaseBps = r.u16();
+  const maxSpreadBps = r.u16();
+  const confBps = r.u16();
+  const epoch = r.u64();
+  const epochStartSlot = r.u64();
+  const ordersInEpoch = r.u32();
+  const swapsPending = r.u32();
+  const settleSince = r.u64();
+  const closing = r.bool();
+  const lastCallbackSlot = r.u64();
+  const exitMode = r.bool();
+  const exitModeSlot = r.u64();
+  const totalShares = r.u64();
+  const protocolShares = r.u64();
+  const shareValueE9 = r.u64();
+  const ring = Array.from({ length: NAV_POINTS }, () => ({ ts: r.i64(), shareValueE9: r.u64() }));
+  const navNext = r.u8();
+  // Oldest first: the ring's next write slot holds the oldest point once it has wrapped.
+  const nav = [...ring.slice(navNext), ...ring.slice(0, navNext)].filter((pt) => pt.ts !== 0n);
   return {
     flowSeeded,
     baseMint,
@@ -618,25 +791,33 @@ export function decodePool(data: Uint8Array): PoolState {
     quoteDecimals,
     priceSource,
     expectedFeedId,
-    maxConfBps: r.u16(),
-    kConfBps: r.u16(),
-    kSkewBps: r.u16(),
-    targetBaseBps: r.u16(),
-    maxSpreadBps: r.u16(),
-    confBps: r.u16(),
-    epoch: r.u64(),
-    epochStartSlot: r.u64(),
-    ordersInEpoch: r.u32(),
-    swapsPending: r.u32(),
-    settleSince: r.u64(),
-    closing: r.bool(),
-    lastCallbackSlot: r.u64(),
-    exitMode: r.bool(),
-    exitModeSlot: r.u64(),
+    maxConfBps,
+    kConfBps,
+    kSkewBps,
+    targetBaseBps,
+    maxSpreadBps,
+    confBps,
+    epoch,
+    epochStartSlot,
+    ordersInEpoch,
+    swapsPending,
+    settleSince,
+    closing,
+    lastCallbackSlot,
+    exitMode,
+    exitModeSlot,
+    totalShares,
+    protocolShares,
+    shareValueE9,
+    nav,
+    exitPrice: r.u64(),
+    exitNavSet: r.bool(),
+    exitReserveValue: r.u64(),
+    exitTotalShares: r.u64(),
   };
 }
 
-/** One encrypted opening as stored: (quote, base, salt, ok) under `nonce`. */
+/** One encrypted opening as stored: (quote, base, shares, salt, ok) under `nonce`. */
 export interface StoredOpening {
   nonce: bigint;
   ciphertexts: Uint8Array[];
@@ -655,6 +836,8 @@ export interface LedgerState {
   maxInQuote: bigint;
   maxInBase: bigint;
   maxTradesPerDay: number;
+  /** The delegate may also move custody into the reserve and back. */
+  delegateCanProvide: boolean;
   day: bigint;
   tradesToday: number;
   /** The epoch the owner's last swap landed in; withdrawals wait until `pool.epoch` reaches it. */
@@ -663,18 +846,20 @@ export interface LedgerState {
   /** Slot of the request in flight, 0 when none. */
   pendingSince: bigint;
   exited: boolean;
+  /** Shares an exited owner still has to redeem (`exitRedeemIx`). */
+  exitShares: bigint;
 }
 
 /** Ledger account size, discriminator included (Anchor InitSpace), for its rent. */
-export const LEDGER_ACCOUNT_BYTES = 8 + 16 + 64 + 16 + 128 + 16 + 128 + 32 + 32 + 32 + 32 + 32 + 32 + 8 + 8 + 2 + 8 + 2 + 8 + 1 + 8 + 8 + 8 + 8 + 1 + 32 + 1 + 1;
+export const LEDGER_ACCOUNT_BYTES = 8 + 16 + 3 * 32 + 16 + 5 * 32 + 16 + 5 * 32 + 32 + 32 + 32 + 32 + 32 + 32 + 8 + 8 + 2 + 1 + 8 + 2 + 8 + 1 + 8 + 8 + 8 + 8 + 1 + 32 + 1 + 8 + 1;
 
 export function decodeLedger(data: Uint8Array): LedgerState {
   expectDiscriminator(data, "Ledger");
   const r = new Reader(data);
   r.u128(); // bal_nonce
-  r.cts(2); // bal (MXE-only)
-  const opening = { nonce: r.u128(), ciphertexts: r.cts(4) };
-  const agentOpening = { nonce: r.u128(), ciphertexts: r.cts(4) };
+  r.cts(3); // bal (MXE-only)
+  const opening = { nonce: r.u128(), ciphertexts: r.cts(5) };
+  const agentOpening = { nonce: r.u128(), ciphertexts: r.cts(5) };
   const commitment = r.bytes(32);
   const pool = r.key();
   const owner = r.key();
@@ -684,6 +869,7 @@ export function decodeLedger(data: Uint8Array): LedgerState {
   const maxInQuote = r.u64();
   const maxInBase = r.u64();
   const maxTradesPerDay = r.u16();
+  const delegateCanProvide = r.bool();
   const day = r.i64();
   const tradesToday = r.u16();
   const swapEpoch = r.u64();
@@ -695,6 +881,7 @@ export function decodeLedger(data: Uint8Array): LedgerState {
   r.bool(); // pending_withdraw_base
   r.key(); // pending_withdraw_to
   const exited = r.bool();
+  const exitShares = r.u64();
   return {
     opening,
     agentOpening,
@@ -707,12 +894,14 @@ export function decodeLedger(data: Uint8Array): LedgerState {
     maxInQuote,
     maxInBase,
     maxTradesPerDay,
+    delegateCanProvide,
     day,
     tradesToday,
     swapEpoch,
     funded,
     pendingSince,
     exited,
+    exitShares,
   };
 }
 
@@ -854,8 +1043,11 @@ function nonceBytes(n: bigint): Uint8Array {
 }
 
 export interface Opening {
+  /** Custody: shielded and tradable. */
   quote: bigint;
   base: bigint;
+  /** Reserve shares: earning the fee, not tradable until moved back to custody. */
+  shares: bigint;
   salt: bigint;
   /** false when the last request was refused (short balance, over a cap, dust, reserve short). */
   ok: boolean;
@@ -863,18 +1055,18 @@ export interface Opening {
 
 /** Decrypt a stored opening, offline. Check it with `openingMatches` before trusting it. */
 export function decryptOpening(cipher: RescueCipher, stored: StoredOpening): Opening {
-  const [quote, base, salt, ok] = cipher.decrypt(stored.ciphertexts.map((c) => Array.from(c)), nonceBytes(stored.nonce));
-  return { quote: quote!, base: base!, salt: salt!, ok: ok === 1n };
+  const [quote, base, shares, salt, ok] = cipher.decrypt(stored.ciphertexts.map((c) => Array.from(c)), nonceBytes(stored.nonce));
+  return { quote: quote!, base: base!, shares: shares!, salt: salt!, ok: ok === 1n };
 }
 
-/** SHA3-256(quote ‖ base ‖ salt), all little-endian: the on-chain commitment. */
-export function ledgerCommitment(quote: bigint, base: bigint, salt: bigint): Uint8Array {
-  return sha3_256(concat(u64(quote), u64(base), u128(salt)));
+/** SHA3-256(quote ‖ base ‖ shares ‖ salt), all little-endian: the on-chain commitment. */
+export function ledgerCommitment(quote: bigint, base: bigint, shares: bigint, salt: bigint): Uint8Array {
+  return sha3_256(concat(u64(quote), u64(base), u64(shares), u128(salt)));
 }
 
 /** An opening is trustworthy only if it opens the ledger's public commitment. */
 export function openingMatches(o: Opening, commitment: Uint8Array): boolean {
-  const c = ledgerCommitment(o.quote & U64_MAX, o.base & U64_MAX, o.salt & ((1n << 128n) - 1n));
+  const c = ledgerCommitment(o.quote & U64_MAX, o.base & U64_MAX, o.shares & U64_MAX, o.salt & ((1n << 128n) - 1n));
   return c.length === commitment.length && c.every((b, i) => b === commitment[i]);
 }
 
@@ -890,4 +1082,105 @@ export function encryptOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array, bu
   const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
   const cts = ledgerCipher(x25519Secret, mxeX25519).encrypt([buyBase ? 1n : 0n, amount], n);
   return { pubkey: x25519.getPublicKey(x25519Secret), nonce: deserializeLE(n), ciphertexts: [Uint8Array.from(cts[0]!), Uint8Array.from(cts[1]!)] };
+}
+
+export interface EncryptedLpOrder {
+  pubkey: Uint8Array;
+  nonce: bigint;
+  ciphertexts: [Uint8Array, Uint8Array, Uint8Array];
+}
+
+/**
+ * Seal a liquidity order (add, isBase, amount) to the MXE under the signer's key. Adding moves
+ * `amount` of the asset from custody into the reserve; removing burns `amount` shares and pays
+ * their value into custody as the asset. Nobody but the signer learns which, or how much.
+ */
+export function encryptLpOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array, order: { add: boolean; isBase: boolean; amount: bigint }, nonce?: Uint8Array): EncryptedLpOrder {
+  if (order.amount < 0n || order.amount > U64_MAX) throw new Error("amount out of range");
+  const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const cts = ledgerCipher(x25519Secret, mxeX25519).encrypt([order.add ? 1n : 0n, order.isBase ? 1n : 0n, order.amount], n);
+  return {
+    pubkey: x25519.getPublicKey(x25519Secret),
+    nonce: deserializeLE(n),
+    ciphertexts: [Uint8Array.from(cts[0]!), Uint8Array.from(cts[1]!), Uint8Array.from(cts[2]!)],
+  };
+}
+
+// ---- reserve shares (mirrors the program's pure helpers and the provide_v2 circuit) --------------
+
+/** The reserve's value in quote base units: quote plus base at `price`, rounded down. */
+export const reserveValue = (reserveBase: bigint, reserveQuote: bigint, price: bigint, baseScale: bigint) => (reserveBase * price) / baseScale + reserveQuote;
+
+/** Shares minted for `value` (rounded down); 1:1 into a reserve with no shares or no value. */
+export function sharesForValue(value: bigint, totalShares: bigint, reserveValue: bigint): bigint {
+  if (totalShares === 0n || reserveValue === 0n) return value;
+  return (value * totalShares) / reserveValue;
+}
+
+/** Shares to burn to take `value` out (rounded up). Throws where the program refuses. */
+export function sharesToBurn(value: bigint, totalShares: bigint, reserveValue: bigint): bigint {
+  if (totalShares === 0n || reserveValue === 0n) throw new Error("the reserve has no shares to burn");
+  return (value * totalShares + reserveValue - 1n) / reserveValue;
+}
+
+/** What `shares` are worth in quote base units, rounded down. */
+export const valueOfShares = (shares: bigint, totalShares: bigint, reserveValue: bigint) => (totalShares === 0n ? 0n : (shares * reserveValue) / totalShares);
+
+export interface ProvideQuote {
+  add: boolean;
+  isBase: boolean;
+  amount: bigint;
+  /** Adding: shares minted. Removing: the asset paid into custody. */
+  out: bigint;
+  /** The order's value in quote base units at the price it fills at (bid in, ask out for base). */
+  value: bigint;
+}
+
+/**
+ * What a liquidity order would do now, as the `provide_v2` circuit computes it from the program's
+ * public inputs: the reserve's value at the mid, the shares outstanding at the last settle, and the
+ * pool's bid (base in) or ask (base out), so the reserve is never a free mid-price swap. `null`
+ * where the circuit would refuse: dust (nothing minted or paid), an empty reserve, or one that
+ * can't pay. The balance and delegate checks are left to the caller, who knows the balance.
+ */
+export function quoteProvide(
+  p: QuoteInputs & Pick<PoolState, "totalShares">,
+  reserves: { base: bigint; quote: bigint },
+  order: { add: boolean; isBase: boolean; amount: bigint },
+): ProvideQuote | null {
+  const { ask, bid } = askBid(p, reserves.base, reserves.quote);
+  const rv = reserveValue(reserves.base, reserves.quote, p.price, p.baseScale);
+  const ts = p.totalShares;
+  if (rv === 0n || ts === 0n) return null;
+  const { add, isBase, amount } = order;
+  if (add) {
+    const value = isBase ? (amount * bid) / p.baseScale : amount;
+    const out = (value * ts) / rv;
+    if (amount > 0n && out === 0n) return null;
+    return { add, isBase, amount, out, value };
+  }
+  const value = (amount * rv) / ts;
+  const out = isBase ? (value * p.baseScale) / ask : value;
+  if (amount > 0n && out === 0n) return null;
+  if (out > (isBase ? reserves.base : reserves.quote)) return null;
+  return { add, isBase, amount, out, value };
+}
+
+/**
+ * Annualised growth in share value over the NAV history, from the newest point back to the oldest
+ * one at least `windowSecs` older (or the oldest there is). `null` with fewer than two points, a
+ * window under an hour, or no growth data. Simple, not compounded: (v1/v0 − 1) · year / Δt.
+ */
+export function navApr(nav: NavPoint[], windowSecs = 7n * 86_400n): number | null {
+  if (nav.length < 2) return null;
+  const last = nav[nav.length - 1]!;
+  let from = nav[0]!;
+  for (const pt of nav) {
+    if (last.ts - pt.ts >= windowSecs) from = pt;
+    else break;
+  }
+  const dt = Number(last.ts - from.ts);
+  if (dt < 3600 || from.shareValueE9 === 0n) return null;
+  const growth = Number(last.shareValueE9 - from.shareValueE9) / Number(from.shareValueE9);
+  return (growth * 365 * 86_400) / dt;
 }

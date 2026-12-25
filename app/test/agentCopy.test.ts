@@ -11,12 +11,12 @@ const mxeSecret = x25519.utils.randomSecretKey();
 const mxe = x25519.getPublicKey(mxeSecret);
 const owner = x25519.utils.randomSecretKey();
 const agent = x25519.utils.randomSecretKey();
-const bal = { quote: 300_000n, base: 45_000_000n, salt: 12345n };
+const bal = { quote: 300_000n, base: 45_000_000n, shares: 7n, salt: 12345n };
 
 /** What a circuit stores: the opening sealed by the MXE to `to`. */
 function seal(to: Uint8Array) {
   const nonce = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const cts = ledgerCipher(mxeSecret, to).encrypt([bal.quote, bal.base, bal.salt, 1n], nonce);
+  const cts = ledgerCipher(mxeSecret, to).encrypt([bal.quote, bal.base, bal.shares, bal.salt, 1n], nonce);
   return { nonce: BigInt(`0x${Buffer.from(nonce).reverse().toString("hex")}`), ciphertexts: cts.map((c) => Uint8Array.from(c)) };
 }
 
@@ -24,7 +24,7 @@ function ledger(agentSealedTo: Uint8Array, delegate: string | null): LedgerState
   return {
     opening: seal(x25519.getPublicKey(owner)),
     agentOpening: seal(agentSealedTo),
-    commitment: ledgerCommitment(bal.quote, bal.base, bal.salt),
+    commitment: ledgerCommitment(bal.quote, bal.base, bal.shares, bal.salt),
     pool: "ABTgGhcjq6z7jH6HzWHMjt7jBA9WkvS5H1CsHoh6SYB4",
     owner: "2H89jijHWbib5JkzX5xznfwqJDKcPXj2ssyip3uyWaB4",
     x25519: x25519.getPublicKey(owner),
@@ -33,12 +33,14 @@ function ledger(agentSealedTo: Uint8Array, delegate: string | null): LedgerState
     maxInQuote: 1n,
     maxInBase: 1n,
     maxTradesPerDay: 1,
+    delegateCanProvide: false,
     day: 0n,
     tradesToday: 0,
     swapEpoch: 0n,
     funded: true,
     pendingSince: 0n,
     exited: false,
+    exitShares: 0n,
   };
 }
 

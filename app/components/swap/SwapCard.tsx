@@ -72,9 +72,9 @@ export function SwapCard() {
     label = unlocking ? "Check your wallet…" : "Unlock private balance";
     onClick = () => void unlock();
   } else if (!ledger || !ledger.funded) {
-    label = `Deposit to start`;
+    label = "Shield SOL or USDC to start";
     disabled = true;
-    hint = "Deposit SOL or USDC into your private balance (right) first.";
+    hint = "Shield some SOL or USDC into your private balance (right) first. Shielded funds stay yours 1:1.";
   } else if (unreadable) {
     label = "Can't read this balance";
     disabled = true;

@@ -25,7 +25,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/swap", label: "Swap", icon: "swap", preview: true },
       { href: "/perps", label: "Perps", icon: "perps", preview: true },
-      { href: "/pool", label: "Pool", icon: "pool", preview: true },
+      { href: "/pool", label: "Pools", icon: "pool", preview: true },
     ],
   },
   {

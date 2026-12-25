@@ -1,7 +1,9 @@
 "use client";
 // Your holdings. Live: the connected wallet's own balances, read from the chain. Mock: the agent's
-// sample snapshot. The vault and the agent's view of it have their own section in the drawer.
+// sample snapshot. The trading account (private balance, or the vault where the pool isn't
+// deployed) and the agent's access to it have their own sections in the drawer.
 import { ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
+import { SHADE_POOL } from "@/lib/client/shadePool";
 import { shownAssets } from "@/lib/client/solana";
 import { type useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
 import { useApp } from "../Providers";
@@ -92,7 +94,11 @@ function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot
         ))}
       </ul>
       <p className="mt-2 text-xs text-faint">
-        {noVault ? "No vault yet: create one below and fund it; your agents trade from it." : "Your agents trade from the vault below, not from this balance."}
+        {SHADE_POOL
+          ? "Your agents trade your private balance below, not this wallet balance. Shield to fund it."
+          : noVault
+            ? "No vault yet: create one below and fund it; your agents trade from it."
+            : "Your agents trade from the vault below, not from this balance."}
         {prices && " Prices from the agent's last snapshot."}
       </p>
     </div>

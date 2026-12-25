@@ -1,6 +1,7 @@
 # Handoff: a confidential SOL/USDC swap against our own dark pool, on devnet
 
-_Written 2026-12-23. Read with [solana-arcium-handoff.md](solana-arcium-handoff.md) (the overall plan),
+_Written 2026-12-23. **Status 2026-12-25: M1–M3 are done and the program is live on devnet; M4 is in
+progress; M5 is untouched by choice.** See the milestones below. Read with [solana-arcium-handoff.md](solana-arcium-handoff.md) (the overall plan),
 [arcium-spike.md](arcium-spike.md) (what is already proven) and
 [handoff-devnet-execution.md](handoff-devnet-execution.md) (why public devnet swaps are blocked)._
 
@@ -110,7 +111,7 @@ demo pair.
 
 ## Milestones
 
-**M1 — Pool custody, plain SPL (no new privacy).** A pool PDA owning a USDC ATA and a WSOL ATA.
+**M1 — Pool custody, plain SPL (no new privacy). Done on localnet 2026-12-23.** A pool PDA owning a USDC ATA and a WSOL ATA.
 `settle_epoch`'s callback moves the revealed net flow in and out. Port the spike's two counters to
 these accounts. Devnet cost: small, plus the USDC/SOL you seed. *Deliverable: an epoch settles and
 real tokens move.*
@@ -118,18 +119,57 @@ real tokens move.*
 **M2 — Pyth pricing and circuit breakers. Built 2026-12-23.** `refresh_price` reads a Pyth
 `PriceUpdateV2` on chain and `set_price` is now compiled only under the `localnet` feature. The flat
 fee grew an oracle-confidence term and an inventory skew, both from public inputs, so the circuit is
-unchanged. 14 Rust unit tests pass, including a golden test of the hand-written layout against bytes
-from a live devnet account. The localnet suite passes 10 of 10 with the fixture loaded at genesis.
+unchanged. 30 Rust unit tests pass, including a golden test of the hand-written layout against bytes
+from a live devnet account. The localnet suite passes 12 tests with 1 pending (2026-12-24, after the
+circuit fixes).
 Details and the measured devnet oracle landscape: [`solana/pool/README.md`](../solana/pool/README.md).
 
-**M3 — The round trip, both directions.** `USDC → SOL` and `SOL → USDC` from two users in one epoch,
-with the net settling once. Assert from outside that only the net is observable on chain.
-*Deliverable: the thing you asked for.*
+**M3 — The round trip, both directions. Done on devnet 2026-12-24.** `USDC → SOL` and `SOL → USDC`
+from different users in one epoch, with the net settling once — the suite's "three swaps in one epoch"
+test, which also asserts from outside that neither the order sizes nor the fills appear in the raw
+bytes of any swap transaction or in any ledger account. The program is live on devnet as
+`FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo` (MXE on cluster offset 456, circuits pinned to the
+`shade-pool-circuits-v1` prerelease), and the suite runs there at **12 passing, 2 pending, 0 failing**.
+**The staleness guard fired for real:** the first devnet run failed every `refresh_price` test with
+`StalePrice`, because the third-party `PriceUpdateV2` account it read had stopped updating and was
+about 15 minutes old. The suite now posts a fresh Hermes update before each refresh, which needs
+`PYTH_API_KEY`. Details: [handoff-shade-pool-devnet.md](handoff-shade-pool-devnet.md) and
+[handoff-shade-pool-devnet-run.md](handoff-shade-pool-devnet-run.md).
+*Deliverable: the thing you asked for — delivered.*
 
-**M4 — Agent and UI.** `ConfidentialSwapExecutor` + mock, guardrails unchanged (they reject, never
-clamp), Copilot first so the user signs. Swap page with an honest privacy label.
+**M4 — Agent and UI. In progress since 2026-12-24** (`e444c77`, `da40d41`): built and unit-tested
+against an in-memory pool, not yet run on devnet. `ConfidentialSwapExecutor` and `ShadePoolMarket`
+sit in `agent/src/adapters/shadePool.ts` with `MockShadePoolVenue` beside them (rule 5); the enclave
+derives each ledger key with `solanaLedgerX25519For`; the app has a Swap page (`SwapCard`,
+`EpochCard`, `PrivateBalanceCard`, `AgentLedgerCard`) and a `/pool` liquidity panel, both carrying a
+`PreviewNote`. The wallet signs every step, so Copilot comes first and autopilot sends only when the
+strategy's autonomy lever says so; guardrails are unchanged and still reject rather than clamp. The
+private balance ended up on the Swap page rather than in the account drawer.
 
-**M5 (optional) — Close the custody-boundary leak.** Confidential mint, or batched/delayed deposits.
+**M4 revised 2026-12-25 (user reserve positions, "v2"), built, localnet only.** The Swap and Pool
+pages blurred the two buckets: custody (users' shielded funds, 1:1) and the reserve (the
+liquidity that earns the fee). Now:
+- **Users can provide:** the new `provide_v2` circuit moves custody into the reserve for
+  single-sided NAV shares and back, sealed like a swap and netted with swaps at settle. The design is
+  in [`solana/pool/README.md`](../solana/pool/README.md) § Reserve shares.
+- **Orca-style pool pages:** `/pool` lists the pools; `/pool/sol-usdc` shows your custody and reserve
+  position, share value, APR and Provide/Withdraw. Volume is shown as hidden.
+- **The trading account is the private balance:** the account drawer shows custody (and any reserve
+  position) as the trading account, the agent is the ledger delegate, and a "Move to private" banner
+  moves funds left in the old public vault, in one transaction per asset (`shieldFromVaultIxs`).
+- **No `shield` instruction in `shade_vault`:** it's composed client-side instead (see Decisions).
+- **Wording:** Deposit/Withdraw became Shield/Unshield across the app and agent.
+
+**Still to do:** the devnet upgrade (withdraw the v1 pool first, `solana program extend`, publish
+`shade-pool-circuits-v2`, init the comp defs and `pool_v2`, each spend approved first) and a devnet
+run of the app and agent paths.
+
+**M5 (optional) — Close the custody-boundary leak. Not started, deliberately.** Confidential mint, or
+batched/delayed deposits. Deposit and withdraw amounts stay observable at the custody boundary: a
+known, accepted limit. Token-2022 confidential transfers were rejected on 2026-12-23, and C-SPL is
+not needed to trade an SPL token. **Exploration note (2026-12-25):** [m5-position-token.md](m5-position-token.md):
+a non-transferable wallet receipt per ledger that carries no amounts (no cSOL/cUSDC), the options for
+it, the checks to run on devnet first, and where C-SPL stands.
 
 ## Decisions (answered 2026-12-23)
 
@@ -151,7 +191,15 @@ clamp), Copilot first so the user signs. Swap page with an honest privacy label.
   [`solana/pool/README.md`](../solana/pool/README.md).
 - **Epochs:** a fixed 1-minute timer with no minimum order count. A lone order shows in the net. `min_orders` is a pool parameter (default 0).
 - **Confidential mint:** stays M5.
-- **Who shields:** both wallets and vaults, into the same per-owner ledger. `shade_vault` gets an owner-signed `shield` instruction in M4.
+- **Who shields:** both wallets and vaults, into the same per-owner ledger. `shade_vault` gets an owner-signed `shield` instruction in M4. **Revised 2026-12-25:** no vault instruction; the client composes vault `withdraw` + pool `deposit` in one owner-signed transaction (`shieldFromVaultIxs`), and the app folds the public vault into the private account.
+
+## Decisions (2026-12-25)
+
+- **Users provide liquidity:** single-sided NAV shares (JLP-style) in the encrypted ledger, priced at the reserve's value per share; base valued at bid in and ask out. Revisits "SHLP only after counsel" **for devnet only**: mainnet stays gated on legal review.
+- **Two buckets, both the user's:** custody (tradable, earns nothing) and reserve shares (earn the fee, not tradable until moved back). Shares are never spendable by a swap.
+- **No cSOL/cUSDC.** A wallet receipt for the position is explored in [m5-position-token.md](m5-position-token.md).
+- **The public vault folds into the private account** in the app. The vault program stays deployed and owner-withdrawable; the app offers only "Move to private".
+- **Concentrated liquidity:** not as Orca does it (a curve leaks the hidden flow). The private analogue is an oracle-range position, a future item.
 
 **M1 is done on localnet** (2026-12-23): [`solana/pool`](../solana/pool/README.md), 9/9 tests.
 

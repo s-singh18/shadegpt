@@ -3,6 +3,7 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { solanaAddress } from "@shade/shared";
 import { WSOL_MINT } from "@shade/shared";
 import { MockPythPoster } from "@shade/shared/pythPost";
+import { encryptLpOrder } from "@shade/shared/shadePool";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PoolPriceSource } from "../src/adapters/priceSource";
 import { ConfidentialSwapExecutor, PoolKeeper, ShadePoolMarket } from "../src/adapters/shadePool";
@@ -62,7 +63,7 @@ describe("ShadePoolMarket", () => {
   it("named but not re-sealed yet: says it can't read the balance instead of reporting zero", async () => {
     venue.setDelegate(OWNER, delegate().publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
     await expect(market().balances(OWNER)).rejects.toBeInstanceOf(BalanceUnreadableError);
-    await expect(market().balances(OWNER)).rejects.toThrow(/next deposit, swap or withdrawal/);
+    await expect(market().balances(OWNER)).rejects.toThrow(/next shield, swap or unshield/);
     venue.deposit(OWNER, x25519.getPublicKey(ownerX), {}); // the owner's next MPC step
     expect(await market().balances(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
   });
@@ -234,6 +235,54 @@ describe("ConfidentialSwapExecutor", () => {
       expect((await ex(false).execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).status).toBe("simulated");
       expect(poster.calls).toEqual([]);
     });
+  });
+});
+
+describe("reserve positions (custody ↔ reserve)", () => {
+  const ownerSigner = { signerSecret: owner, owner: OWNER, priceAccount: null };
+  const lp = (add: boolean, isBase: boolean, amount: bigint, secret: Uint8Array = ownerX) => encryptLpOrder(secret, x25519.getPublicKey(venue.mxeSecret), { add, isBase, amount });
+
+  it("moves custody into the reserve for shares, and back, never counting shares as tradable", async () => {
+    nameAgent();
+    const total = venue.state.totalShares;
+    await venue.queueProvide({ ...ownerSigner, order: lp(true, false, 200_000_000n) }); // 200 USDC in
+    // The reserve was seeded at one share per quote unit, so 200 USDC mints 200M shares.
+    expect(venue.provides.at(-1)).toMatchObject({ ok: true, out: 200_000_000n });
+    expect(await market().balances(OWNER)).toMatchObject({ USDC: 300, SOL: 0 });
+    expect(await market().reservePosition(OWNER)).toMatchObject({ shares: 200_000_000n, valueUsdc: 200 });
+    // Settle reveals the net share change; the epoch's total follows it.
+    venue.currentSlot += venue.state.epochSlots;
+    await venue.settle(owner);
+    expect(venue.state.totalShares).toBe(total + 200_000_000n);
+    // Half back to custody as SOL, paid at the ask.
+    await venue.queueProvide({ ...ownerSigner, order: lp(false, true, 100_000_000n) });
+    const back = venue.provides.at(-1)!;
+    expect(back.ok).toBe(true);
+    expect(back.out).toBeGreaterThan(0n);
+    expect(back.out).toBeLessThan(666_666_666n); // under 100 USDC of SOL at the $150 mid: paid at the ask
+    expect((await market().balances(OWNER)).SOL).toBeCloseTo(Number(back.out) / 1e9, 9);
+    expect((await market().reservePosition(OWNER))!.shares).toBe(100_000_000n);
+  });
+
+  it("refuses, never reduces: more than the balance, or more shares than held", async () => {
+    await venue.queueProvide({ ...ownerSigner, order: lp(true, false, 600_000_000n) });
+    expect(venue.provides.at(-1)).toMatchObject({ ok: false, out: 0n });
+    await venue.queueProvide({ ...ownerSigner, order: lp(false, false, 1n) });
+    expect(venue.provides.at(-1)!.ok).toBe(false);
+    nameAgent();
+    expect(await market().balances(OWNER)).toMatchObject({ USDC: 500 });
+  });
+
+  it("lets the delegate provide only when the owner allowed it, within its caps", async () => {
+    nameAgent();
+    const d = { signerSecret: delegate().secretKey, owner: OWNER, priceAccount: null };
+    const agentX = keys.solanaLedgerX25519For(OWNER).secretKey;
+    await expect(venue.queueProvide({ ...d, order: lp(true, false, 10_000_000n, agentX) })).rejects.toThrow(/ProvideNotAllowed/);
+    venue.setDelegate(OWNER, delegate().publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 50_000_000n, maxInBase: 1n, maxTradesPerDay: 5, canProvide: true });
+    await venue.queueProvide({ ...d, order: lp(true, false, 60_000_000n, agentX) }); // over the 50 USDC cap
+    expect(venue.provides.at(-1)!.ok).toBe(false);
+    await venue.queueProvide({ ...d, order: lp(true, false, 40_000_000n, agentX) });
+    expect(venue.provides.at(-1)!.ok).toBe(true);
   });
 });
 

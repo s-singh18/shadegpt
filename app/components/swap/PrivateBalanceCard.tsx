@@ -1,6 +1,7 @@
 "use client";
-// Your private balance on shade_pool. Deposits and withdrawals are public (amount and wallet); what
-// you hold afterwards, and every swap in between, is not. The balance shown here is decrypted in
+// Your private balance on shade_pool. Shielding and unshielding are public (amount and wallet); what
+// you hold afterwards, and every swap in between, is not. Shielded funds sit in the pool's custody,
+// 1:1 and apart from its reserve (the liquidity): they aren't lent out and earn nothing there. The balance shown here is decrypted in
 // this tab and checked against the commitment the chain stores, so it can't be faked by our server.
 import { LEDGER_ACCOUNT_BYTES, depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
@@ -13,9 +14,9 @@ import { Button, Card, ErrorNote, Loading, Pill, fmtUnits } from "../ui";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "./common";
 
 const input = "w-full min-w-0 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono";
-/** SOL left in the wallet for fees and computation rent after a Max deposit. */
+/** SOL left in the wallet for fees and computation rent after a Max shield. */
 const SOL_FEE_RESERVE = 0.02;
-/** Rent for a new ledger: 8 + 664 bytes. */
+/** Rent for a new ledger account (plus Solana's 128-byte account overhead). */
 const LEDGER_RENT_SOL = ((LEDGER_ACCOUNT_BYTES + 128) * 6960) / 1e9;
 
 function SideSelect({ value, onChange, label }: { value: Side; onChange: (s: Side) => void; label: string }) {
@@ -73,13 +74,13 @@ export function PrivateBalanceCard() {
       "deposit",
       async (offset) => {
         const ixs = await depositFromWalletIxs({ cfg, owner, pool: pool.address, custody: isBase ? s.custodyBase : s.custodyQuote, offset, isBase, amount });
-        // The first deposit also creates your ledger, under the key this tab derived.
+        // The first shield also creates your ledger, under the key this tab derived.
         if (ledger) return ixs;
         const l = await ledgerAddress(cfg.programId, pool.address, accountId);
         return [initLedgerIx({ programId: cfg.programId, owner: accountId, pool: pool.address, ledger: l, x25519: ledgerPublicKey(key) }), ...ixs];
       },
-      `Deposited ${fmtUnits(human(amount, depSide))} ${depSide}`,
-      "Depositing into your private balance…",
+      `Shielded ${fmtUnits(human(amount, depSide))} ${depSide}`,
+      "Shielding into your private balance…",
     ).then((ok) => ok && setDepText(""));
   };
 
@@ -90,8 +91,8 @@ export function PrivateBalanceCard() {
     void step(
       "withdraw",
       (offset) => withdrawToWalletIxs({ cfg, owner, pool: pool.address, offset, isBase, amount }),
-      `Withdrew ${fmtUnits(human(amount, wdSide))} ${wdSide}`,
-      "Withdrawing to your wallet…",
+      `Unshielded ${fmtUnits(human(amount, wdSide))} ${wdSide}`,
+      "Unshielding to your wallet…",
     ).then(async (ok) => {
       if (!ok) return;
       setWdText("");
@@ -136,6 +137,8 @@ export function PrivateBalanceCard() {
           </tbody>
         </table>
 
+        <p className="text-xs text-faint">Shielded funds stay yours 1:1 and are what you (and your agent) trade. They aren&apos;t pool liquidity and earn no fees.</p>
+
         {!key && (
           <p className="text-xs text-dim">
             Unlocking asks your wallet to sign one message. Your balance key is derived from it in this tab and is never sent anywhere; the same wallet always gets the same key.
@@ -147,25 +150,25 @@ export function PrivateBalanceCard() {
         {key && ready && (
           <>
             <div className="space-y-2 border-t border-dashed border-line pt-3">
-              <p className="text-xs text-faint">Deposit from your wallet{!ledger && ` (creates your private balance: about ${LEDGER_RENT_SOL.toFixed(4)} SOL of rent)`}</p>
+              <p className="text-xs text-faint">Shield from your wallet{!ledger && ` (creates your private balance: about ${LEDGER_RENT_SOL.toFixed(4)} SOL of rent)`}. The amount is public; what you do with it is not.</p>
               <div className="flex gap-2">
-                <SideSelect value={depSide} onChange={setDepSide} label="Deposit asset" />
-                <input aria-label="Deposit amount" inputMode="decimal" placeholder="0.0" className={input} value={depText} onChange={(e) => setDepText(e.target.value)} />
+                <SideSelect value={depSide} onChange={setDepSide} label="Shield asset" />
+                <input aria-label="Shield amount" inputMode="decimal" placeholder="0.0" className={input} value={depText} onChange={(e) => setDepText(e.target.value)} />
                 <Button variant="ghost" className="px-2 text-xs" onClick={() => setDepText(String(walletHas(depSide)))}>
                   Max
                 </Button>
               </div>
               <Button className="w-full" loading={busy === "deposit"} disabled={!!busy || pending || !depAmount || human(depAmount, depSide) > walletHas(depSide) + 1e-12} onClick={deposit}>
-                Deposit
+                Shield
               </Button>
             </div>
 
             {ledger?.funded && (
               <div className="space-y-2 border-t border-dashed border-line pt-3">
-                <p className="text-xs text-faint">Withdraw to your wallet</p>
+                <p className="text-xs text-faint">Unshield to your wallet (the amount is public)</p>
                 <div className="flex gap-2">
-                  <SideSelect value={wdSide} onChange={setWdSide} label="Withdraw asset" />
-                  <input aria-label="Withdraw amount" inputMode="decimal" placeholder="0.0" className={input} value={wdText} onChange={(e) => setWdText(e.target.value)} />
+                  <SideSelect value={wdSide} onChange={setWdSide} label="Unshield asset" />
+                  <input aria-label="Unshield amount" inputMode="decimal" placeholder="0.0" className={input} value={wdText} onChange={(e) => setWdText(e.target.value)} />
                   {balance && (
                     <Button variant="ghost" className="px-2 text-xs" onClick={() => setWdText(String(human(balance[wdSide], wdSide)))}>
                       Max
@@ -179,7 +182,7 @@ export function PrivateBalanceCard() {
                   disabled={!!busy || pending || !settled || !wdAmount || (!!balance && wdAmount > balance[wdSide])}
                   onClick={withdraw}
                 >
-                  Withdraw
+                  Unshield
                 </Button>
                 {!settled && <p className="text-xs text-faint">Waiting for the epoch of your last swap to settle (about a minute) before tokens can leave the pool.</p>}
                 {wdSide === "SOL" && <p className="text-xs text-faint">SOL arrives wrapped, then your wallet signs once more to unwrap it.</p>}

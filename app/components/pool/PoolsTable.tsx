@@ -1,0 +1,90 @@
+"use client";
+// /pool: every private pool, one row each, like Orca's pool list. Volume is shown as hidden on
+// purpose: each swap's size is encrypted, and only an epoch's net ever moves on chain.
+import Link from "next/link";
+import { SHADE_POOLS } from "@/lib/client/pools";
+import { SOLANA_CLUSTER } from "@/lib/client/solana";
+import { PreviewNote } from "../game";
+import { Card, Loading, Pill, fmtUnits, usd } from "../ui";
+import { human, usePrivateBalance } from "../swap/common";
+import { fmtPct, poolStats, positionValue } from "./stats";
+
+export function PoolsTable() {
+  const { pool, poolError, key, balance, shares } = usePrivateBalance();
+
+  if (!SHADE_POOLS.length) return <PreviewNote>Private pools aren&apos;t deployed on {SOLANA_CLUSTER}. They run on devnet today.</PreviewNote>;
+
+  return (
+    <>
+      <PreviewNote>
+        {SOLANA_CLUSTER} only: devnet SOL and USDC have no value. Providing to the reserve is open on devnet; on mainnet it waits for legal review. The pool program has had an
+        internal review, not an external audit.
+      </PreviewNote>
+      {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
+      <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5">
+        <table className="w-full min-w-[760px] font-mono text-sm" data-testid="pools-table">
+          <thead>
+            <tr className="text-left text-xs text-faint">
+              <th className="py-2 font-normal">Pool</th>
+              <th className="py-2 text-right font-normal">Price</th>
+              <th className="py-2 text-right font-normal">Reserve</th>
+              <th className="py-2 text-right font-normal">Shielded</th>
+              <th className="py-2 text-right font-normal">Share value</th>
+              <th className="py-2 text-right font-normal">APR (7d)</th>
+              <th className="py-2 text-right font-normal">Volume</th>
+              <th className="py-2 text-right font-normal">Your position</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SHADE_POOLS.map((p) => {
+              const st = pool ? poolStats(pool) : null;
+              const s = pool?.state ?? null;
+              const mine = pool && shares !== null ? positionValue(pool, shares) : null;
+              const custodyUsd = balance && st ? human(balance.SOL, "SOL") * st.price + human(balance.USDC, "USDC") : null;
+              return (
+                <tr key={p.pair} className="border-t border-line hover:bg-panel-2/60">
+                  <td className="py-3">
+                    <Link href={`/pool/${p.pair}`} className="flex items-center gap-2 font-semibold hover:text-accent">
+                      {p.base} / {p.quote}
+                      {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : <Pill tone="warn">not created</Pill>}
+                    </Link>
+                  </td>
+                  {!pool ? (
+                    <td colSpan={7} className="py-3">
+                      <Loading label="Reading the pool…" />
+                    </td>
+                  ) : (
+                    <>
+                      <td className="py-3 text-right">{st && st.price > 0 ? `$${fmtUnits(st.price)}` : "—"}</td>
+                      <td className="py-3 text-right">{s ? usd(st!.reserveUsd) : "—"}</td>
+                      <td className="py-3 text-right text-dim">{s ? usd(st!.custodyUsd) : "—"}</td>
+                      <td className="py-3 text-right">{st?.shareValue ? st.shareValue.toFixed(4) : "—"}</td>
+                      <td className="py-3 text-right">{fmtPct(st?.apr7d ?? null)}</td>
+                      <td className="py-3 text-right text-cyan">hidden</td>
+                      <td className="py-3 text-right text-xs">
+                        {!key ? (
+                          <span className="text-faint">locked</span>
+                        ) : custodyUsd === null || !mine ? (
+                          "—"
+                        ) : (
+                          <span>
+                            {usd(custodyUsd)} <span className="text-faint">custody</span> · {usd(mine.usd)} <span className="text-faint">reserve</span>
+                          </span>
+                        )}
+                      </td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="mt-3 text-xs text-faint">
+          Swaps fill at the Pyth price plus the fee, never along a curve. <span className="text-dim">Reserve</span> is the liquidity every swap trades against; it earns the fee and
+          moves with SOL&apos;s price. <span className="text-dim">Shielded</span> is users&apos; private balances (custody), held 1:1 and never lent out. Volume stays hidden: only
+          each epoch&apos;s net moves on chain.
+        </p>
+      </Card>
+    </>
+  );
+}

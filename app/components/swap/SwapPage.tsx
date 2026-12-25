@@ -67,11 +67,11 @@ function PoolFacts() {
   return (
     <Card title="The pool" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
-        <dt>Reserve (liquidity)</dt>
+        <dt>Pool reserve (earns the fee)</dt>
         <dd className="text-right">
           {fmtUnits(human(pool.reserves.base, "SOL"))} SOL · {fmtUnits(human(pool.reserves.quote, "USDC"))} USDC
         </dd>
-        <dt>Users&apos; deposits, total</dt>
+        <dt>Shielded by users (custody, 1:1)</dt>
         <dd className="text-right">
           {fmtUnits(human(pool.custody.base, "SOL"))} SOL · {fmtUnits(human(pool.custody.quote, "USDC"))} USDC
         </dd>
@@ -83,20 +83,44 @@ function PoolFacts() {
         </dd>
       </dl>
       <p className="mt-3 text-xs text-faint">
-        Swaps fill at the Pyth oracle price plus the fee, not along a curve, so a fill tells nobody anything about other orders in the epoch. The reserve is the{" "}
+        Swaps fill at the Pyth oracle price plus the fee, not along a curve, so a fill tells nobody anything about other orders in the epoch. Custody backs private
+        balances 1:1; the reserve is the{" "}
         <Link href="/pool" className="text-accent underline">
           pool&apos;s liquidity
         </Link>
-        .
+        , the other side of every swap, and the fee accrues to it.
       </p>
     </Card>
+  );
+}
+
+/** The three steps, so nobody mistakes shielding for providing liquidity. */
+const STEPS: [string, string, string][] = [
+  ["1 · Shield", "SOL or USDC moves from your wallet into the pool's custody, 1:1. The amount is public.", "public"],
+  ["2 · Swap privately", "Your private balance trades at the Pyth price plus the fee. Size and direction stay encrypted.", "hidden"],
+  ["3 · Unshield", "Back to your wallet once your last swap's epoch has settled (about a minute). The amount is public.", "public"],
+];
+
+function HowItWorks() {
+  return (
+    <ol className="mb-5 grid gap-3 sm:grid-cols-3" aria-label="How private swaps work">
+      {STEPS.map(([title, body, tone]) => (
+        <li key={title} className="rounded-md border border-line-bright/70 bg-panel/85 px-4 py-3">
+          <p className="flex items-center justify-between font-mono text-sm font-semibold">
+            {title}
+            <span className={tone === "hidden" ? "text-xs font-normal text-cyan" : "text-xs font-normal text-faint"}>{tone}</span>
+          </p>
+          <p className="mt-1 text-xs text-dim">{body}</p>
+        </li>
+      ))}
+    </ol>
   );
 }
 
 const PRIVACY = (
   <p className="rounded-sm border border-cyan/30 bg-cyan/5 px-3 py-2 font-mono text-xs text-cyan">
     <span className="font-semibold">PRIVACY ·</span> Hidden: your balance, and each swap&apos;s size and direction (encrypted in this tab, computed by the Arcium cluster). Public: that your wallet
-    has a private balance, every deposit and withdrawal amount, when you trade, and each epoch&apos;s net flow. If you are the only trader in an epoch, its net is your order.
+    has a private balance, every shield and unshield amount, when you trade, and each epoch&apos;s net flow. If you are the only trader in an epoch, its net is your order.
   </p>
 );
 
@@ -115,6 +139,7 @@ export function SwapPage() {
             {SOLANA_CLUSTER} only. Devnet SOL and USDC have no value, and the pool&apos;s liquidity is seeded by its LP wallet. The pool program has had an internal review, not an external audit.
           </PreviewNote>
           {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
+          <HowItWorks />
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="mx-auto w-full max-w-xl space-y-4">
               <SwapCard />

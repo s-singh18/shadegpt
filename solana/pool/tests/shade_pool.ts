@@ -1,5 +1,6 @@
 // shade_pool on Arcium (M1: SPL custody, settle moves real tokens, protocol liquidity, delegate
-// caps, escape hatch; M2: Pyth pricing). Plan: docs/handoff-confidential-swap-pool.md.
+// caps, escape hatch; M2: Pyth pricing; v2: users' shares of the reserve, moved in and out of custody
+// by encrypted `provide` orders netted with the swaps). Plan: docs/handoff-confidential-swap-pool.md.
 //
 // Localnet (ARCIUM_CLUSTER_OFFSET=0, the `localnet` feature build): the main pool is priced by the
 // set_price stub and the escape-hatch test stops the cluster's Docker nodes.
@@ -66,9 +67,9 @@ const SWEEP_ALL = process.env.POOL_SWEEP_ALL === "1";
 /** Devnet runs move 1/100 of the localnet amounts: the test mints its own tokens, but the pool stays small. */
 const D = LOCALNET ? 1n : 100n;
 const sc = (n: bigint) => n / D;
-/** The most MPC steps any one payer queues in a run (user a: 2 deposits, 5 swaps, 2 withdrawals,
- *  and up to 2 more to empty its ledger at the end), for its Arcium fees. */
-const MAX_STEPS_PER_USER = 12;
+/** The most MPC steps any one payer queues in a run (user a: 2 deposits, 5 swaps, 2 withdrawals, a
+ *  few liquidity moves, and up to 3 more to empty its ledger at the end), for its Arcium fees. */
+const MAX_STEPS_PER_USER = 16;
 /** Each computation's rent is claimed back as soon as it finalizes, so a payer holds only a few
  *  computation accounts at once (one, plus slack for a claim that has to wait for `giveBack`). */
 const COMPUTATIONS_HELD = 3;
@@ -78,7 +79,9 @@ const STEP_FEE_LAMPORTS = 20_000;
 /** The devnet pool's price limit. Production pools should use 5-15 s (README, pre-devnet audit). */
 const DEVNET_MAX_PRICE_AGE_SECS = 30;
 
-const CIRCUITS = ["deposit", "swap", "settle_epoch", "withdraw"] as const;
+const CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "settle_epoch_v2", "withdraw_v2"] as const;
+/** v2 pools live at new addresses (programs/shade_pool/src/lib.rs, POOL_SEED). */
+const POOL_SEED = "pool_v2";
 const BASE_DECIMALS = 9; // test "SOL"
 const QUOTE_DECIMALS = 6; // test "USDC"
 const BASE_SCALE = 1_000_000_000n; // 10^BASE_DECIMALS
@@ -108,6 +111,15 @@ const ask = () => (px * (10_000n + FEE_BPS) + 9_999n) / 10_000n; // rounds up
 const bid = () => (px * (10_000n - FEE_BPS)) / 10_000n; // rounds down
 const buyOut = (quoteIn: bigint) => (quoteIn * BASE_SCALE) / ask();
 const sellOut = (baseIn: bigint) => (baseIn * bid()) / BASE_SCALE;
+/** The reserve at the mid, in quote base units: what a share is a fraction of. */
+const reserveValue = (rb: bigint, rq: bigint) => rq + (rb * px) / BASE_SCALE;
+/** provide_v2's arithmetic, all rounding down: the base leg is valued at the bid going in and the
+ *  ask coming out. `T`/`RV` are the total shares and reserve value when the order was queued. */
+const sharesMinted = (isBase: boolean, n: bigint, T: bigint, RV: bigint) => ((isBase ? (n * bid()) / BASE_SCALE : n) * T) / RV;
+const sharesPaid = (isBase: boolean, sh: bigint, T: bigint, RV: bigint) => {
+  const v = (sh * RV) / T;
+  return isBase ? (v * BASE_SCALE) / ask() : v;
+};
 
 interface Party {
   kp: Keypair;
@@ -120,7 +132,7 @@ interface User extends Party {
   base: PublicKey; // the user's token accounts
   quote: PublicKey;
   /** What the user expects the ledger to hold, tracked by the test alongside the circuit. */
-  bal: { quote: bigint; base: bigint };
+  bal: { quote: bigint; base: bigint; shares: bigint };
 }
 
 const SIGNERS = ["a", "b", "c", "whale", "agent", "stranger", "other"] as const;
@@ -310,7 +322,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await fundPayer(p.kp, !existing);
     const baseAcc = await tokenAccount(baseMint, p.kp, base);
     const quoteAcc = await tokenAccount(quoteMint, p.kp, quote);
-    const u: User = { ...p, ledger, base: baseAcc, quote: quoteAcc, bal: { quote: 0n, base: 0n } };
+    const u: User = { ...p, ledger, base: baseAcc, quote: quoteAcc, bal: { quote: 0n, base: 0n, shares: 0n } };
     if (!existing) {
       await program.methods.initLedger(Array.from(p.pk)).accounts({ owner: p.kp.publicKey, pool }).signers([p.kp]).rpc({ commitment: "confirmed" });
       return u;
@@ -331,10 +343,10 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     }
     if (existing.funded) {
       const o = await opening(u);
-      expect(o.commitment.equals(commitment(o.quote, o.base, o.salt)), `${name}'s opening matches its commitment`).to.equal(true);
-      u.bal = { quote: o.quote, base: o.base };
+      expect(o.commitment.equals(commitment(o.quote, o.base, o.shares, o.salt)), `${name}'s opening matches its commitment`).to.equal(true);
+      u.bal = { quote: o.quote, base: o.base, shares: o.shares };
     }
-    console.log(`  reusing ${name}'s ledger: ${u.bal.quote} quote, ${u.bal.base} base`);
+    console.log(`  reusing ${name}'s ledger: ${u.bal.quote} quote, ${u.bal.base} base, ${u.bal.shares} shares`);
     return u;
   }
 
@@ -346,26 +358,28 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     nonce.writeBigUInt64LE(n & ((1n << 64n) - 1n), 0);
     nonce.writeBigUInt64LE(n >> 64n, 8);
     const cts = (as === "owner" ? l.opening : l.agentOpening).map((c: number[]) => Uint8Array.from(c));
-    const [quote, base, salt, ok] = (cipher ?? u.cipher).decrypt(cts, nonce);
-    return { quote, base, salt, ok: ok === 1n, commitment: Buffer.from(l.commitment), ledger: l };
+    const [quote, base, shares, salt, ok] = (cipher ?? u.cipher).decrypt(cts, nonce);
+    return { quote, base, shares, salt, ok: ok === 1n, commitment: Buffer.from(l.commitment), ledger: l };
   }
 
-  function commitment(quote: bigint, base: bigint, salt: bigint): Buffer {
-    const msg = Buffer.alloc(32);
+  /** SHA3-256(quote ‖ base ‖ shares ‖ salt), the 40 bytes the circuits and the program hash. */
+  function commitment(quote: bigint, base: bigint, shares: bigint, salt: bigint): Buffer {
+    const msg = Buffer.alloc(40);
     msg.writeBigUInt64LE(quote, 0);
     msg.writeBigUInt64LE(base, 8);
-    msg.writeBigUInt64LE(salt & ((1n << 64n) - 1n), 16);
-    msg.writeBigUInt64LE(salt >> 64n, 24);
+    msg.writeBigUInt64LE(shares, 16);
+    msg.writeBigUInt64LE(salt & ((1n << 64n) - 1n), 24);
+    msg.writeBigUInt64LE(salt >> 64n, 32);
     return Buffer.from(sha3_256(msg));
   }
 
   /** Both copies of the opening agree with what the test tracked, and the commitment opens. */
   async function expectBalances(u: User, ok = true, agentCipher?: RescueCipher) {
     const o = await opening(u);
-    expect([o.quote, o.base, o.ok]).to.deep.equal([u.bal.quote, u.bal.base, ok]);
-    expect(o.commitment.equals(commitment(o.quote, o.base, o.salt))).to.equal(true);
+    expect([o.quote, o.base, o.shares, o.ok]).to.deep.equal([u.bal.quote, u.bal.base, u.bal.shares, ok]);
+    expect(o.commitment.equals(commitment(o.quote, o.base, o.shares, o.salt))).to.equal(true);
     const a = await opening(u, "agent", agentCipher);
-    expect([a.quote, a.base, a.salt, a.ok]).to.deep.equal([o.quote, o.base, o.salt, o.ok]);
+    expect([a.quote, a.base, a.shares, a.salt, a.ok]).to.deep.equal([o.quote, o.base, o.shares, o.salt, o.ok]);
     return o;
   }
 
@@ -373,7 +387,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     mpcStep(`deposit ${isBase ? "base" : "quote"}`, u.kp, (offset) =>
       program.methods
         .deposit(offset, isBase, new anchor.BN(n.toString()))
-        .accountsPartial({ payer: u.kp.publicKey, pool, ledger: u.ledger, source: isBase ? u.base : u.quote, custody: isBase ? custodyBase : custodyQuote, ...arciumAccounts("deposit", offset) })
+        .accountsPartial({ payer: u.kp.publicKey, pool, ledger: u.ledger, source: isBase ? u.base : u.quote, custody: isBase ? custodyBase : custodyQuote, ...arciumAccounts("deposit_v2", offset) })
         .signers([u.kp])
         .rpc({ skipPreflight: true, commitment: "confirmed" }),
     ).then(() => {
@@ -391,7 +405,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const cts = signer.cipher.encrypt([buyBase ? 1n : 0n, n], nonce);
     return program.methods
       .swap(offset, Array.from(signer.pk), new anchor.BN(deserializeLE(nonce).toString()), cts.map((c) => Array.from(c)))
-      .accountsPartial({ payer: signer.kp.publicKey, pool, ledger: u.ledger, reserveBase, reserveQuote, ...arciumAccounts("swap", offset) })
+      .accountsPartial({ payer: signer.kp.publicKey, pool, ledger: u.ledger, reserveBase, reserveQuote, ...arciumAccounts("swap_v2", offset) })
       .signers([signer.kp])
       .rpc({ skipPreflight, commitment: "confirmed" });
   };
@@ -408,22 +422,51 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     }
   };
 
+  /** Queue an encrypted liquidity order: `add` moves `n` of one asset from custody into the reserve
+   *  for shares; otherwise `n` shares go back to custody as that asset. */
+  const queueProvide = async (u: User, add: boolean, isBase: boolean, n: bigint, offset: anchor.BN, signer: Party = u, skipPreflight = true, refresh = true) => {
+    if (refresh) await freshPrice();
+    const nonce = randomBytes(16);
+    const cts = signer.cipher.encrypt([add ? 1n : 0n, isBase ? 1n : 0n, n], nonce);
+    return program.methods
+      .provide(offset, Array.from(signer.pk), new anchor.BN(deserializeLE(nonce).toString()), cts.map((c) => Array.from(c)))
+      .accountsPartial({ payer: signer.kp.publicKey, pool, ledger: u.ledger, reserveBase, reserveQuote, ...arciumAccounts("provide_v2", offset) })
+      .signers([signer.kp])
+      .rpc({ skipPreflight, commitment: "confirmed" });
+  };
+  const provide = (u: User, add: boolean, isBase: boolean, n: bigint, signer: Party = u, label?: string) =>
+    mpcStep(label ?? `provide (${add ? "add" : "remove"} ${isBase ? "base" : "quote"})`, signer.kp, (o) => queueProvide(u, add, isBase, n, o, signer));
+  /** The reserve's total shares and value right now: what an order queued now is priced against. */
+  const shareTerms = async () => {
+    const t = await poolTokens();
+    const p = await program.account.pool.fetch(pool, "confirmed");
+    return { T: BigInt(p.totalShares.toString()), RV: reserveValue(t.reserveBase, t.reserveQuote), protocol: BigInt(p.protocolShares.toString()) };
+  };
+
   const queueWithdraw = (u: User, isBase: boolean, n: bigint, offset: anchor.BN, destination?: PublicKey, skipPreflight = true) =>
     program.methods
       .withdraw(offset, isBase, new anchor.BN(n.toString()))
-      .accountsPartial({ payer: u.kp.publicKey, pool, ledger: u.ledger, destination: destination ?? (isBase ? u.base : u.quote), ...arciumAccounts("withdraw", offset) })
+      .accountsPartial({ payer: u.kp.publicKey, pool, ledger: u.ledger, destination: destination ?? (isBase ? u.base : u.quote), ...arciumAccounts("withdraw_v2", offset) })
       .signers([u.kp])
       .rpc({ skipPreflight, commitment: "confirmed" });
 
   const queueSettle = (offset: anchor.BN, skipPreflight = true) =>
     program.methods
       .settleEpoch(offset)
-      .accountsPartial({ payer: lp.publicKey, pool, ...arciumAccounts("settle_epoch", offset) })
+      .accountsPartial({ payer: lp.publicKey, pool, ...arciumAccounts("settle_epoch_v2", offset) })
       .signers([lp])
       .rpc({ skipPreflight, commitment: "confirmed" });
 
   /** Wait out the epoch, settle, and return the revealed net. */
-  async function settle(): Promise<{ quoteNetIn: boolean; quoteAmount: anchor.BN; baseNetIn: boolean; baseAmount: anchor.BN }> {
+  async function settle(): Promise<{
+    quoteNetIn: boolean;
+    quoteAmount: anchor.BN;
+    baseNetIn: boolean;
+    baseAmount: anchor.BN;
+    sharesNetMinted: boolean;
+    sharesAmount: anchor.BN;
+    shareValueE9: anchor.BN;
+  }> {
     // With swaps still in flight a due settle only closes the epoch and queues
     // nothing, so wait for every swap callback first.
     while ((await program.account.pool.fetch(pool, "confirmed")).swapsPending > 0) await sleep(400);
@@ -434,11 +477,14 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     return settled;
   }
 
-  const liquidity = (add: boolean, isBase: boolean, n: bigint) =>
-    (add ? program.methods.seedLiquidity(isBase, new anchor.BN(n.toString())) : program.methods.removeLiquidity(isBase, new anchor.BN(n.toString())))
-      .accounts({ lpAuthority: lp.publicKey, pool, reserve: isBase ? reserveBase : reserveQuote, lpToken: isBase ? lpBase : lpQuote })
+  /** Protocol liquidity: both reserve accounts go in, because the value per share depends on both. */
+  const liquidity = async (add: boolean, isBase: boolean, n: bigint) => {
+    await freshPrice();
+    return (add ? program.methods.seedLiquidity(isBase, new anchor.BN(n.toString())) : program.methods.removeLiquidity(isBase, new anchor.BN(n.toString())))
+      .accountsPartial({ lpAuthority: lp.publicKey, pool, reserveBase, reserveQuote, lpToken: isBase ? lpBase : lpQuote })
       .signers([lp])
       .rpc({ commitment: "confirmed" });
+  };
 
   /** Devnet: fetch the latest signed SOL/USD update from Hermes and post it into the shard-0 push
    *  account (`PYTH_SOL_USD_ACCOUNT`) through Pyth's push oracle, signed and paid by the provider
@@ -493,7 +539,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     mxePublicKey = await getMXEPublicKeyWithRetry(provider, program.programId, LOCALNET ? 40 : 300, LOCALNET ? 500 : 1000);
     baseMint = await testMint("base", BASE_DECIMALS);
     quoteMint = await testMint("quote", QUOTE_DECIMALS);
-    [pool] = PublicKey.findProgramAddressSync([Buffer.from("pool"), baseMint.toBuffer(), quoteMint.toBuffer()], program.programId);
+    [pool] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), baseMint.toBuffer(), quoteMint.toBuffer()], program.programId);
     const pda = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool.toBuffer(), mint.toBuffer()], program.programId)[0];
     [custodyBase, custodyQuote, reserveBase, reserveQuote] = [pda("custody", baseMint), pda("custody", quoteMint), pda("reserve", baseMint), pda("reserve", quoteMint)];
 
@@ -533,19 +579,8 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // or reserve: everything below is checked against these.
     const start = await poolTokens();
 
-    // The LP (the user, on devnet) seeds both sides of the reserve: 10 base and 3,000 quote on
-    // localnet, 0.1 and 30 on devnet.
-    lpBase = await tokenAccount(baseMint, lp, sc(100n * BASE_SCALE));
-    lpQuote = await tokenAccount(quoteMint, lp, sc(100_000_000_000n));
-    await liquidity(true, true, sc(10n * BASE_SCALE));
-    await liquidity(true, false, sc(3_000_000_000n));
-    // A stranger can't touch the reserve.
-    const stranger = party("stranger").kp;
-    await fundFees(stranger);
-    await expectFail(
-      () => program.methods.removeLiquidity(false, new anchor.BN(1)).accounts({ lpAuthority: stranger.publicKey, pool, reserve: reserveQuote, lpToken: lpQuote }).signers([stranger]).rpc(),
-      "NotAuthorized",
-    );
+    // Price the pool first: protocol shares are minted at the reserve's value, and base is valued
+    // at the price.
     if (LOCALNET) {
       // set_price exists only in the localnet build, so it isn't in a devnet build's IDL.
       await (program.methods as any).setPrice(new anchor.BN(PRICE.toString()), 0).accounts({ priceAuthority: lp.publicKey, pool }).signers([lp]).rpc({ commitment: "confirmed" });
@@ -553,6 +588,33 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       await freshPrice();
       console.log(`  devnet pool priced from Pyth: ${px} quote units per base`);
     }
+
+    // The LP (the user, on devnet) seeds both sides of the reserve: 10 base and 3,000 quote on
+    // localnet, 0.1 and 30 on devnet, and is credited protocol shares at the value per share.
+    lpBase = await tokenAccount(baseMint, lp, sc(100n * BASE_SCALE));
+    lpQuote = await tokenAccount(quoteMint, lp, sc(100_000_000_000n));
+    const before = await shareTerms();
+    await liquidity(true, true, sc(10n * BASE_SCALE));
+    const mid = await shareTerms();
+    await liquidity(true, false, sc(3_000_000_000n));
+    const seededTerms = await shareTerms();
+    const seedBase = (sc(10n * BASE_SCALE) * px) / BASE_SCALE;
+    const expectBase = before.T === 0n || before.RV === 0n ? seedBase : (seedBase * before.T) / before.RV;
+    const expectQuote = mid.T === 0n || mid.RV === 0n ? sc(3_000_000_000n) : (sc(3_000_000_000n) * mid.T) / mid.RV;
+    expect(seededTerms.T - before.T, "protocol shares minted at the value per share").to.equal(expectBase + expectQuote);
+    expect(seededTerms.protocol - before.protocol).to.equal(expectBase + expectQuote);
+    // A stranger can't touch the reserve.
+    const stranger = party("stranger").kp;
+    await fundFees(stranger);
+    await expectFail(
+      () =>
+        program.methods
+          .removeLiquidity(false, new anchor.BN(1))
+          .accountsPartial({ lpAuthority: stranger.publicKey, pool, reserveBase, reserveQuote, lpToken: lpQuote })
+          .signers([stranger])
+          .rpc(),
+      "NotAuthorized",
+    );
 
     if (!reused?.flowSeeded) {
       await mpcStep("settle_epoch (seed)", lp, queueSettle); // makes the first encrypted zero inside MPC
@@ -672,6 +734,91 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     for (const u of [a, c]) await expectBalances(u);
   });
 
+  it("liquidity moves: custody into the reserve for shares, netted with a swap; only the net moves and the fee raises the value per share", async () => {
+    const [a, b, c] = users;
+    await freshPrice(); // one price for the whole batch
+    const before = await poolTokens();
+    const { T, RV } = await shareTerms();
+    const valueBefore = BigInt((await program.account.pool.fetch(pool, "confirmed")).shareValueE9.toString());
+    const qAdd = sc(400_000_000n); // b: 400 quote into the reserve
+    const xAdd = sc(2n * BASE_SCALE); // c: 2 base into the reserve
+    const qs = sc(100_000_000n); // a: an ordinary swap in the same epoch
+    const offsets = [0, 1, 2].map(() => new anchor.BN(randomBytes(8), "hex"));
+    [b, c, a].forEach((u, i) => track(offsets[i], u.kp));
+    const sigs = await Promise.all([
+      queueProvide(b, true, false, qAdd, offsets[0], b, true, false),
+      queueProvide(c, true, true, xAdd, offsets[1], c, true, false),
+      queueSwap(a, true, qs, offsets[2], a, true, false),
+    ]);
+    await Promise.all(offsets.map((o) => awaitComputationFinalization(provider, o, program.programId, "confirmed")));
+    for (const o of offsets) await claimRent(o);
+    const mintedB = sharesMinted(false, qAdd, T, RV);
+    const mintedC = sharesMinted(true, xAdd, T, RV);
+    expect(mintedB > 0n && mintedC > 0n).to.equal(true);
+    b.bal.quote -= qAdd;
+    b.bal.shares += mintedB;
+    c.bal.base -= xAdd;
+    c.bal.shares += mintedC;
+    filled(a, true, qs);
+    for (const u of [a, b, c]) await expectBalances(u);
+
+    // Before settle: no token moved, and no amount appears in any order or ledger.
+    expect(await poolTokens()).to.deep.equal(before);
+    const leaks = [le64(qAdd), le64(xAdd), le64(mintedB), le64(mintedC), le64(qs)];
+    for (const sig of sigs) {
+      const raw = await rawTx(sig);
+      for (const needle of leaks) expect(raw.includes(needle), `order bytes in ${sig}`).to.equal(false);
+    }
+    for (const u of [a, b, c]) {
+      const data = (await conn.getAccountInfo(u.ledger, "confirmed"))!.data;
+      for (const needle of leaks) expect(data.includes(needle), "order bytes in a ledger").to.equal(false);
+    }
+    // Unshielding waits for the liquidity move's epoch too.
+    await expectFail(() => queueWithdraw(b, false, 1n, new anchor.BN(randomBytes(8), "hex"), undefined, false), "Unsettled");
+
+    const e = await settle();
+    const baseIn = xAdd;
+    const baseOut = buyOut(qs);
+    expect([e.quoteNetIn, e.quoteAmount.toString()]).to.deep.equal([true, (qAdd + qs).toString()]);
+    expect([e.baseNetIn, e.baseAmount.toString()]).to.deep.equal([baseIn >= baseOut, (baseIn >= baseOut ? baseIn - baseOut : baseOut - baseIn).toString()]);
+    expect([e.sharesNetMinted, e.sharesAmount.toString()]).to.deep.equal([true, (mintedB + mintedC).toString()]);
+    const after = await poolTokens();
+    expect(after).to.deep.equal({
+      custodyQuote: before.custodyQuote - qAdd - qs,
+      reserveQuote: before.reserveQuote + qAdd + qs,
+      custodyBase: before.custodyBase - baseIn + baseOut,
+      reserveBase: before.reserveBase + baseIn - baseOut,
+    });
+    const settled = await shareTerms();
+    expect(settled.T).to.equal(T + mintedB + mintedC);
+    // Every rounding and the swap fee went the pool's way, so a share is worth more than before.
+    // (On devnet the price moves between refreshes and moves the value with it.)
+    if (LOCALNET) expect(BigInt(e.shareValueE9.toString()) > valueBefore, `share value ${e.shareValueE9} > ${valueBefore}`).to.equal(true);
+    console.log(`  shares: b ${mintedB}, c ${mintedC}; value per share ${valueBefore} → ${e.shareValueE9} (e9)`);
+
+    // The protocol can never take users' shares out with its own: asking for more than its shares
+    // are worth is refused.
+    const protocolValue = (settled.protocol * settled.RV) / settled.T;
+    await expectFail(() => liquidity(false, false, protocolValue + sc(100_000_000n)), "NotEnoughShares");
+
+    // Shares back to custody: b takes half its shares out as base. c asks to burn more shares than
+    // it holds: refused inside the circuit, visible only in the openings.
+    const half = b.bal.shares / 2n;
+    const terms = await shareTerms();
+    const paid = sharesPaid(true, half, terms.T, terms.RV);
+    await provide(b, false, true, half);
+    b.bal.shares -= half;
+    b.bal.base += paid;
+    await expectBalances(b);
+    await provide(c, false, false, c.bal.shares + 1n, c, "provide (refused: shares)");
+    await expectBalances(c, false);
+    const tokens = await poolTokens();
+    const e2 = await settle();
+    expect([e2.baseNetIn, e2.baseAmount.toString(), e2.sharesNetMinted, e2.sharesAmount.toString()]).to.deep.equal([false, paid.toString(), false, half.toString()]);
+    expect(await poolTokens()).to.deep.equal({ ...tokens, custodyBase: tokens.custodyBase + paid, reserveBase: tokens.reserveBase - paid });
+    expect((await shareTerms()).T).to.equal(terms.T - half);
+  });
+
   it("a swap the balance can't cover changes nothing and says so only in the openings", async () => {
     const [a] = users;
     await swap(a, true, 999_000_000_000n, a, "swap (refused: balance)");
@@ -730,7 +877,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const today = Math.floor((await conn.getBlockTime(await conn.getSlot("confirmed")))! / 86_400);
     const usedToday = l.day.toNumber() === today ? l.tradesToday : 0;
     await program.methods
-      .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(sc(200_000_000n).toString()), new anchor.BN(sc(BASE_SCALE).toString()), usedToday + 3)
+      .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(sc(200_000_000n).toString()), new anchor.BN(sc(BASE_SCALE).toString()), usedToday + 3, false)
       .accounts({ owner: a.kp.publicKey, ledger: a.ledger })
       .signers([a.kp])
       .rpc({ commitment: "confirmed" });
@@ -745,6 +892,22 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await swap(a, false, sc(1_000_000n), agent, "swap (delegate)");
     filled(a, false, sc(1_000_000n));
     await expectFail(() => queueSwap(a, false, sc(1_000_000n), new anchor.BN(randomBytes(8), "hex"), agent, false), "DailyLimit");
+    // Moving liquidity needs the owner's say-so, separately from swapping.
+    await expectFail(() => queueProvide(a, true, false, 1n, new anchor.BN(randomBytes(8), "hex"), agent, false), "ProvideNotAllowed");
+    // With it (and room for two more orders today), the agent moves a's custody into the reserve.
+    await program.methods
+      .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(sc(200_000_000n).toString()), new anchor.BN(sc(BASE_SCALE).toString()), usedToday + 5, true)
+      .accounts({ owner: a.kp.publicKey, ledger: a.ledger })
+      .signers([a.kp])
+      .rpc({ commitment: "confirmed" });
+    {
+      await freshPrice();
+      const { T, RV } = await shareTerms();
+      await provide(a, true, false, sc(10_000_000n), agent, "provide (delegate)");
+      a.bal.quote -= sc(10_000_000n);
+      a.bal.shares += sharesMinted(false, sc(10_000_000n), T, RV);
+      await expectBalances(a, true, agent.cipher);
+    }
     // An order encrypted to the owner's key but signed by the agent is refused.
     await freshPrice();
     await expectFail(
@@ -754,7 +917,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
         const offset = new anchor.BN(randomBytes(8), "hex");
         return program.methods
           .swap(offset, Array.from(a.pk), new anchor.BN(deserializeLE(nonce).toString()), cts.map((c) => Array.from(c)))
-          .accountsPartial({ payer: agent.kp.publicKey, pool, ledger: a.ledger, reserveBase, reserveQuote, ...arciumAccounts("swap", offset) })
+          .accountsPartial({ payer: agent.kp.publicKey, pool, ledger: a.ledger, reserveBase, reserveQuote, ...arciumAccounts("swap_v2", offset) })
           .signers([agent.kp])
           .rpc();
       },
@@ -770,7 +933,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       () =>
         program.methods
           .withdraw(offset, false, new anchor.BN(1))
-          .accountsPartial({ payer: agent.kp.publicKey, pool, ledger: a.ledger, destination: a.quote, ...arciumAccounts("withdraw", offset) })
+          .accountsPartial({ payer: agent.kp.publicKey, pool, ledger: a.ledger, destination: a.quote, ...arciumAccounts("withdraw_v2", offset) })
           .signers([agent.kp])
           .rpc(),
       "Error",
@@ -799,27 +962,44 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await expectFail(() => queueWithdraw(a, false, 1n, new anchor.BN(randomBytes(8), "hex"), other, false), "WrongAccount");
   });
 
-  // Devnet and persistent localnet: the fresh-localnet escape-hatch test below already ends with
-  // the LP taking the reserve back, and it would leave a reused pool in exit mode for good.
-  (LOCALNET && !PERSIST ? it.skip : it)("the LP takes its liquidity back once the epoch is settled", async () => {
-    const reserve = await poolTokens();
-    await liquidity(false, false, reserve.reserveQuote);
-    await liquidity(false, true, reserve.reserveBase);
-    expect(await poolTokens()).to.include({ reserveQuote: 0n, reserveBase: 0n });
-  });
-
   // Persistent fixtures only: empty every ledger, so the next run starts near zero and custody
-  // doesn't build up.
-  (PERSIST ? it : it.skip)("each user takes back what's left in its ledger, and custody ends empty", async () => {
+  // doesn't build up. Shares go back to custody first (one epoch each, so no two payouts compete for
+  // the same reserve), then custody comes out.
+  (PERSIST ? it : it.skip)("each user takes its shares back to custody, then everything out, and custody ends empty", async () => {
     for (const u of users) {
       const o = await opening(u);
-      expect([o.quote, o.base]).to.deep.equal([u.bal.quote, u.bal.base]);
+      expect([o.quote, o.base, o.shares]).to.deep.equal([u.bal.quote, u.bal.base, u.bal.shares]);
+      if (o.shares === 0n) continue;
+      const { T, RV } = await shareTerms();
+      const asBase = sharesPaid(false, o.shares, T, RV) > (await poolTokens()).reserveQuote;
+      const paid = sharesPaid(asBase, o.shares, T, RV);
+      await provide(u, false, asBase, o.shares, u, "provide (end of run)");
+      u.bal.shares = 0n;
+      if (asBase) u.bal.base += paid;
+      else u.bal.quote += paid;
+      await expectBalances(u, true, u === users[0] ? agent.cipher : undefined);
+      await settle();
+    }
+    for (const u of users) {
+      const o = await opening(u);
       if (o.quote > 0n) await mpcStep("withdraw (end of run)", u.kp, (off) => queueWithdraw(u, false, o.quote, off));
       if (o.base > 0n) await mpcStep("withdraw (end of run)", u.kp, (off) => queueWithdraw(u, true, o.base, off));
-      u.bal = { quote: 0n, base: 0n };
+      u.bal = { quote: 0n, base: 0n, shares: 0n };
       if (o.quote > 0n || o.base > 0n) await expectBalances(u, true, u === users[0] ? agent.cipher : undefined);
     }
     expect(await poolTokens(), "custody holds exactly the users' balances, which are now zero").to.include({ custodyQuote: 0n, custodyBase: 0n });
+  });
+
+  // Devnet and persistent localnet: the fresh-localnet escape-hatch test below already ends with
+  // the LP taking its share of the reserve back, and it would leave a reused pool in exit mode for
+  // good. Users have taken their shares out above, so the protocol owns every share left.
+  (LOCALNET && !PERSIST ? it.skip : it)("the LP takes its liquidity back once the epoch is settled", async () => {
+    const terms = await shareTerms();
+    expect(terms.protocol, "the protocol holds every share left").to.equal(terms.T);
+    // Base first: its value rounds up when burning, which the quote that follows absorbs exactly.
+    await liquidity(false, true, (await poolTokens()).reserveBase);
+    await liquidity(false, false, (await poolTokens()).reserveQuote);
+    expect(await poolTokens()).to.include({ reserveQuote: 0n, reserveBase: 0n });
   });
 
   // Fresh localnet only: it stops the cluster's Docker nodes, and leaves the pool in exit mode.
@@ -844,16 +1024,18 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     let paidBase = 0n;
     for (const u of users) {
       const o = await opening(u);
-      expect([o.quote, o.base]).to.deep.equal([u.bal.quote, u.bal.base]); // b's pending withdrawal never ran
+      expect([o.quote, o.base, o.shares]).to.deep.equal([u.bal.quote, u.bal.base, u.bal.shares]); // b's pending withdrawal never ran
       if (u === a) {
-        await expectFail(() => exitWithdraw(u, o.quote + 1n, o.base, o.salt), "BadOpening");
+        await expectFail(() => exitWithdraw(u, o.quote + 1n, o.base, o.shares, o.salt), "BadOpening");
+        await expectFail(() => exitWithdraw(u, o.quote, o.base, o.shares + 1n, o.salt), "BadOpening");
       }
       const [q0, s0] = [await amount(u.quote), await amount(u.base)];
-      await exitWithdraw(u, o.quote, o.base, o.salt);
+      await exitWithdraw(u, o.quote, o.base, o.shares, o.salt);
       expect([(await amount(u.quote)) - q0, (await amount(u.base)) - s0]).to.deep.equal([o.quote, o.base]);
+      expect(BigInt((await program.account.ledger.fetch(u.ledger, "confirmed")).exitShares.toString()), "shares recorded for later").to.equal(o.shares);
       paidQuote += o.quote;
       paidBase += o.base;
-      await expectFail(() => exitWithdraw(u, o.quote, o.base, o.salt), "AlreadyExited");
+      await expectFail(() => exitWithdraw(u, o.quote, o.base, o.shares, o.salt), "AlreadyExited");
     }
     const tokensAfter = await poolTokens();
     expect(tokensBefore.custodyQuote + tokensBefore.reserveQuote - (tokensAfter.custodyQuote + tokensAfter.reserveQuote)).to.equal(paidQuote);
@@ -861,11 +1043,34 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     expect(tokensAfter.reserveQuote < tokensBefore.reserveQuote, "the unsettled epoch's quote came from the reserve").to.equal(true);
     console.log(`  after all exits: custody quote ${tokensAfter.custodyQuote}, base ${tokensAfter.custodyBase}; reserve quote ${tokensAfter.reserveQuote}, base ${tokensAfter.reserveBase}`);
 
-    // The LP waits out the owners' exit window, then takes the reserve back.
+    // Shares wait out the owners' exit window, the protocol's included.
+    const holder = users.find((u) => u.bal.shares > 0n)!;
+    expect(holder, "some user holds shares").to.not.equal(undefined);
     await expectFail(() => liquidity(false, false, 1n), "LpExitTooEarly");
+    await expectFail(() => exitRedeem(holder, false), "LpExitTooEarly");
     await waitSlots(LP_EXIT_DELAY_SLOTS + 1);
-    await liquidity(false, false, tokensAfter.reserveQuote);
-    await liquidity(false, true, tokensAfter.reserveBase);
+
+    // Then every share is redeemed at one frozen value per share, from the reserve only: custody,
+    // which backs the custody claims, is never touched.
+    const price = BigInt((await program.account.pool.fetch(pool, "confirmed")).exitPrice.toString());
+    for (const u of users) {
+      if (u.bal.shares === 0n) continue;
+      const custody = await poolTokens();
+      const [q0, s0] = [await amount(u.quote), await amount(u.base)];
+      await exitRedeem(u, false);
+      const after = await poolTokens();
+      const got = { quote: (await amount(u.quote)) - q0, base: (await amount(u.base)) - s0 };
+      expect(got.quote + (got.base * price) / BASE_SCALE > 0n, "a redemption pays something").to.equal(true);
+      expect([after.custodyQuote, after.custodyBase], "custody untouched").to.deep.equal([custody.custodyQuote, custody.custodyBase]);
+      expect([custody.reserveQuote - after.reserveQuote, custody.reserveBase - after.reserveBase]).to.deep.equal([got.quote, got.base]);
+      await expectFail(() => exitRedeem(u, false), "NothingToRedeem");
+    }
+    // The protocol redeems its own shares the same way, and never more than they are worth.
+    const p = await program.account.pool.fetch(pool, "confirmed");
+    const worth = (BigInt(p.protocolShares.toString()) * BigInt(p.exitReserveValue.toString())) / BigInt(p.exitTotalShares.toString());
+    await expectFail(() => liquidity(false, false, worth + 1_000_000n), "NotEnoughShares");
+    const take = worth - 1n < (await poolTokens()).reserveQuote ? worth - 1n : (await poolTokens()).reserveQuote;
+    await liquidity(false, false, take);
 
     // The cluster comes back and finishes b's stale withdrawal: it must change nothing.
     const bLedger = JSON.stringify(await program.account.ledger.fetch(b.ledger, "confirmed"));
@@ -883,7 +1088,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // persisting.
     const b2 = await testMint("base2", BASE_DECIMALS);
     const q2 = await testMint("quote2", QUOTE_DECIMALS);
-    const [pool2] = PublicKey.findProgramAddressSync([Buffer.from("pool"), b2.toBuffer(), q2.toBuffer()], program.programId);
+    const [pool2] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b2.toBuffer(), q2.toBuffer()], program.programId);
     const pda2 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool2.toBuffer(), mint.toBuffer()], program.programId)[0];
     const [rb2, rq2] = [pda2("reserve", b2), pda2("reserve", q2)];
 
@@ -968,7 +1173,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // The feed is pinned: a pool expecting a different feed refuses this very same account.
     const b3 = await createMint(conn, lp, lp.publicKey, null, BASE_DECIMALS, undefined, { commitment: "confirmed" });
     const q3 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
-    const [pool3] = PublicKey.findProgramAddressSync([Buffer.from("pool"), b3.toBuffer(), q3.toBuffer()], program.programId);
+    const [pool3] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b3.toBuffer(), q3.toBuffer()], program.programId);
     const pda3 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool3.toBuffer(), mint.toBuffer()], program.programId)[0];
     const otherFeed = Buffer.from(PYTH_SOL_USD_FEED);
     otherFeed[0] ^= 0xff;
@@ -982,7 +1187,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // A confidence ceiling of zero refuses a real feed rather than quoting against it.
     const b4 = await createMint(conn, lp, lp.publicKey, null, BASE_DECIMALS, undefined, { commitment: "confirmed" });
     const q4 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
-    const [pool4] = PublicKey.findProgramAddressSync([Buffer.from("pool"), b4.toBuffer(), q4.toBuffer()], program.programId);
+    const [pool4] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b4.toBuffer(), q4.toBuffer()], program.programId);
     const pda4 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool4.toBuffer(), mint.toBuffer()], program.programId)[0];
     await program.methods
       .initPool(params(PYTH_SOL_USD_FEED, 0))
@@ -995,7 +1200,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // publish_time is fixed in the past, so a 60 s limit refuses it however recently it was loaded.
     const b5 = await createMint(conn, lp, lp.publicKey, null, BASE_DECIMALS, undefined, { commitment: "confirmed" });
     const q5 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
-    const [pool5] = PublicKey.findProgramAddressSync([Buffer.from("pool"), b5.toBuffer(), q5.toBuffer()], program.programId);
+    const [pool5] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b5.toBuffer(), q5.toBuffer()], program.programId);
     const pda5 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool5.toBuffer(), mint.toBuffer()], program.programId)[0];
     await program.methods
       .initPool(params(PYTH_SOL_USD_FEED, 100, 60))
@@ -1013,9 +1218,17 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
 
   // ---- helpers ---------------------------------------------------------------------------------
 
-  function exitWithdraw(u: User, quote: bigint, base: bigint, salt: bigint) {
+  function exitWithdraw(u: User, quote: bigint, base: bigint, shares: bigint, salt: bigint) {
     return program.methods
-      .exitWithdraw(new anchor.BN(quote.toString()), new anchor.BN(base.toString()), new anchor.BN(salt.toString()))
+      .exitWithdraw(new anchor.BN(quote.toString()), new anchor.BN(base.toString()), new anchor.BN(shares.toString()), new anchor.BN(salt.toString()))
+      .accountsPartial({ owner: u.kp.publicKey, pool, ledger: u.ledger, custodyBase, custodyQuote, reserveBase, reserveQuote, ownerBase: u.base, ownerQuote: u.quote })
+      .signers([u.kp])
+      .rpc({ commitment: "confirmed" });
+  }
+
+  function exitRedeem(u: User, preferBase: boolean) {
+    return program.methods
+      .exitRedeem(preferBase)
       .accountsPartial({ owner: u.kp.publicKey, pool, ledger: u.ledger, custodyBase, custodyQuote, reserveBase, reserveQuote, ownerBase: u.base, ownerQuote: u.quote })
       .signers([u.kp])
       .rpc({ commitment: "confirmed" });
@@ -1032,10 +1245,11 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const lutAddress = getLookupTableAddress(program.programId, mxeAcc.lutOffsetSlot);
     if (!(await conn.getAccountInfo(compDefPDA, "confirmed"))) {
       const method = {
-        deposit: () => program.methods.initDepositCompDef(),
-        swap: () => program.methods.initSwapCompDef(),
-        settle_epoch: () => program.methods.initSettleEpochCompDef(),
-        withdraw: () => program.methods.initWithdrawCompDef(),
+        deposit_v2: () => program.methods.initDepositCompDef(),
+        swap_v2: () => program.methods.initSwapCompDef(),
+        provide_v2: () => program.methods.initProvideCompDef(),
+        settle_epoch_v2: () => program.methods.initSettleEpochCompDef(),
+        withdraw_v2: () => program.methods.initWithdrawCompDef(),
       }[circuit];
       await method().accounts({ compDefAccount: compDefPDA, payer: lp.publicKey, mxeAccount, addressLookupTable: lutAddress }).signers([lp]).rpc({ commitment: "confirmed" });
     }

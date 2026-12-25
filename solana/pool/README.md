@@ -4,10 +4,12 @@ Users, and their agents acting as capped delegates, keep **encrypted balances** 
 
 This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)). The plan and milestones are in [docs/handoff-confidential-swap-pool.md](../../docs/handoff-confidential-swap-pool.md).
 
-**Status (2026-12-24):**
-- M2 is built and the pre-devnet audit fixes are in.
+**Status (2026-12-25):**
+- M2 is built, the pre-devnet audit fixes are in, and **M3 is done**: the round trip ran on devnet.
 - 30 Rust unit tests pass on both builds, and the localnet suite passes 12 tests, with 1 pending (the devnet-only LP exit), on a fresh localnet (2026-12-24, after the circuit fixes).
-- Devnet step 1 is done: the program id, the config, a devnet build and the test's devnet mode (§ Real clusters). Nothing is deployed yet.
+- **Deployed to devnet 2026-12-24** as `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, MXE on cluster offset 456, circuits pinned to the `shade-pool-circuits-v1` prerelease (§ Real clusters). The suite passes there: **12 passing, 2 pending, 0 failing**, about 4 minutes.
+- M4 (private swaps from the app, and agents routing through the pool) is built and unit-tested against an in-memory pool, **not yet run on devnet**.
+- **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. **Devnet still runs v1** until the upgrade (§ Real clusters). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
 
 The price now comes from Pyth on chain. `set_price` survives only under the `localnet` feature, so no deployed build can be priced by a trusted human.
 
@@ -17,32 +19,46 @@ It's a separate Anchor and Arcium workspace (Anchor 1.2.2, Arcium 0.20.0-rc.4), 
 
 | Public on chain | Hidden |
 |---|---|
-| Which wallet owns which ledger | Each user's balances |
+| Which wallet owns which ledger | Each user's balances: custody and reserve shares |
 | Deposit and withdraw amounts | Each swap's size and direction |
-| *When* a ledger was touched (one write per order) | Which users' orders made up an epoch's net |
-| Each epoch's net flow, and the pool's custody and reserve balances | |
+| *When* a ledger was touched (one write per order) | Each liquidity move's size and direction (custody ↔ reserve) |
+| Each epoch's net flow, and the pool's custody and reserve balances | Which users' orders made up an epoch's net |
+| Each epoch's net share change, `total_shares`, the protocol's own shares, and the share value | Each user's share of the reserve |
 
 **A lone order is visible.** Epochs settle on a 1-minute timer with no minimum order count (the user's decision, 2026-12-23). If an epoch holds a single order, its net flow *is* that order. `min_orders` is a pool parameter (0 by default), so it can be raised later.
 
+**Aggregate volume is roughly inferable** (noted 2026-12-25, true since M1). The reserve's value per share rises by about `fee_bps × gross volume` each epoch, on top of price moves and traders' results, so an observer who tracks share value against the oracle can estimate an epoch's total traded volume. Not who traded or which way. The app therefore shows share value and APR, and shows volume as "hidden" rather than publishing an estimate.
+
 ## Design
 
-**Token accounts.** Each pool (seeds `["pool", base_mint, quote_mint]`) owns four PDA token accounts:
+**Token accounts.** Each pool (seeds `["pool_v2", base_mint, quote_mint]`) owns four PDA token accounts:
 
 | Account | Holds | Moved by |
 |---|---|---|
-| `custody_{base,quote}` | Users' deposits | `deposit` (in), `withdraw` and `exit_withdraw` (out), `settle_epoch` (net) |
-| `reserve_{base,quote}` | The pool's own inventory, which the swap fee accrues to | `seed_liquidity`/`remove_liquidity` (`lp_authority` only), `settle_epoch` (net) |
+| `custody_{base,quote}` | Users' shielded balances, 1:1 | `deposit` (in), `withdraw` and `exit_withdraw` (out), `settle_epoch` (net) |
+| `reserve_{base,quote}` | The pool's liquidity, which the swap fee accrues to: the protocol LP's and users' shares | `seed_liquidity`/`remove_liquidity` (`lp_authority` only), `settle_epoch` (net), `exit_withdraw`/`exit_redeem` (exit mode) |
 
-Because the two are separate, liquidity actions can never reach users' funds, and anyone can audit the pool's inventory from token balances alone.
+Because the two are separate, the protocol LP can never reach users' custody, and anyone can audit the pool's inventory from token balances alone.
 
-**Circuits** (`encrypted-ixs/src/lib.rs`). Every balance change re-commits SHA3-256(quote ‖ base ‖ salt). It also returns two encrypted openings: one for the owner's x25519 key, and one for the agent's (the owner's again when no delegate is set).
+**Circuits** (`encrypted-ixs/src/lib.rs`, v2 since 2026-12-25). A balance is `{quote, base, shares}`. Every change re-commits SHA3-256(quote ‖ base ‖ shares ‖ salt), 40 bytes, and returns two encrypted openings: one for the owner's x25519 key, and one for the agent's (the owner's again when no delegate is set). Every circuit carries a `_v2` suffix: Arcium pins a comp def by its circuit's hash, so changed circuits need new names (and get fresh comp-def PDAs).
 
 | Circuit | Reveals |
 |---|---|
-| `deposit` | The commitment |
-| `swap` | The commitment only. A refused order (short balance, over the delegate's cap, or one that would overdraw the reserve) shows up only in the openings |
-| `settle_epoch` | The net per asset |
-| `withdraw` | The commitment and one ok bit |
+| `deposit_v2` | The commitment |
+| `swap_v2` | The commitment only. A refused order (short balance, over the delegate's cap, or one that would overdraw the reserve) shows up only in the openings |
+| `provide_v2` | The commitment only, like a swap. Moves custody into the reserve for shares, or burns shares for custody |
+| `settle_epoch_v2` | The net per asset, and the net change in shares |
+| `withdraw_v2` | The commitment and one ok bit |
+
+**Reserve shares (v2, 2026-12-25).** Anyone with a private balance can move part of their custody into the reserve and earn the fee: single-sided NAV shares, JLP-style. The user's decision on 2026-12-25 was devnet now, mainnet only after legal review.
+- **Pricing.** A share is worth `reserve_value / total_shares`, where `reserve_value = reserve_quote + reserve_base · price / base_scale` (the oracle mid), computed by the program from public data. The circuit divides only by public numbers. Adding: `minted = value · total_shares / reserve_value`, rounded down. Removing: `value = shares · reserve_value / total_shares`, rounded down, paid as the asset the user picks. **Base is valued at the bid going in and the ask coming out**, so the reserve is never a free mid-price swap.
+- **Netting.** Liquidity moves feed the same encrypted `quote_in/base_in/quote_out/base_out` totals as swaps, so a provide hides inside swap flow and settle still moves one net per asset. Two more encrypted totals, `shares_minted/burned`, settle to a public net that updates `total_shares`. `total_shares` and `reserve_value` both change only at settle (or when the protocol LP moves), so everyone joining in one epoch gets the same price per share.
+- **Refused, never reduced:** a short balance or short shares, the delegate's caps (on the asset that moves), dust (nothing minted or paid), the reserve's solvency check, or u64 overflow.
+- **Shares are never tradable.** Swaps spend only `quote` and `base`. Unshielding waits for the epoch of the owner's last swap **or** liquidity move to settle.
+- **Protocol LP.** `seed_liquidity` and `remove_liquidity` mint and burn `protocol_shares` at the same NAV, publicly. The first seed mints one share per quote unit (share value 1.0). The LP can take out only what its shares are worth (`NotEnoughShares`), so it can no longer sweep the whole reserve.
+- **Delegate.** `set_delegate` gained `can_provide`, off unless the owner turns it on. The agent doesn't provide yet: automated liquidity needs its own guardrails first.
+- **History.** `share_value_e9` is recorded at most once an hour into a 32-point ring on the pool account, so the app shows a share-value chart and a 7-day and 24-hour APR without an indexer.
+- **Concentrated liquidity doesn't fit as it is**: a range position prices off a curve, and a curve leaks the hidden flow (below). The private analogue is an **oracle-range position**, liquidity that's active only while Pyth is inside a range. That's a future item.
 
 **Pricing.** A buy pays the ask, a sell receives the bid, and both roundings favour the pool:
 
@@ -144,8 +160,9 @@ An independent read of the program and circuits, checked against the code and th
 
 - **Not deployable:** the price comes from `set_price` (M2).
 - **An aborted computation leaves its request pending.** The ledger's `pending_since`, or the pool's `swaps_pending`/`settle_since`, then stays set until exit mode. As in the spike, a `Failure` output is refused rather than cleared, because the failure path carries no cluster signature to trust.
+- **Exit mode, shares (v2).** `exit_withdraw(quote, base, shares, salt)` pays the custody part at once (custody first, then the reserve) and records the shares. After `lp_exit_delay_slots`, `exit_redeem` pays them from the **reserve only**, at one value per share frozen at the first redemption (`exit_price` × the reserve then). Custody, which backs the custody claims, is never touched. Late redeemers can come up short if custody claims drew on the reserve first.
 - **In exit mode, base an unsettled epoch owed the reserve stays in custody.** The test leaves 2 base there, and nobody can claim it. The reverse case is handled: users are paid from the reserve. A fix needs a design decision (for example, letting the LP sweep custody's surplus once every ledger has exited, which needs a ledger count).
-- **No vault path yet.** Deposits come from the owner's wallet only. The decided `shield` instruction in `shade_vault`, which pays from the vault's ATA into custody, comes in M4.
+- **Vault path: composed client-side.** There is no `shield` instruction in `shade_vault`: `shieldFromVaultIxs` (`packages/shared/src/shadePool.ts`) puts vault `withdraw` → the owner's token account → pool `deposit` in one owner-signed transaction (decided 2026-12-25; a CPI would have meant matching Anchor versions and `payer == ledger.owner` across programs).
 - **No keeper.** Settles are called by hand or by the tests. The agent's keeper loop comes in M4.
 
 ## Toolchain
@@ -187,13 +204,13 @@ ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=
   - So after `arcium build`, stop the localnet and rewrite each changed artifact's `data` as its first 9 bytes (discriminator and bump) followed by the new `build/<name>.arcis`, then restart. Each unchanged artifact equals those 9 bytes followed by its `.arcis` exactly.
 - **Measurements** go to `pool-measurements.json`. Each MPC step takes about 2.9 s. Queue transactions use 106k–144k CU, and callbacks 23k–26k CU, settle included, even though settle now makes up to two token transfers.
 
-Circuit weights: deposit 877 M ACU, swap 1,242 M (1,220 M before the 2026-12-24 dust and overflow checks), settle_epoch 188 M, withdraw 923 M. Arcium's fee is 10,000 lamports plus 1 lamport per million ACU, about 0.00001 SOL per step.
+Circuit weights (v2, 2026-12-25): deposit_v2 886 M ACU, swap_v2 1,295 M, provide_v2 5,492 M, settle_epoch_v2 237 M, withdraw_v2 928 M. v1 was deposit 877 M, swap 1,242 M, settle_epoch 188 M, withdraw 923 M. provide_v2's `.arcis` is 11.2 MB, over one raw-circuit account (10 MiB), so it registers in two chunks. Arcium's fee is 10,000 lamports plus 1 lamport per million ACU, about 0.00001 SOL per step.
 
 ## Real clusters (devnet)
 
 A build for devnet or mainnet leaves out `--features localnet`. That build differs in four ways:
 - **Program id.** `declare_id!` is cfg-gated: the localnet build keeps `9jq8…fLcan` (keypair in `keys/`, never deployed), and every other build is **`FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`**. Its keypair is `~/.config/solana/shade_pool-devnet.json`, outside the repo. `Anchor.toml` has it under `[programs.devnet]`, and `Arcium.toml` has `[clusters.devnet] offset = 456`.
-- **Circuits.** Every circuit is registered as `CircuitSource::OffChain`, under a GitHub release tag pinned by hash (`CIRCUIT_BASE_URL`, `shade-pool-circuits-v1`). Before the first deploy, upload the four `build/*.arcis` files and a `SHA256SUMS` under that tag. Never replace files under an existing tag. Ask before publishing.
+- **Circuits.** Every circuit is registered as `CircuitSource::OffChain`, under a GitHub release tag pinned by hash (`CIRCUIT_BASE_URL`, `shade-pool-circuits-v2` since v2; v1 stays published for the history). Before the v2 upgrade, upload the five `build/*_v2.arcis` files and a `SHA256SUMS` under that tag. Never replace files under an existing tag. Ask before publishing.
 - **No stub price.** `set_price` isn't compiled in, and `init_pool` refuses `price_source = stub` (`StubPriceNotAllowed`).
 - **Rent.** The program is 806,320 bytes: **2.077 SOL** of devnet rent, plus about 0.052 for `arcium deploy --skip-deploy`. State the cost and ask before spending devnet SOL.
 

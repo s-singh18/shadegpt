@@ -9,6 +9,7 @@ import {
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
   LEDGER_KEY_MESSAGE,
   PYTH_SOL_USD_FEED_ID,
+  PYTH_SOL_USD_PUSH_ACCOUNT,
   type LedgerState,
   type Opening,
   type PoolState,
@@ -22,6 +23,7 @@ import {
   decodePool,
   decryptOpening,
   defaultShadePoolProgramId,
+  fillPrice,
   ledgerAddress,
   ledgerCipher,
   ledgerX25519FromSignature,
@@ -30,6 +32,7 @@ import {
   poolAddress,
   poolVaultAddresses,
   randomComputationOffset,
+  refreshPriceIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
 import { type OraclePrice, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
@@ -78,7 +81,7 @@ export interface PoolSnapshot {
   custody: { base: bigint; quote: bigint };
   /** The MXE's x25519 key, null while keygen hasn't finished. */
   mxeKey: Uint8Array | null;
-  /** All four circuits are registered (the test suite's first run creates them). */
+  /** Every circuit is registered (the test suite's first run creates them). */
   compDefsReady: boolean;
   slot: bigint;
   /** The freshest Pyth update on the pool's feed, and its account (what a swap refreshes from). */
@@ -121,6 +124,24 @@ async function readPyth(feedId: string): Promise<(OraclePrice & { account: strin
   return best;
 }
 
+/**
+ * Where the push account is in use (devnet), the server posts a fresh Pyth price into it
+ * (`postFreshPrice`) just before a transaction that needs one, and that transaction refreshes from it.
+ */
+export const POSTS_PRICE = PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT);
+
+/**
+ * The `refresh_price` to put first in a transaction that prices against the reserve (a swap, a
+ * liquidity move, the protocol LP's seed). refresh_price accepts an update as new as the pool's,
+ * so including it is safe even when nothing newer was posted. Empty when there is nothing to read.
+ */
+export function priceRefreshIxs(pool: PoolSnapshot): Instruction[] {
+  const s = pool.state;
+  if (!s) return [];
+  const from = POSTS_PRICE ? PYTH_SOL_USD_PUSH_ACCOUNT : fillPrice(s, pool.pyth).refreshFrom;
+  return from ? [refreshPriceIx({ programId: SHADE_POOL!.programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
+}
+
 export async function readLedger(owner: string): Promise<LedgerState | null> {
   const cfg = SHADE_POOL!;
   const [data] = await accounts([await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner)]);
@@ -129,7 +150,7 @@ export async function readLedger(owner: string): Promise<LedgerState | null> {
 
 /** Your balance from your copy of the opening, verified against the public commitment. */
 export function openLedger(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): (Opening & { verified: boolean }) | null {
-  if (!ledger.funded) return { quote: 0n, base: 0n, salt: 0n, ok: true, verified: true };
+  if (!ledger.funded) return { quote: 0n, base: 0n, shares: 0n, salt: 0n, ok: true, verified: true };
   try {
     const o = decryptOpening(ledgerCipher(secret, mxe), ledger.opening);
     return { ...o, verified: openingMatches(o, ledger.commitment) };
@@ -141,7 +162,7 @@ export function openLedger(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Ar
 /**
  * A delegate is named but the agent's copy of the balance still opens with the owner's key:
  * `set_delegate` only stores the agent's key, and the program re-seals that copy to it at the
- * ledger's next MPC step (deposit, swap, withdrawal). Until then the agent can't read the balance.
+ * ledger's next MPC step (shield, swap, provide, unshield). Until then the agent can't read the balance.
  */
 export function agentCopyPending(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): boolean {
   if (!ledger.funded || !ledger.delegate) return false;

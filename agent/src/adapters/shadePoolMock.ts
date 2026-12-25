@@ -2,10 +2,13 @@
 // rules where the agent depends on them: the same quote math and refusals (stale price, delegate
 // key and daily limit, short balance, per-trade cap, dust, reserve), real Rescue encryption of the
 // openings and orders under a mock MXE key, commitments that open, and the epoch rules the keeper
-// drives. It does not model custody transfers, computation accounts or exit mode.
+// drives. Liquidity moves (`queueProvide`) follow the provide_v2 circuit: shares minted and burned at
+// the reserve's value per share, refused (never reduced) on a short balance, a cap, dust, or a
+// reserve that can't pay. It does not model custody transfers, computation accounts or exit mode.
 import { solanaAddress } from "@shade/shared";
 import {
   DEVNET_APP_POOL_PARAMS,
+  type EncryptedLpOrder,
   type EncryptedOrder,
   type LedgerDelegateCaps,
   type LedgerState,
@@ -15,6 +18,7 @@ import {
   buyOut,
   ledgerCipher,
   ledgerCommitment,
+  quoteProvide,
   sellOut,
 } from "@shade/shared/shadePool";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
@@ -24,13 +28,14 @@ interface MockLedger {
   ownerX25519: Uint8Array;
   quote: bigint;
   base: bigint;
+  shares: bigint;
   salt: bigint;
   ok: boolean;
   delegate: string | null;
   delegateX25519: Uint8Array;
   /** The key the agent's copy was sealed to at the last MPC step (the program's `agent_key()` then). */
   agentSealedTo: Uint8Array;
-  caps: LedgerDelegateCaps;
+  caps: Required<LedgerDelegateCaps>;
   day: bigint;
   tradesToday: number;
   swapEpoch: bigint;
@@ -57,6 +62,10 @@ export class MockShadePoolVenue implements ShadePoolVenue {
   oracle: { price: bigint; confBps: number; publishTime: number };
   /** Every swap the pool accepted, for assertions. */
   readonly swaps: { owner: string; signer: string; buyBase: boolean; amount: bigint; ok: boolean }[] = [];
+  /** Every liquidity move the pool accepted, for assertions. */
+  readonly provides: { owner: string; signer: string; add: boolean; isBase: boolean; amount: bigint; out: bigint; ok: boolean }[] = [];
+  /** Shares minted and burned in the open epoch; settle applies the net to `totalShares`. */
+  private epochShares = { minted: 0n, burned: 0n };
   /** Set true to have the next swap stay in flight (its callback never lands). */
   stallNext = false;
   private offsets = 0n;
@@ -106,6 +115,15 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       lastCallbackSlot: 0n,
       exitMode: false,
       exitModeSlot: 0n,
+      // The protocol seeded the whole reserve, at one share per quote unit of value.
+      totalShares: (this.reserves.base * opts.price) / 1_000_000_000n + this.reserves.quote,
+      protocolShares: (this.reserves.base * opts.price) / 1_000_000_000n + this.reserves.quote,
+      shareValueE9: 1_000_000_000n,
+      nav: [],
+      exitPrice: 0n,
+      exitNavSet: false,
+      exitReserveValue: 0n,
+      exitTotalShares: 0n,
     };
   }
 
@@ -116,12 +134,13 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       ownerX25519: ownerX25519Public,
       quote: 0n,
       base: 0n,
+      shares: 0n,
       salt: randomU128(),
       ok: true,
       delegate: null,
       delegateX25519: new Uint8Array(32),
       agentSealedTo: ownerX25519Public,
-      caps: { maxInQuote: 0n, maxInBase: 0n, maxTradesPerDay: 0 },
+      caps: { maxInQuote: 0n, maxInBase: 0n, maxTradesPerDay: 0, canProvide: false },
       day: 0n,
       tradesToday: 0,
       swapEpoch: 0n,
@@ -141,7 +160,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     const l = this.ledgers.get(owner);
     if (!l) throw new Error("no ledger");
     // Like the program: only the key is stored. The agent's copy moves to it at the next MPC step.
-    Object.assign(l, { delegate, delegateX25519, caps });
+    Object.assign(l, { delegate, delegateX25519, caps: { canProvide: false, ...caps } });
   }
 
   /** An MPC step re-seals the agent's copy to the ledger's current agent key. */
@@ -160,13 +179,13 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     if (!l) return null;
     const seal = (to: Uint8Array) => {
       const nonce = globalThis.crypto.getRandomValues(new Uint8Array(16));
-      const cts = ledgerCipher(this.mxeSecret, to).encrypt([l.quote, l.base, l.salt, l.ok ? 1n : 0n], nonce);
+      const cts = ledgerCipher(this.mxeSecret, to).encrypt([l.quote, l.base, l.shares, l.salt, l.ok ? 1n : 0n], nonce);
       return { nonce: BigInt(`0x${Buffer.from(nonce).reverse().toString("hex")}`), ciphertexts: cts.map((c) => Uint8Array.from(c)) };
     };
     return {
       opening: seal(l.ownerX25519),
       agentOpening: seal(l.agentSealedTo),
-      commitment: ledgerCommitment(l.quote, l.base, l.salt),
+      commitment: ledgerCommitment(l.quote, l.base, l.shares, l.salt),
       pool: "MockPoo1111111111111111111111111111111111111",
       owner,
       x25519: l.ownerX25519,
@@ -175,12 +194,14 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       maxInQuote: l.caps.maxInQuote,
       maxInBase: l.caps.maxInBase,
       maxTradesPerDay: l.caps.maxTradesPerDay,
+      delegateCanProvide: l.caps.canProvide,
       day: l.day,
       tradesToday: l.tradesToday,
       swapEpoch: l.swapEpoch,
       funded: l.funded,
       pendingSince: l.pendingSince,
       exited: false,
+      exitShares: 0n,
     };
   }
 
@@ -192,7 +213,12 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     return this.currentSlot;
   }
 
-  async queueSwap(p: { signerSecret: Uint8Array; owner: string; order: EncryptedOrder; priceAccount: string | null }) {
+  /**
+   * The program's checks before an order is queued (`swap` and `provide` alike): the epoch is open,
+   * the price fresh (after an optional refresh), and the signer the owner, or the delegate within
+   * its daily count (and, for liquidity, only if the owner allowed it).
+   */
+  private authorize(p: { signerSecret: Uint8Array; owner: string; order: { pubkey: Uint8Array }; priceAccount: string | null }, liquidity: boolean) {
     const signer = solanaAddress(ed25519.getPublicKey(p.signerSecret));
     const s = this.state;
     if (s.settleSince !== 0n || s.closing) throw new PoolRefusal("Settling");
@@ -208,6 +234,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     if (l.pendingSince !== 0n) throw new PoolRefusal("Pending");
     const isDelegate = l.delegate !== null && signer === l.delegate;
     if (signer !== p.owner && !isDelegate) throw new PoolRefusal("NotAuthorized");
+    if (isDelegate && liquidity && !l.caps.canProvide) throw new PoolRefusal("ProvideNotAllowed");
     const expectedKey = isDelegate ? l.delegateX25519 : l.ownerX25519;
     if (!Buffer.from(p.order.pubkey).equals(Buffer.from(expectedKey))) throw new PoolRefusal("WrongKey");
     if (isDelegate) {
@@ -219,12 +246,37 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       if (l.tradesToday >= l.caps.maxTradesPerDay) throw new PoolRefusal("DailyLimit");
       l.tradesToday += 1;
     }
-    const { ask, bid } = askBid(s, this.reserves.base, this.reserves.quote);
-    // The MXE opens the order with its own key and the order's public key.
+    return { signer, l, isDelegate };
+  }
+
+  /** The MXE opens an order with its own key and the order's public key. */
+  private open(order: { pubkey: Uint8Array; nonce: bigint; ciphertexts: Uint8Array[] }): bigint[] {
     const nonce = Buffer.alloc(16);
-    let n = p.order.nonce;
+    let n = order.nonce;
     for (let i = 0; i < 16; i++, n >>= 8n) nonce[i] = Number(n & 0xffn);
-    const [buy, amount] = ledgerCipher(this.mxeSecret, p.order.pubkey).decrypt(p.order.ciphertexts.map((c) => Array.from(c)), nonce);
+    return ledgerCipher(this.mxeSecret, order.pubkey).decrypt(order.ciphertexts.map((c) => Array.from(c)), nonce);
+  }
+
+  /** What every MPC step does after the circuit: re-seal, record the epoch, count the order. */
+  private land(l: MockLedger, ok: boolean): void {
+    const s = this.state;
+    l.ok = ok;
+    l.salt = randomU128();
+    this.reseal(l);
+    l.swapEpoch = s.epoch + 1n;
+    s.ordersInEpoch += 1;
+    if (this.stallNext) {
+      this.stallNext = false;
+      l.pendingSince = this.currentSlot;
+      s.swapsPending += 1;
+    }
+  }
+
+  async queueSwap(p: { signerSecret: Uint8Array; owner: string; order: EncryptedOrder; priceAccount: string | null }) {
+    const { signer, l, isDelegate } = this.authorize(p, false);
+    const s = this.state;
+    const { ask, bid } = askBid(s, this.reserves.base, this.reserves.quote);
+    const [buy, amount] = this.open(p.order);
     const buyBase = buy === 1n;
     // The circuit: refuse (ok = false, nothing moves) on a short balance, a delegate over its cap,
     // a dust output, or an output the reserve can't pay.
@@ -244,18 +296,39 @@ export class MockShadePoolVenue implements ShadePoolVenue {
         l.quote += out;
       }
     }
-    l.ok = ok;
-    l.salt = randomU128();
-    this.reseal(l);
-    l.swapEpoch = s.epoch + 1n;
-    s.ordersInEpoch += 1;
-    if (this.stallNext) {
-      this.stallNext = false;
-      l.pendingSince = this.currentSlot;
-      s.swapsPending += 1;
-    }
+    this.land(l, ok);
     this.swaps.push({ owner: p.owner, signer, buyBase, amount: amount!, ok });
     return { signature: `mock-swap-${this.swaps.length}`, offset: ++this.offsets };
+  }
+
+  async queueProvide(p: { signerSecret: Uint8Array; owner: string; order: EncryptedLpOrder; priceAccount: string | null }) {
+    const { signer, l, isDelegate } = this.authorize(p, true);
+    const s = this.state;
+    if (s.totalShares === 0n) throw new PoolRefusal("NoReserve");
+    const [addBit, baseBit, amount] = this.open(p.order);
+    const order = { add: addBit === 1n, isBase: baseBit === 1n, amount: amount! };
+    const q = quoteProvide(s, this.reserves, order);
+    // The circuit's refusals: not covered, over the delegate's cap (on the asset that moves), dust.
+    const covered = order.add ? order.amount <= (order.isBase ? l.base : l.quote) : order.amount <= l.shares;
+    const moved = order.add ? order.amount : (q?.out ?? 0n);
+    const cap = order.isBase ? l.caps.maxInBase : l.caps.maxInQuote;
+    const ok = q !== null && covered && (!isDelegate || moved <= cap);
+    if (ok) {
+      if (order.add) {
+        if (order.isBase) l.base -= order.amount;
+        else l.quote -= order.amount;
+        l.shares += q.out;
+        this.epochShares.minted += q.out;
+      } else {
+        l.shares -= order.amount;
+        if (order.isBase) l.base += q.out;
+        else l.quote += q.out;
+        this.epochShares.burned += order.amount;
+      }
+    }
+    this.land(l, ok);
+    this.provides.push({ owner: p.owner, signer, ...order, out: ok ? q.out : 0n, ok });
+    return { signature: `mock-provide-${this.provides.length}`, offset: ++this.offsets };
   }
 
   async settle(_signerSecret: Uint8Array) {
@@ -269,6 +342,9 @@ export class MockShadePoolVenue implements ShadePoolVenue {
         return { signature: "mock-close", offset: null };
       }
       s.epoch += 1n;
+      // The revealed net share change; the mock doesn't move custody against the reserve.
+      s.totalShares += this.epochShares.minted - this.epochShares.burned;
+      this.epochShares = { minted: 0n, burned: 0n };
     }
     s.flowSeeded = true;
     s.closing = false;

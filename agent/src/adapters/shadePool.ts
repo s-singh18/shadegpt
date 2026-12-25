@@ -15,6 +15,9 @@
 //                             On devnet no Pyth account is fresh enough on its own, so it first
 //                             posts a fresh Hermes update (`poster`, paid by the delegate), then
 //                             re-prices from it.
+//   reservePosition           the owner's reserve shares (earning the fee, not tradable) and what
+//                             they're worth. Reported apart from `balances()`: the guardrails and
+//                             the model size trades off custody, which is all a swap can spend.
 //   PoolKeeper                settles a due epoch (and the pool's first one) each tick, then claims
 //                             the computation rent back. Settle is permissionless: a convenience,
 //                             not a trust point. POOL_KEEPER=1.
@@ -27,6 +30,7 @@
 // seconds before the transaction lands. Keep the pool's max_price_age_secs short (5–15 s).
 import { type Amounts, type Asset, type TradeProposal, fromUnits, priceImpactBps, sha256Hex, toBaseUnits, zeroAmounts } from "@shade/shared";
 import {
+  type EncryptedLpOrder,
   type EncryptedOrder,
   type LedgerState,
   type PoolState,
@@ -44,9 +48,12 @@ import {
   mxeAddress,
   openingMatches,
   poolAddress,
+  provideIx,
   quoteSwap,
   randomComputationOffset,
   refreshPriceIx,
+  reserveValue,
+  valueOfShares,
   settleEpochIx,
   swapIx,
   x25519PublicKey,
@@ -96,6 +103,12 @@ export interface ShadePoolVenue {
    * after refreshing the pool's price from `priceAccount` in the same transaction when given.
    */
   queueSwap(p: { signerSecret: Uint8Array; owner: string; order: EncryptedOrder; priceAccount: string | null }): Promise<{ signature: string; offset: bigint }>;
+  /**
+   * Queue a sealed liquidity move (custody ↔ reserve) on `owner`'s ledger, the same way. The agent
+   * doesn't call this yet: automated liquidity needs the owner's `can_provide` and its own
+   * guardrails first (ROADMAP: agent automated LP).
+   */
+  queueProvide(p: { signerSecret: Uint8Array; owner: string; order: EncryptedLpOrder; priceAccount: string | null }): Promise<{ signature: string; offset: bigint }>;
   /** Queue settle_epoch (or, if swaps are in flight, close the epoch: no computation then). */
   settle(signerSecret: Uint8Array): Promise<{ signature: string; offset: bigint | null }>;
   /** Claim a finished computation's rent back to its payer. False if it isn't finished yet. */
@@ -190,6 +203,19 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     return { signature: await this.send(p.signerSecret, ixs), offset };
   }
 
+  async queueProvide(p: { signerSecret: Uint8Array; owner: string; order: EncryptedLpOrder; priceAccount: string | null }) {
+    const view = await this.pool();
+    if (!view) throw new Error("the pool doesn't exist");
+    const signer = await createKeyPairSignerFromPrivateKeyBytes(p.signerSecret);
+    const offset = randomComputationOffset();
+    const ledger = await ledgerAddress(this.cfg.programId, view.address, p.owner);
+    const { reserveBase, reserveQuote } = view.state;
+    const ixs: Instruction[] = [];
+    if (p.priceAccount) ixs.push(refreshPriceIx({ programId: this.cfg.programId, pool: view.address, priceUpdate: p.priceAccount, reserveBase, reserveQuote }));
+    ixs.push(await provideIx({ cfg: this.cfg, payer: signer.address, pool: view.address, ledger, reserveBase, reserveQuote, offset, order: p.order }));
+    return { signature: await this.send(p.signerSecret, ixs), offset };
+  }
+
   async settle(signerSecret: Uint8Array) {
     const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
     const pool = await this.address();
@@ -228,18 +254,18 @@ function checkDecimals(s: PoolState) {
 }
 
 /** The opening the agent can read (its own copy), or null if the owner hasn't named this enclave's key. */
-export function readAgentBalance(ledger: LedgerState, ledgerSecret: Uint8Array, mxe: Uint8Array): { quote: bigint; base: bigint; ok: boolean } | null {
-  if (!ledger.funded) return { quote: 0n, base: 0n, ok: true };
+export function readAgentBalance(ledger: LedgerState, ledgerSecret: Uint8Array, mxe: Uint8Array): { quote: bigint; base: bigint; shares: bigint; ok: boolean } | null {
+  if (!ledger.funded) return { quote: 0n, base: 0n, shares: 0n, ok: true };
   try {
     const o = decryptOpening(ledgerCipher(ledgerSecret, mxe), ledger.agentOpening);
-    return openingMatches(o, ledger.commitment) ? { quote: o.quote, base: o.base, ok: o.ok } : null;
+    return openingMatches(o, ledger.commitment) ? { quote: o.quote, base: o.base, shares: o.shares, ok: o.ok } : null;
   } catch {
     return null;
   }
 }
 
 export const AGENT_COPY_PENDING =
-  "Can't read your private balance yet: the pool re-seals the agent's copy at your next deposit, swap or withdrawal after you name the agent. Make one on the Swap page; holding until then.";
+  "Can't read your private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent. Make one on the Swap page; holding until then.";
 
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -271,6 +297,22 @@ export class ShadePoolMarket implements Market {
     out[BASE_ASSET] = fromUnits(bal.base.toString(), 9);
     out[QUOTE_ASSET] = fromUnits(bal.quote.toString(), 6);
     return out;
+  }
+
+  /**
+   * The owner's reserve position: shares and their value in USDC at the pool's stored price (the
+   * mid, as the program values the reserve). Not tradable: it has to move back to custody first.
+   * null when the agent can't read the ledger or the pool doesn't exist.
+   */
+  async reservePosition(accountId: string): Promise<{ shares: bigint; valueUsdc: number; poolShare: number } | null> {
+    const [ledger, view] = await Promise.all([this.venue.ledger(accountId), this.venue.pool()]);
+    if (!ledger || ledger.exited || !view) return null;
+    const bal = readAgentBalance(ledger, this.ledgerKeyFor(accountId), await this.venue.mxeKey());
+    if (!bal) return null;
+    const s = view.state;
+    const rv = reserveValue(view.reserves.base, view.reserves.quote, s.price, s.baseScale);
+    const value = valueOfShares(bal.shares, s.totalShares, rv);
+    return { shares: bal.shares, valueUsdc: fromUnits(value.toString(), 6), poolShare: s.totalShares > 0n ? Number(bal.shares) / Number(s.totalShares) : 0 };
   }
 
   async prices(): Promise<Amounts> {
@@ -358,7 +400,7 @@ export class ConfidentialSwapExecutor implements Executor {
 
     // The chain's own refusals, checked first so a doomed order costs nothing.
     const ledger = await this.venue.ledger(accountId);
-    if (!ledger || !ledger.funded) return fail("No private balance yet: deposit on the Swap page first.");
+    if (!ledger || !ledger.funded) return fail("No private balance yet: shield SOL or USDC on the Swap page first.");
     if (ledger.exited) return fail("This private balance has exited the pool.");
     if (ledger.pendingSince !== 0n) return fail("A request on this private balance is still in flight.");
     const key = this.ledgerKeyFor(accountId);
@@ -373,7 +415,7 @@ export class ConfidentialSwapExecutor implements Executor {
     if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.");
     const mxe = await this.venue.mxeKey();
     const bal = readAgentBalance(ledger, key.secretKey, mxe);
-    if (!bal) return fail("Can't read the private balance yet: the pool re-seals the agent's copy at your next deposit, swap or withdrawal after you name the agent.");
+    if (!bal) return fail("Can't read the private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent.");
     if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.");
 
     // Post a fresh price first (live only), so the re-price below reads it and refresh_price can

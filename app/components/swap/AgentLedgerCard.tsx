@@ -61,8 +61,8 @@ export function AgentLedgerCard() {
         )}
         {isAgent && agentCopyPending && (
           <p className="text-xs text-warn" data-testid="agent-copy-pending">
-            The agent can&apos;t read your balance yet. The pool re-seals its copy at your next deposit, swap or withdrawal; until then the agent holds. A small deposit is
-            enough.
+            The agent can&apos;t read your balance yet. The pool re-seals its copy at your next shield, swap or unshield; until then the agent holds. Shielding a small amount
+            is enough.
           </p>
         )}
         {current && !isAgent && (
