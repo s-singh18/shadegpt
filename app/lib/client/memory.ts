@@ -147,7 +147,7 @@ export async function archivedReceipts(accountId: string): Promise<ArchivedRecei
  *
  * `deleted` skips the server call: the strategy is already gone, so there is nothing to clear.
  */
-export async function forgetStrategy(accountId: string, strategyId: string, opts: { deleted?: boolean } = {}): Promise<void> {
+export async function forgetStrategy(accountId: string, strategyId: string, opts: { deleted?: boolean; restart?: boolean } = {}): Promise<void> {
   const meta = metaNs(accountId, strategyId);
   const at = Date.now();
   if (!opts.deleted) {
@@ -156,7 +156,8 @@ export async function forgetStrategy(accountId: string, strategyId: string, opts
     const previous = (await get(meta, "forgetBefore", Num)) ?? 0;
     await put(meta, "forgetBefore", at);
     try {
-      await api.forgetStrategyMemory(strategyId);
+      // A restart also drops the agent's approvals and server-side receipts, in the same request.
+      await (opts.restart ? api.restartStrategy(strategyId) : api.forgetStrategyMemory(strategyId));
     } catch (e) {
       await put(meta, "forgetBefore", previous);
       throw e;
@@ -266,4 +267,29 @@ async function run({ accountId, fresh, enclave }: Parameters<typeof syncMemory>[
       // strategy deleted, or the enclave rotated keys: retried on the next pass
     }
   }
+}
+
+// ---- activity log cutoff ---------------------------------------------------------------------
+// "Clear" on the activity log hides everything up to now. It is a display cutoff kept in this browser.
+
+export const LOG_CLEARED_EVENT = "shade:log-cleared";
+export const logClearedKey = (accountId: string | null, strategyId: string) => `shade:log-cleared:${accountId}:${strategyId}`;
+
+export function readLogCleared(key: string): number {
+  try {
+    return Number(localStorage.getItem(key)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Hides the log up to now and tells any mounted ActivityLog to re-read. */
+export function clearLog(key: string, at = Date.now()): number {
+  try {
+    localStorage.setItem(key, String(at));
+  } catch {
+    // Storage blocked: the clear still holds for the mounted view via the event.
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(LOG_CLEARED_EVENT, { detail: { key, at } }));
+  return at;
 }

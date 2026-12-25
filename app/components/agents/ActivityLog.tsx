@@ -4,9 +4,9 @@
 //
 // Most evaluations hold, so a flat list buries the trades. The log filters by outcome, pages, and
 // folds a run of consecutive holds into a single expandable row.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "../Providers";
-import type { ArchivedReceipt } from "@/lib/client/memory";
+import { type ArchivedReceipt, LOG_CLEARED_EVENT, clearLog, logClearedKey, readLogCleared } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
 import { explorerUrl } from "@/lib/client/solana";
 
@@ -15,7 +15,7 @@ const SOLANA_SIG = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/;
 import { Beacon, Button, Card, Modal, FilterGroup, Heartbeat, InfoTip, Loading, Mono, Pager, Pill, ago, fmtUnits, useNow, usePaged, usd } from "../ui";
 import { BUCKETS, type Bucket, TONE, inBucket } from "./receiptBuckets";
 
-const PER_PAGE = 25;
+const PER_PAGE = 10;
 /** How many recent evaluations the collapsed header's heartbeat strip shows. */
 const PEEK_TICKS = 16;
 /** Below this, a run of holds is cheaper to read as individual rows than as a fold. */
@@ -49,37 +49,27 @@ function gist(text: string): string {
   return clause.length > 90 ? `${clause.slice(0, 89)}…` : clause;
 }
 
-/**
- * "Clear" hides everything up to now from this view. It is a display cutoff kept in this browser, not a
- * deletion: the agent's memory (see Memory → Forget) is built from the same receipts and is untouched.
- */
-const clearedKey = (accountId: string | null, strategyId: string) => `shade:log-cleared:${accountId}:${strategyId}`;
-function readCleared(key: string): number {
-  try {
-    return Number(localStorage.getItem(key)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
 export function ActivityLog({ strategyId }: { strategyId: string }) {
   const { accountId } = useApp();
   const { data: all } = useReceipts();
   const [bucket, setBucket] = useState<Bucket>("all");
-  const key = clearedKey(accountId, strategyId);
-  const [clearedAt, setClearedAt] = useState(() => readCleared(key));
+  const key = logClearedKey(accountId, strategyId);
+  const [clearedAt, setClearedAt] = useState(() => readLogCleared(key));
+  // A restart elsewhere on the page clears this log too.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ key: string; at: number }>).detail;
+      if (d.key === key) setClearedAt(d.at);
+    };
+    window.addEventListener(LOG_CLEARED_EVENT, on);
+    return () => window.removeEventListener(LOG_CLEARED_EVENT, on);
+  }, [key]);
   const [confirming, setConfirming] = useState(false);
 
   const mine = useMemo(() => all?.filter((r) => r.strategyId === strategyId && r.at > clearedAt), [all, strategyId, clearedAt]);
 
-  function clearLog() {
-    const at = Date.now();
-    try {
-      localStorage.setItem(key, String(at));
-    } catch {
-      // Storage blocked: the clear still holds for this page view.
-    }
-    setClearedAt(at);
+  function onClear() {
+    setClearedAt(clearLog(key));
     setPage(0);
     setConfirming(false);
   }
@@ -138,7 +128,7 @@ export function ActivityLog({ strategyId }: { strategyId: string }) {
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Cancel
             </Button>
-            <Button onClick={clearLog}>Clear log</Button>
+            <Button onClick={onClear}>Clear log</Button>
           </div>
         </div>
       </Modal>

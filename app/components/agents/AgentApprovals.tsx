@@ -8,7 +8,7 @@ import { type ApprovalStatus, api } from "@/lib/client/api";
 import { type OpenedApproval, pollKeys, useApprovals } from "@/lib/client/hooks";
 import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Loading, Pill, ago, fmtUnits, usd, useNow } from "../ui";
+import { Button, Card, ErrorNote, Loading, Modal, Pill, ago, fmtUnits, usd, useNow } from "../ui";
 
 function Countdown({ until, now }: { until: number; now: number }) {
   const s = Math.max(0, Math.round((until - now) / 1000));
@@ -124,10 +124,24 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
   const { data: all, reload } = useApprovals();
   const data = all?.filter((a) => a.strategyId === strategyId);
   const now = useNow();
+  const { run, busy } = useAction();
+  const [confirming, setConfirming] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
   const isPending = (a: OpenedApproval) => a.status === "pending" && a.expiresAt > now;
   const pending = data?.filter(isPending) ?? [];
   const history = data?.filter((a) => !isPending(a)) ?? [];
   if (!copilot && data?.length === 0) return null;
+
+  async function clearHistory() {
+    setClearError(null);
+    const res = await run("clear-approvals", () => api.clearApprovalHistory(strategyId), {
+      reload: [reload],
+      success: "Approval history cleared",
+      errorToast: false,
+    });
+    if (res?.ok) setConfirming(false);
+    else if (res && !res.cancelled) setClearError(res.error);
+  }
   return (
     <div className="space-y-6">
       <Card collapsible title={`Awaiting approval (${pending.length})`}>
@@ -144,7 +158,32 @@ export function AgentApprovals({ strategyId, copilot }: { strategyId: string; co
         )}
       </Card>
       {history.length > 0 && (
-        <Card collapsible title="Approval history">
+        <Card
+          collapsible
+          title="Approval history"
+          action={
+            <Button variant="ghost" disabled={!!busy} onClick={() => setConfirming(true)}>
+              Clear
+            </Button>
+          }
+        >
+          <Modal open={confirming} onClose={() => !busy && setConfirming(false)} title="Clear approval history?">
+            <div className="space-y-4 text-sm">
+              <p className="text-dim">
+                This permanently deletes this agent&apos;s finished proposals (executed, failed, rejected and expired). Proposals still
+                awaiting you, or approved and waiting to execute, stay. It does not touch the agent&apos;s memory or activity log.
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="ghost" onClick={() => setConfirming(false)} disabled={!!busy}>
+                  Cancel
+                </Button>
+                <Button onClick={() => void clearHistory()} loading={busy === "clear-approvals"} disabled={!!busy}>
+                  Clear history
+                </Button>
+              </div>
+              <ErrorNote error={clearError} />
+            </div>
+          </Modal>
           <ul className="divide-y divide-line">
             {history.map((a) => (
               <ApprovalCard key={a.id} a={a} now={now} onDone={reload} />

@@ -206,6 +206,19 @@ export function forgetStrategyMemory(accountId: string, id: string): void {
   if (r.changes !== 1) throw new HttpError(404, "not_found", "No such strategy.");
 }
 
+/**
+ * Restart: Forget plus a clean ledger. Drops the memory digest, the enclave checkpoint, every approval
+ * and every receipt this agent has on the server, and leaves the brief, levers and name alone. Like
+ * Forget it pauses the agent, so the old thesis can't rebuild the memory before the user resumes.
+ */
+export function restartStrategy(accountId: string, id: string): void {
+  tx((db) => {
+    forgetStrategyMemory(accountId, id);
+    db.prepare("DELETE FROM approvals WHERE strategy_id = ? AND account_id = ?").run(id, accountId);
+    db.prepare("DELETE FROM receipts WHERE strategy_id = ? AND account_id = ?").run(id, accountId);
+  });
+}
+
 // ---- receipts, snapshots ---------------------------------------------------------------------
 
 /** How long the server keeps a receipt after the user's browser has archived it. */
@@ -272,6 +285,19 @@ export function decideApproval(accountId: string, id: string, decision: "approve
     .prepare("UPDATE approvals SET status = ?, signed = ?, updated_at = ? WHERE id = ? AND account_id = ? AND status = 'pending'")
     .run(decision === "approve" ? "approved" : "rejected", signed ? j(signed) : null, now, id, accountId);
   if (r.changes !== 1) throw new HttpError(409, "conflict", "This proposal is no longer pending.");
+}
+
+/**
+ * Clears one agent's approval history: everything no longer waiting on the user. An approved proposal
+ * the enclave has yet to execute is kept, since deleting it would drop a trade the user signed.
+ */
+export function clearApprovalHistory(accountId: string, strategyId: string): number {
+  expireApprovals();
+  return Number(
+    getDb()
+      .prepare("DELETE FROM approvals WHERE account_id = ? AND strategy_id = ? AND status IN ('rejected','executed','failed','expired')")
+      .run(accountId, strategyId).changes,
+  );
 }
 
 function expireApprovals(): void {

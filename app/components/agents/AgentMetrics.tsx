@@ -2,15 +2,16 @@
 // What an owner sees about their agent. Financial numbers are computed in this browser from the
 // agent's own sealed receipts; nothing here comes from our server in plaintext.
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
 import { type OpenedStrategy, pollKeys, useApprovals, useReceipts, useSnapshot } from "@/lib/client/hooks";
-import { deleteRevisions, forgetStrategy } from "@/lib/client/memory";
+import { clearLog, deleteRevisions, forgetStrategy, logClearedKey } from "@/lib/client/memory";
 import { reloadPoll } from "@/lib/client/poll";
 import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
-import { Button, Card, Pill, ago, cx, usd } from "../ui";
+import { Button, Card, ErrorNote, Modal, Pill, ago, cx, usd } from "../ui";
 
 type SnapshotData = NonNullable<ReturnType<typeof useSnapshot>["data"]>;
 
@@ -150,6 +151,30 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
     });
   };
 
+  const [confirmingRestart, setConfirmingRestart] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+
+  async function restart() {
+    if (!accountId) return;
+    setRestartError(null);
+    const res = await run(
+      "restart",
+      async () => {
+        // Server first: a failed request leaves everything intact.
+        await forgetStrategy(accountId, agent.id, { restart: true });
+        clearLog(logClearedKey(accountId, agent.id));
+      },
+      {
+        reload: accountId ? [pollKeys.strategies(accountId), pollKeys.receipts(accountId), pollKeys.approvals(accountId)] : [],
+        success: "Agent restarted",
+        successBody: "Clean slate on the same brief and levers. Paused until you resume it.",
+        errorToast: false,
+      },
+    );
+    if (res?.ok) setConfirmingRestart(false);
+    else if (res && !res.cancelled) setRestartError(res.error);
+  }
+
   const terminate = () => {
     if (!confirm("Terminate this agent and delete all its receipts and memory?")) return;
     void run(
@@ -183,6 +208,34 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
         </div>
       }
     >
+      <Modal open={confirmingRestart} onClose={() => !busy && setConfirmingRestart(false)} title="Restart this agent?">
+        <div className="space-y-4 text-sm">
+          <p className="text-dim">
+            This resets the agent to a clean slate. It cannot be undone, and nothing is backed up. It clears:
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-dim">
+            <li>approval history and any pending proposals</li>
+            <li>both memories: this browser&apos;s long-term memory and the enclave&apos;s checkpoint</li>
+            <li>the encrypted activity log, and so the stats above</li>
+          </ul>
+          <p className="text-dim">
+            Its name, brief and every lever stay exactly as they are. Your funds are untouched.
+          </p>
+          <p className="text-warn">
+            A thesis that counts trades starts over from zero, so the agent may repeat trades it has already made. It stays
+            <span className="text-text"> paused</span> until you press Resume.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmingRestart(false)} disabled={!!busy}>
+              Cancel
+            </Button>
+            <Button onClick={() => void restart()} loading={busy === "restart"} disabled={!!busy}>
+              {busy === "restart" ? "Restarting…" : "Restart agent"}
+            </Button>
+          </div>
+          <ErrorNote error={restartError} />
+        </div>
+      </Modal>
       <PauseNote id={agent.id} status={status} loading={busy === "pause-suggestion"} disabled={!!busy} onPause={() => pause("pause-suggestion")} />
       {type === "financial" ? <FinancialStats id={agent.id} /> : <PlaceholderStats type={type} />}
       <div className="mt-4 flex flex-wrap gap-2 border-t border-dashed border-line pt-3">
@@ -195,6 +248,9 @@ export function AgentMetrics({ agent }: { agent: OpenedStrategy }) {
             Resume
           </Button>
         )}
+        <Button variant="ghost" loading={busy === "restart"} disabled={!!busy} onClick={() => setConfirmingRestart(true)}>
+          Restart
+        </Button>
         <Button variant="danger" loading={busy === "terminate"} disabled={!!busy} onClick={terminate}>
           Terminate
         </Button>
