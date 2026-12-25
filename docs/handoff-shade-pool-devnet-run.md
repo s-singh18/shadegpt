@@ -1,6 +1,6 @@
 # Handoff: run the `shade_pool` test suite on devnet, keeping the SOL recoverable
 
-_Written 2026-12-24. Nothing has run on devnet yet. **Update, 2026-12-24:** the persistent-fixtures change (§ The change) is in `tests/shade_pool.ts` and passed on localnet; it isn't committed yet. The program and MXE are deployed (see [handoff-shade-pool-devnet.md](handoff-shade-pool-devnet.md), Resume item 5)._
+_Written 2026-12-24. Nothing has run on devnet yet. **Update, 2026-12-24:** the persistent-fixtures change (§ The change) is in `tests/shade_pool.ts` and passed on localnet; it is committed in `1d777fb`. The program and MXE are deployed (see [handoff-shade-pool-devnet.md](handoff-shade-pool-devnet.md), Resume item 5)._
 
 ## Goal
 
