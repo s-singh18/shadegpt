@@ -38,6 +38,9 @@ const nextConfig: NextConfig = {
   output: "standalone", // deploy/Dockerfile copies .next/standalone
   poweredByHeader: false,
   transpilePackages: ["@shade/shared"],
+  // The Pyth receiver SDK (server only, lib/server/pythPost.ts) and what it brings: loaded by Node at
+  // run time, never bundled. @shade/shared/pythPost requires its CommonJS build.
+  serverExternalPackages: ["@pythnetwork/pyth-solana-receiver", "@solana/web3.js", "@coral-xyz/anchor", "jito-ts"],
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {

@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 export const NO_STORE = { "Cache-Control": "no-store" } as const;
 
-export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "unavailable" | "internal";
+export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "rate_limited" | "unavailable" | "internal";
 
 export function jsonError(status: number, code: ErrorCode, message: string): Response {
   return Response.json({ error: { code, message } }, { status, headers: NO_STORE });
