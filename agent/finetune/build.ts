@@ -6,20 +6,26 @@
 //   3. write data/scenarios-{train,valid,eval}.jsonl (the six original families),
 //      data/scenarios-v4-{train,valid}.jsonl + data/scenarios-eval-v2.jsonl (the v4 families) and
 //      data/scenarios-v5-{train,valid}.jsonl + data/scenarios-eval-v3.jsonl (v5: OR rules, sizing
-//      to fit the limits, alternation rebuilt, the frequency fields production prompts carry), each
-//      from its own seed so the earlier eval files keep their bytes, for the eval script, and
+//      to fit the limits, alternation rebuilt, the frequency fields production prompts carry) and
+//      data/scenarios-v6-{train,valid}.jsonl + data/scenarios-eval-v4.jsonl (v6: sell-backs of
+//      fee-shaved holdings, thresholds next to the index, the allocation cap and per-side caps at
+//      the edge, down days), each from its own seed so the earlier eval files keep their bytes, for
+//      the eval script, and
 //      data/mlx/{train,valid}.jsonl, all sets mixed, in the chat format mlx_lm.lora reads. v4's
 //      alternate rows stay out of the mix: their setups biased the model toward an allocation-cap
-//      block (v5 rebuilds that family).
+//      block (v5 rebuilds that family). v5's stay out too: v6's sell-backs teach alternation with
+//      the fee-shaved sell-back, and one wording of the sell rule beats two.
 //
 // Only public market data goes in. Never add users' strategies, memory or receipts here.
 //
 //   pnpm --filter @shade/agent ft:build [--train 3600] [--eval 300] [--seed 7]
 //     [--v4-train 3600] [--v4-eval 400] [--v4-seed 404]
-//     [--v5-train 4800] [--v5-eval 380] [--v5-seed 505] [--refresh]
+//     [--v5-train 4800] [--v5-eval 380] [--v5-seed 505]
+//     [--v6-train 2400] [--v6-eval 300] [--v6-seed 606] [--refresh]
 // --train, --eval and --seed must stay at their defaults for scenarios-eval.jsonl to keep its bytes,
 // and the --v4-* ones for scenarios-eval-v2.jsonl. eval-v2 is frozen: once written it is only
 // checked against the regenerated set (every field but the reasoning text, whose format v5 changed).
+// eval-v3 and eval-v4 are frozen byte for byte: written once, then the regenerated set must match.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -27,6 +33,7 @@ import { buildMessages } from "../src/llm/prompt";
 import { HELD_OUT_PHRASING, type MarketDay, PHRASINGS, type Scenario, generate, rng, traceAction, trainingAnswer } from "./scenarios";
 import { V4_FRAMES, V4_HELD_OUT_FRAME, generateV4 } from "./scenarios-v4";
 import { V5_FRAMES, V5_HELD_OUT_FRAME, generateV5 } from "./scenarios-v5";
+import { V6_FAMILIES, V6_FRAMES, V6_HELD_OUT_FRAME, generateV6 } from "./scenarios-v6";
 
 const TRAIN_END = "2025-01-01";
 const EVAL_START = "2025-07-01";
@@ -44,6 +51,9 @@ const { values: args } = parseArgs({
     "v5-train": { type: "string", default: "4800" },
     "v5-eval": { type: "string", default: "380" },
     "v5-seed": { type: "string", default: "505" },
+    "v6-train": { type: "string", default: "2400" },
+    "v6-eval": { type: "string", default: "300" },
+    "v6-seed": { type: "string", default: "606" },
     refresh: { type: "boolean", default: false },
   },
 });
@@ -126,6 +136,13 @@ function freezeEvalV2(file: string, rows: unknown[]) {
   }
 }
 
+/** eval-v3 and later compare checkpoints byte for byte: written once, then the regenerated set must match. */
+function freezeExact(file: string, rows: unknown[]) {
+  const text = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  if (!existsSync(file)) return writeFileSync(file, text);
+  if (readFileSync(file, "utf8") !== text) throw new Error(`${path.basename(file)} no longer matches what its generator gives: an rng call or a trace line on its path changed`);
+}
+
 async function main() {
   const days = await marketDays();
   const trainDays = days.filter((d) => d.date < TRAIN_END);
@@ -163,6 +180,16 @@ async function main() {
   const valid5 = tag(train5All.slice(nTrain5), "valid").map((s) => ({ ...s, id: `v5-${s.id}` }));
   const eval5 = tag(generateV5(r5, evalDays, Number(args["v5-eval"]), all5), "eval").map((s) => ({ ...s, id: `v3-${s.id}` }));
 
+  // v6: its own rng too. Same time split; the last frame is eval-only.
+  const r6 = rng(Number(args["v6-seed"]));
+  const nTrain6 = Number(args["v6-train"]);
+  const seen6 = Array.from({ length: V6_FRAMES - 1 }, (_, i) => i);
+  const all6 = Array.from({ length: V6_FRAMES }, (_, i) => i);
+  const train6All = generateV6(r6, trainDays, Math.round(nTrain6 * 1.05), seen6);
+  const train6 = tag(train6All.slice(0, nTrain6), "train").map((s) => ({ ...s, id: `v6-${s.id}` }));
+  const valid6 = tag(train6All.slice(nTrain6), "valid").map((s) => ({ ...s, id: `v6-${s.id}` }));
+  const eval6 = tag(generateV6(r6, evalDays, Number(args["v6-eval"]), all6), "eval").map((s) => ({ ...s, id: `v4-${s.id}` }));
+
   mkdirSync(path.join(DIR, "mlx"), { recursive: true });
   writeJsonl(path.join(DIR, "scenarios-train.jsonl"), stripTrace(train));
   writeJsonl(path.join(DIR, "scenarios-valid.jsonl"), stripTrace(valid));
@@ -172,7 +199,10 @@ async function main() {
   freezeEvalV2(path.join(DIR, "scenarios-eval-v2.jsonl"), stripTrace(eval4));
   writeJsonl(path.join(DIR, "scenarios-v5-train.jsonl"), stripTrace(train5));
   writeJsonl(path.join(DIR, "scenarios-v5-valid.jsonl"), stripTrace(valid5));
-  writeJsonl(path.join(DIR, "scenarios-eval-v3.jsonl"), stripTrace(eval5));
+  freezeExact(path.join(DIR, "scenarios-eval-v3.jsonl"), stripTrace(eval5));
+  writeJsonl(path.join(DIR, "scenarios-v6-train.jsonl"), stripTrace(train6));
+  writeJsonl(path.join(DIR, "scenarios-v6-valid.jsonl"), stripTrace(valid6));
+  freezeExact(path.join(DIR, "scenarios-eval-v4.jsonl"), stripTrace(eval6));
   // Both sets in one shuffled file (a separate rng, so the scenarios above don't move).
   const mix = (xs: Scenario[], seed: number) => {
     const rs = rng(seed);
@@ -183,11 +213,11 @@ async function main() {
     }
     return out;
   };
-  const noV4Alternate = (xs: Scenario[]) => xs.filter((s) => s.family !== "alternate");
-  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), mix([...train, ...noV4Alternate(train4), ...train5], 1));
-  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), mix([...valid, ...noV4Alternate(valid4), ...valid5], 2));
-  const disagree = [train, valid, evalSet, train4, eval4, train5, eval5].map((xs) => xs.filter((s) => !agrees(s)).length);
-  console.log(`trace disagrees with gold: train ${disagree[0]}, valid ${disagree[1]}, eval ${disagree[2]}, v4 train ${disagree[3]}, v4 eval ${disagree[4]}, v5 train ${disagree[5]}, v5 eval ${disagree[6]} (dropped from the mlx files)`);
+  const noAlternate = (xs: Scenario[]) => xs.filter((s) => s.family !== "alternate");
+  writeJsonl(path.join(DIR, "mlx", "train.jsonl"), mix([...train, ...noAlternate(train4), ...noAlternate(train5), ...train6], 1));
+  writeJsonl(path.join(DIR, "mlx", "valid.jsonl"), mix([...valid, ...noAlternate(valid4), ...noAlternate(valid5), ...valid6], 2));
+  const disagree = [train, valid, evalSet, train4, eval4, train5, eval5, train6, eval6].map((xs) => xs.filter((s) => !agrees(s)).length);
+  console.log(`trace disagrees with gold: train ${disagree[0]}, valid ${disagree[1]}, eval ${disagree[2]}, v4 train ${disagree[3]}, v4 eval ${disagree[4]}, v5 train ${disagree[5]}, v5 eval ${disagree[6]}, v6 train ${disagree[7]}, v6 eval ${disagree[8]} (dropped from the mlx files)`);
 
   const share = (xs: Scenario[]) => `${xs.length} (${Math.round((100 * xs.filter((x) => x.gold.action === "SWAP").length) / Math.max(1, xs.length))}% SWAP)`;
   console.log(`market days: ${days.length} (${days[0]?.date} → ${days.at(-1)?.date}); train ${trainDays.length} before ${TRAIN_END}, eval ${evalDays.length} from ${EVAL_START}`);
@@ -195,8 +225,10 @@ async function main() {
   console.log(`v4 train ${share(train4)}, valid ${share(valid4)}, eval-v2 ${share(eval4)}; eval-v2 frame ${V4_HELD_OUT_FRAME} is unseen in training`);
   const freq = (xs: Scenario[]) => `${Math.round((100 * xs.filter((x) => x.input.levers.maxTradesPerDay !== undefined).length) / Math.max(1, xs.length))}%`;
   console.log(`v5 train ${share(train5)}, valid ${share(valid5)}, eval-v3 ${share(eval5)}; ${freq(train5)} of v5 train with the frequency fields; eval-v3 frame ${V5_HELD_OUT_FRAME} is unseen in training`);
-  const mixed = [...train, ...noV4Alternate(train4), ...train5];
-  console.log(`mlx train: ${mixed.length} rows (v4 alternate left out), ${freq(mixed)} with the frequency fields`);
+  console.log(`v6 train ${share(train6)}, valid ${share(valid6)}, eval-v4 ${share(eval6)}; ${freq(train6)} of v6 train with the frequency fields; eval-v4 frame ${V6_HELD_OUT_FRAME} is unseen in training`);
+  console.log(`v6 train by family: ${V6_FAMILIES.map((f) => `${f} ${share(train6.filter((s) => s.family === f))}`).join(", ")}`);
+  const mixed = [...train, ...noAlternate(train4), ...noAlternate(train5), ...train6];
+  console.log(`mlx train: ${mixed.length} rows (v4 and v5 alternate left out), ${freq(mixed)} with the frequency fields`);
   console.log(`wrote ${path.relative(process.cwd(), DIR)}/`);
 }
 

@@ -57,7 +57,7 @@ const joinOr = (xs: string[]) => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).
 const opposite = (s: Side): Side => (s === "buy" ? "sell" : "buy");
 
 /** Positions (cost basis) and the day-start value again, after a family changed the balances. */
-function rebook(r: Rng, st: Setup) {
+export function rebook(r: Rng, st: Setup) {
   st.state.positions = {};
   for (const c of COINS) {
     if (st.balances[c] > 0) st.state.positions[c] = { units: st.balances[c], costUsd: round((st.balances[c] * st.prices[c]) / (1 + round(between(r, -60, 120), 1) / 100)) };
@@ -65,7 +65,7 @@ function rebook(r: Rng, st: Setup) {
   st.state.dayStartValueUsd = round(portfolioValueUsd(st.balances, st.prices));
 }
 
-const setHolding = (st: Setup, usd: number) => {
+export const setHolding = (st: Setup, usd: number) => {
   st.balances[st.a] = usd > 0 ? round(usd / st.prices[st.a], 6) : 0;
 };
 
@@ -257,7 +257,7 @@ const condsOf = (spec: Spec) => [...spec.branches.flatMap((b) => b.when), ...spe
  * so the daily cap and the spacing get exercised. Clock and trade times are snapped to whole
  * seconds, so "seconds_ago" converts to minutes exactly as the guardrail compares milliseconds.
  */
-function withFrequency(r: Rng, st: Setup, spec: Spec, block: boolean): boolean {
+export function withFrequency(r: Rng, st: Setup, spec: Spec, block: boolean): boolean {
   const pre = RISK_PRESETS[st.levers.riskPreset];
   const custom = r() < 0.5;
   st.levers.maxTradesPerDay = custom ? pick(r, [1, 2, 3, 4, 5, 6, 8, 10, 12, 20].filter((x) => x <= pre.maxTradesPerDay)) : pre.maxTradesPerDay;

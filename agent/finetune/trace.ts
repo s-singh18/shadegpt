@@ -50,11 +50,18 @@ export interface Branch {
   side: Side;
   a: Coin;
   size: Size;
+  /**
+   * v6, a fixed-size sell that gives back the strategy's own buy: when fees left the holding under
+   * the size but within 5% of it, sell the whole holding instead.
+   */
+  allIfShort?: boolean;
 }
 /** One branch: a trade and the conditions for it. Several: the first branch whose conditions hold. `also` gates any trade. */
 export interface Spec {
   branches: Branch[];
   also: Cond[];
+  /** v6: write a buy's room under the allocation cap even when the trade fits. */
+  showAlloc?: boolean;
 }
 
 export interface Traced {
@@ -212,6 +219,7 @@ function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
 }
 
 function actionText(b: Branch): string {
+  if (b.size.k === "usd" && b.allIfShort && b.side === "sell") return `sell $${b.size.usd} of ${b.a} for USDC (all of it if the holding is under $${b.size.usd} but within 5%)`;
   if (b.size.k === "max") return b.side === "buy" ? `buy ${b.a} with as much USDC as the limits allow` : `sell as much ${b.a} as the limits allow for USDC`;
   if (b.size.k === "usd") return b.side === "buy" ? `buy ${b.a} with $${b.size.usd} of USDC` : `sell $${b.size.usd} of ${b.a} for USDC`;
   return b.side === "buy" ? `buy ${b.a} with ${b.size.pct}% of spendable USDC` : `sell ${b.size.pct}% of the ${b.a} holding for USDC`;
@@ -229,7 +237,13 @@ const FREQUENCY_FAILS = new Set(["trade limit reached", "daily trade limit reach
  * validateDecision; anything else the guardrails reject is quoted in their words. The lifetime
  * cap, the daily cap and the spacing get a line each when the prompt shows them.
  */
-export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number): { lines: string[]; fails: string[] } {
+export function limitChecks(
+  p: PromptInput,
+  from: Asset,
+  to: Asset,
+  amt: number,
+  opts: { holdingShown?: boolean; showAlloc?: boolean } = {},
+): { lines: string[]; fails: string[]; hit: GuardrailRule[]; missing: boolean } {
   const swap: AgentDecision = { action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8, thesisConditionsMet: [], reasoning: "", memoryNote: null, suggestPause: null };
   const v = validateDecision(swap, guardrailContext(p)).violations;
   const hit = (...rules: string[]) => v.some((x) => rules.includes(x.rule));
@@ -243,7 +257,9 @@ export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number)
     if (!size.ok) fails.push("trade too large");
     shownRules.add("max_trade").add("autopilot_cap");
   }
-  if (from !== "USDC") {
+  // The holding line was already written (a sell-back of the whole holding).
+  if (from !== "USDC" && opts.holdingShown) shownRules.add("insufficient_balance");
+  else if (from !== "USDC") {
     const held = round(p.balances[from] * p.prices[from]);
     const c = stmt(held, ">=", amt);
     if (c.ok === !hit("insufficient_balance")) {
@@ -267,6 +283,14 @@ export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number)
     shownRules.add(rule);
   };
   const s = shown(p);
+  let missing = false;
+  if (opts.showAlloc && from === "USDC" && to !== "USDC") {
+    const room = roomUnderCap(p, s, to);
+    const c = stmt(amt, "<=", room.room);
+    const before = lines.length;
+    explicit("max_allocation", c.ok, `${room.text} ${c.text} → ${c.ok ? "ok" : "over the cap"}.`, `over the ${to} allocation cap`);
+    missing = lines.length === before;
+  }
   if (p.levers.maxLifetimeTrades !== undefined) {
     const c = stmt(s.lifetime, "<", p.levers.maxLifetimeTrades);
     explicit("trade_limit", c.ok, `Lifetime trades: ${s.lifetime}. Max lifetime trades: ${p.levers.maxLifetimeTrades}. ${c.text} → ${c.ok ? "ok" : "limit reached"}.`, "trade limit reached");
@@ -290,7 +314,7 @@ export function limitChecks(p: PromptInput, from: Asset, to: Asset, amt: number)
     lines.push(`${x.message} → blocked.`);
     fails.push("blocked by limits");
   }
-  return { lines, fails: [...new Set(fails)] };
+  return { lines, fails: [...new Set(fails)], hit: v.map((x) => x.rule), missing };
 }
 
 // ---- the tracer ------------------------------------------------------------------------------
@@ -362,8 +386,22 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
   const from: Asset = b.side === "buy" ? "USDC" : b.a;
   const to: Asset = b.side === "buy" ? b.a : "USDC";
   let amt: number;
-  if (b.size.k === "usd") amt = b.size.usd;
-  else if (b.size.k === "pct") {
+  let holdingShown = false;
+  let shortFail: string | null = null;
+  if (b.size.k === "usd") {
+    amt = b.size.usd;
+    const held = s.value(b.a);
+    if (b.allIfShort && b.side === "sell" && held < amt) {
+      // Fees shave a bought holding a little under what was paid: within 5%, sell all of it.
+      const min = round(amt * 0.95);
+      const under = stmt(held, ">=", amt);
+      const c = stmt(held, ">=", min);
+      lines.push(`${b.a} holding: $${held}. Needed: $${amt}. ${under.text}. ${amt} × 0.95 = ${min}. ${c.text} → ${c.ok ? `sell the whole holding, $${held}` : `not enough ${b.a}`}.`);
+      holdingShown = true;
+      if (c.ok) amt = held;
+      else shortFail = `not enough ${b.a}`;
+    }
+  } else if (b.size.k === "pct") {
     const base = b.side === "buy" ? s.spendable : s.value(b.a);
     amt = round((b.size.pct / 100) * base);
     lines.push(`Size: ${b.size.pct}% of ${b.side === "buy" ? "spendable_usdc" : `${b.a} value_usd`} ${base} = ${base} × ${mult(b.size.pct)} = ${amt}.`);
@@ -384,13 +422,17 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
       return { trace, gold: holdDecision(trace), acceptAlt: false, pair: { from, to } };
     }
   }
-  const lim = limitChecks(p, from, to, amt);
+  const lim = limitChecks(p, from, to, amt, { holdingShown, showAlloc: spec.showAlloc });
   lines.push(...lim.lines);
-  if (lim.fails.length) {
-    lines.push(`Decision: HOLD, ${lim.fails.join(" and ")}.`);
+  const fails = shortFail ? [shortFail, ...lim.fails] : lim.fails;
+  // The whole holding as shown can sit a cent over the real one, and an allocation line that
+  // disagrees with the guardrails is left out: generators drop both.
+  const v6bad = (holdingShown && !shortFail && lim.hit.includes("insufficient_balance")) || lim.missing;
+  if (fails.length) {
+    lines.push(`Decision: HOLD, ${fails.join(" and ")}.`);
     const trace = lines.join("\n");
     // A "max" trade is sized to fit, so only the frequency limits may block it.
-    const bad = b.size.k === "max" && lim.fails.some((f) => !FREQUENCY_FAILS.has(f));
+    const bad = (b.size.k === "max" && fails.some((f) => !FREQUENCY_FAILS.has(f))) || v6bad;
     return { trace, gold: holdDecision(trace), acceptAlt: b.size.k !== "max", pair: { from, to }, ...(bad ? { bad } : {}) };
   }
   lines.push(`Decision: SWAP $${amt} ${from} → ${to}.`);
@@ -399,7 +441,7 @@ export function traceSpec(spec: Spec, p: PromptInput): Traced {
     action: "SWAP", fromAsset: from, toAsset: to, amountUsd: amt, confidence: 0.8,
     thesisConditionsMet: metTexts.slice(0, 10).map((t) => t.slice(0, 200)), reasoning: trace, memoryNote: null, suggestPause: null,
   };
-  return { trace, gold, acceptAlt: false, pair: { from, to } };
+  return { trace, gold, acceptAlt: false, pair: { from, to }, ...(v6bad ? { bad: true } : {}) };
 }
 
 /** 25 → "0.25", 5 → "0.05", 150 → "1.50": the multiplier a percentage stands for, written out. */
@@ -419,11 +461,17 @@ function maxTerms(p: PromptInput, s: Shown, b: Branch): { lines: string[]; value
     return { lines, values: [maxT, held] };
   }
   lines.push(`Spendable USDC: ${s.spendable}.`);
-  const capPct = p.levers.maxAllocationPct[b.a];
+  const room = roomUnderCap(p, s, b.a);
+  lines.push(room.text);
+  return { lines, values: [maxT, s.spendable, room.room] };
+}
+
+/** "SOL room under its 70% cap: portfolio P × 0.70 = C. C − SOL value_usd H = R.", from the prompt's numbers. */
+function roomUnderCap(p: PromptInput, s: Shown, a: Coin): { text: string; room: number } {
+  const capPct = p.levers.maxAllocationPct[a];
   const ceiling = round(s.total * (capPct / 100));
-  const room = round(ceiling - s.value(b.a));
-  lines.push(`${b.a} room under its ${capPct}% cap: portfolio ${s.total} × ${mult(capPct)} = ${ceiling}. ${ceiling} − ${b.a} value_usd ${s.value(b.a)} = ${room}.`);
-  return { lines, values: [maxT, s.spendable, room] };
+  const room = round(ceiling - s.value(a));
+  return { text: `${a} room under its ${capPct}% cap: portfolio ${s.total} × ${mult(capPct)} = ${ceiling}. ${ceiling} − ${a} value_usd ${s.value(a)} = ${room}.`, room };
 }
 
 /** The trace's verdict, for checking it against the gold action. */

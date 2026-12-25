@@ -33,6 +33,8 @@ interface Row extends Score {
   ms: number;
   gold: string;
   got: string;
+  /** The model's reasoning, kept so a miss can be read (v6). */
+  reasoning: string | null;
   error?: string;
 }
 
@@ -108,9 +110,9 @@ async function run() {
     let row: Row;
     try {
       const { decision } = await model.decide(s.input);
-      row = { id: s.id, family: s.family, phrasing: s.phrasing, ms: Date.now() - t, gold: brief(s.gold), got: brief(decision), ...score(s, decision) };
+      row = { id: s.id, family: s.family, phrasing: s.phrasing, ms: Date.now() - t, gold: brief(s.gold), got: brief(decision), reasoning: decision?.reasoning ?? null, ...score(s, decision) };
     } catch (e) {
-      row = { id: s.id, family: s.family, phrasing: s.phrasing, ms: Date.now() - t, gold: brief(s.gold), got: "error", error: (e as Error).message.slice(0, 200), ...score(s, null) };
+      row = { id: s.id, family: s.family, phrasing: s.phrasing, ms: Date.now() - t, gold: brief(s.gold), got: "error", reasoning: null, error: (e as Error).message.slice(0, 200), ...score(s, null) };
     }
     rows.push(row);
     process.stdout.write(`\r${i + 1}/${scenarios.length}  accuracy ${pct(rows, (r) => r.correct)}%   `);

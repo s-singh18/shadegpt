@@ -57,13 +57,31 @@ in minutes), and about one HOLD in six is a met thesis that one of them blocks. 
 families are reused with those fields added; v4's own alternate rows stay out of the training mix.
 Percentages are written out as a multiplication (`25% of spendable_usdc 1710 = 1710 × 0.25 = 427.5`).
 
+`scenarios-v6.ts` adds (`scenarios-eval-v4.jsonl`, held-out frame 3):
+
+| family | thesis | the skill |
+|---|---|---|
+| `sellback` | alternation, and round trips (buy on A, sell the same amount back on B) | swap fees leave a bought holding just under its size: within 5%, sell the whole holding (`39.94 >= 38 is true → sell the whole holding, $39.94.`); further short, hold |
+| `edge` | thresholds within a few points of the index, equality included, often at a classification boundary | compare the number, not the label ("above 75" at 73, classed Greed, is a hold) |
+| `alloc_near` | buys just under or just over the asset's allocation cap, half without the frequency fields | the room under the cap written out (`… = 16.86. 25 <= 16.86 is false → over the cap.`), so a cap block is computed, never assumed |
+| `cap_edge` | per-side caps exactly reached or one short, over history with both sides | count only that side's trades |
+| `downday` | single and AND conditions on a down day | `day_start_value_usd` above `value_usd`: not a block |
+
+v6 also moves `day_start_value_usd` away from `value_usd` on most of its rows (every earlier row had
+the two equal). It stays inside the drawdown limit: the prompt shows no drawdown limit, and the loop
+stands down on a breach before the model runs, so the trace never checks drawdown.
+
 **Frozen eval files.** `scenarios-eval.jsonl` (sha256 `1be25383…`) and `scenarios-eval-v2.jsonl`
 keep their bytes: each set comes from its own seed, and `ft:build` only checks eval-v2 against the
-regenerated set once it exists. Check the hash after every build.
+regenerated set once it exists. eval-v3 and eval-v4 are written once, then byte-checked on every
+build. Check the hash after every build.
 
-**Held out of every training set:** the tick test's theses and numbers, and three tick shapes
+**Held out of every training set:** the tick test's theses and numbers, and six tick shapes
 (`unless`, `two_assets`, `daily_cap`: an "unless" exception, a condition on two assets at once, a
-cap per day in the thesis). The tests fail if a training thesis comes close.
+cap per day in the thesis; v6's `round_trip`, `fg_range`, `near_cap`: a sell-back gated on holding
+the asset, a range on the index, repeated buys up to a tight allocation cap on a down day). The tests
+fail if a training thesis comes close. The tick test counts a trade in the opposite direction of the
+one wanted as a false swap, and `ft:eval` keeps each answer's reasoning in its run file.
 
 ## Run it
 
@@ -96,8 +114,8 @@ pnpm ft:eval --compare ollama-qwen3-4b,mlx-4b-base,mlx-4b-lora
 # app seals them (frequency fields on); --no-freq reproduces the prompts of runs before v5.
 ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model pnpm ft:ticktest --name mlx-4b-lora
 
-# Score several checkpoints on all three evals and the tick test (copy runs/score-v5.sh)
-cd finetune && caffeinate -ims zsh runs/score-v5.sh 1600 1400 1200 > runs/score-v5.log 2>&1
+# Score several checkpoints on all four evals and the tick test, detached (runs/score-v6.sh)
+cd finetune && nohup caffeinate -ims zsh runs/score-v6.sh 800 1000 1200 1400 1600 > runs/score-v6.log 2>&1 < /dev/null &
 ```
 
 Train and score on AC power with the lid open: on battery the Mac throttles until requests time out.
