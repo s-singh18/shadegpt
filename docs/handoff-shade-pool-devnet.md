@@ -1,6 +1,6 @@
 # Handoff: get `shade_pool` running on devnet (after M2 lands)
 
-_Written 2026-12-23. As of this writing, `shade_pool` is **not deployed anywhere but localnet**._
+_Written 2026-12-23. **Deployed to devnet 2026-12-24** (see Resume here, item 5)._
 
 ## Goal
 
@@ -55,7 +55,7 @@ d757e6acc25570a33106a29767b27e07017fcf648196b2f3b77e14986879f1ce  withdraw.arcis
 
 ## Changed after this was written (2026-12-23)
 
-- **Pricing is answered.** `refresh_price` reads any third-party `PriceUpdateV2` on the pinned feed. Devnet has stable SOL/USD accounts rewritten every ~2 s (e.g. `HB9yUZ6…`), so the devnet test refreshes from one of them and needs no Hermes key.
+- **Pricing is answered.** `refresh_price` reads any `PriceUpdateV2` on the pinned feed, owned by the Pyth receiver. On devnet no account is fresh enough on its own (see the run results under step 6), so the suite posts a fresh Hermes update first, which needs `PYTH_API_KEY`.
 - **Parameters changed:**
   - `max_price_age_slots` → `max_price_age_secs`, measured on Pyth's `publish_time`. Use **5–15 s** on devnet.
   - `init_pool` now requires `lp_exit_delay_slots ≥ stall_slots`.
@@ -75,7 +75,7 @@ d757e6acc25570a33106a29767b27e07017fcf648196b2f3b77e14986879f1ce  withdraw.arcis
   - The escape hatch and the Pyth guards that need extra pools are skipped. The LP removes its reserve at the end.
   - `after()` claims computation rent, closes the token accounts and sweeps everything to `2H89…aB4`.
   - Before running, copy `target/devnet/shade_pool.json` over `target/idl/`.
-- **Revised costs:** program rent is 2.077 SOL, not 2.08. A test run strands about 0.03 SOL (2 pools, 5 ledgers, fees), not 0.005–0.01.
+- **Revised costs:** program rent is 2.077 SOL, not 2.08. A test run as written strands about 0.056 SOL (2 pools, 8 vaults, 4 mints, 4 ledgers, fees), plus about 0.01 once for the comp defs. Recounted 2026-12-24; the earlier 0.03 was low. The plan to make it reusable is in [handoff-shade-pool-devnet-run.md](handoff-shade-pool-devnet-run.md).
 
 ## Resume here (2026-12-24)
 
@@ -85,7 +85,7 @@ Do these in order:
 2. **RPC.** The user rotated the Helius key and put it in `solana/pool/.env.devnet` as `HELIUS_DEVNET_RPC=…` (git-ignored by the root `.env*` rule). `agent/.env` `SOLANA_RPC_URL` is also updated.
    - Load it without echoing: `set -a; source solana/pool/.env.devnet; set +a`, then use `"$HELIUS_DEVNET_RPC"`.
    - Never `cat` the file or print the variable.
-3. **GitHub CLI.** The user is installing `gh` (`brew install gh`, then `gh auth login`). Check with `gh auth status`.
+3. ✅ **Circuit release published (2026-12-24):** [`shade-pool-circuits-v1`](https://github.com/s-singh18/shadegpt/releases/tag/shade-pool-circuits-v1), a prerelease tagged on `main`. All four `.arcis` files and `SHA256SUMS` were downloaded anonymously, and each matched `SHA256SUMS`. The original instructions follow for reference. `gh` is installed and authenticated as `s-singh18`.
    - The repo `s-singh18/shadegpt` is public, so the ARX nodes can download release assets anonymously.
    - Publish the release only after the user's yes:
      ```sh
@@ -98,9 +98,27 @@ Do these in order:
    - Then verify each URL: `curl -sL https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v1/<name>.arcis | shasum -a 256`, and compare with `SHA256SUMS`.
 4. **SOL.** Measured 2026-12-24 on the public devnet RPC: deploy wallet `4SQP…DvPQ` holds 1.145 SOL, and `2H89…aB4` holds 3.51.
    - The user sends about 1.05 SOL to `4SQP…DvPQ` themselves.
-   - Needed: about 2.17 (2.077 program rent, about 0.052 MXE, about 0.03 per test run, fees).
+   - Needed: about 2.17 (2.077 program rent, about 0.052 MXE, about 0.03 per test run as first estimated, fees; recounted to about 0.06, see item 6).
    - Ask before spending.
-5. **Step 2's deploy** (below, with `target/devnet/shade_pool.so`), then step 3's devnet run. Before the run, `cp target/devnet/shade_pool.json target/idl/`; restore the localnet IDL after.
+5. ✅ **Deployed to devnet (2026-12-24).**
+   - **Program:** `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, ProgramData `EViVFvQ8…P3he`, upgrade authority `4SQP…DvPQ`, slot 536694203. Deploy signature `xZEV6oGw…oXxLg`.
+   - It was deployed through the saved buffer `~/.config/solana/shade_pool-devnet-buffer.json` (`GMKJ…JedT`), which was consumed. The on-chain bytes match `target/devnet/shade_pool.so` (sha256 `6cbb8a56…`).
+   - **MXE:** `arcium deploy --skip-deploy --cluster-offset 456 --recovery-set-size 4 --program-keypair ~/.config/solana/shade_pool-devnet.json --program-name shade_pool`. Pass the program keypair explicitly, because `target/deploy/` holds the localnet key. MXE init `3B8XErxx…Gauq1`, key recovery material `zT1gZQrG…awgPj`.
+   - **Cost:** the wallet went from 2.645 to 0.512 SOL: 2.081 for the program (2.077 of it rent) and 0.052 for the MXE.
+   - **RPC:** `solana/pool/.env.devnet` holds only the Helius **API key** in `HELIUS_DEVNET_RPC`, not a URL. Build the URL in-shell without echoing it: `RPC="https://devnet.helius-rpc.com/?api-key=$HELIUS_DEVNET_RPC"`.
+6. **Step 3's devnet run: passing as of 2026-12-24.** Follow [handoff-shade-pool-devnet-run.md](handoff-shade-pool-devnet-run.md): first make the test fixtures persistent so the rent is paid once. The first run then locks about 0.06–0.07 SOL in reusable accounts, and later runs cost about 0.003.
+   - **First run, 2026-12-24 (Helius RPC): 5 passing, 2 pending, 7 failing.**
+     - **Worked:**
+       - All four comp defs registered, with the off-chain source from `shade-pool-circuits-v1`. So the nodes accept the release hashes.
+       - Deposits and withdrawals pass, at 3.2–5.7 s per MPC step.
+       - The LP exit, the end-of-run withdrawals (custody ends empty) and the Pyth guard test pass.
+       - The fixtures file is created (mode 600).
+     - **Failed:** every test that calls `refresh_price` on the main pool fails with `StalePrice`. The account the suite read, `HB9yUZ6…`, had a price about 15 minutes old that never moved, measured three times over a minute (publish 2026-12-25T02:22:43Z). The pool allows 30 s.
+     - **Cause, found after the run:** `HB9yUZ6…` is a third party's `PriceUpdateV2` account, not Pyth's own feed, and it's now updated only rarely. Pyth's shard-0 SOL/USD push account on devnet is `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`, the address `PythSolanaReceiver.getPriceFeedAccountAddress(0, feed)` gives. It updates, but was about 30 s old when measured, so it's still too old for a 15–30 s limit. Since Pyth's Core upgrade (2026-08-26), Hermes needs a Pyth API key (`Authorization: Bearer`); unauthenticated calls get a 401. The receiver program and the `PriceUpdateV2` layout didn't change.
+     - **SOL:** the deploy wallet went from 0.5117 to 0.4303 (−0.0814). Of that, 0.0479 is parked in the 7 fixture signers (recoverable). About 0.034 is locked in rent, all reused by later runs, plus fees.
+   - **Fix:** the suite posts a fresh Hermes update before each refresh (`pushPythPrice()` in `tests/shade_pool.ts`). It fetches the latest signed SOL/USD update with `PYTH_API_KEY` from `.env.devnet`, then posts it to `7UVim…` through `PythSolanaReceiver` (2 transactions, the encoded-VAA account closed afterwards). The Pyth SDKs load through their CommonJS builds, and an npm override pins jito-ts's `@solana/web3.js` to the workspace's 1.99.0.
+   - **Second run, 2026-12-24 (Helius RPC): 12 passing, 2 pending, 0 failing, about 4 min.** The 2 pending are the escape hatch and the localnet-only guard pools, as designed. Cost: 0.4303 → 0.4289 SOL (−0.0014), nothing new locked. 0.0480 SOL stays in the fixture signers for the next run (`POOL_SWEEP_ALL=1` returns it).
+   - **Still open:** the app and agent need the same posting step, with the key kept server-side. The app pool's limit is 15 s, so the push account alone isn't fresh enough.
 
 ## Step 0: confirm M2 has landed
 
@@ -175,7 +193,7 @@ Present this and wait for a yes on each:
 | Program rent, 806,320 bytes (returned if the program is ever closed) | 2.077 |
 | Deploy transactions | ~0.005 |
 | `arcium deploy --skip-deploy` (MXE + key recovery material) | ~0.052 |
-| Each test run, after rent is claimed back (pools, ledgers, fees) | ~0.03 |
+| Each test run as written, after rent is claimed back (pools, vaults, mints, ledgers, fees) | ~0.056 (~0.003 once fixtures persist) |
 | **Total for a first deploy and run** | **≈ 2.17** |
 
 The deploy wallet `4SQP…DvPQ` has about 1.145 SOL, so it needs about 1.0 SOL from `2H89…aB4`. The user sends that themselves.

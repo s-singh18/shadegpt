@@ -9,6 +9,8 @@
     "@arcium-hq/client": "0.20.0-rc.4"
   },
   "devDependencies": {
+    "@pythnetwork/hermes-client": "^3.1.0",
+    "@pythnetwork/pyth-solana-receiver": "^0.17.0",
     "@solana/spl-token": "^0.4.15",
     "@types/bn.js": "^5.1.0",
     "@types/chai": "^4.3.0",
@@ -18,5 +20,10 @@
     "prettier": "^2.6.2",
     "ts-mocha": "^10.0.0",
     "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "jito-ts": {
+      "@solana/web3.js": "1.99.0"
+    }
   }
 }

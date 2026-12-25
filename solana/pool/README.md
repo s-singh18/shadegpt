@@ -177,6 +177,7 @@ ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=
 ```
 
 - **Run time and reuse.** A run takes about 3 minutes, 30 s of which wait for the restarted cluster. Each run mints fresh test tokens and makes a fresh pool, so reruns usually reuse the localnet.
+- **Persistent mode on localnet.** `POOL_PERSIST=1` (fixtures file `POOL_FIXTURES`, default `~/.config/solana/shade-pool-localnet-fixtures.json`) runs the devnet-style persistent path described under "Test on devnet" against the localnet, so it can be tested for free. It skips the escape hatch, which would leave the reused pool in exit mode, and runs the LP exit and the end-of-run withdrawals instead. Missing mints are recreated at their stored addresses, so a restarted localnet works with the same file.
 - **Keep the Mac awake** (`caffeinate -i` in front of both commands). On 2026-12-24 idle sleep stalled one circuit fetch for 23 minutes, and a later sleep cut an escape-hatch run short. After that, the nodes aborted every computation with "Wrong MAC", 20 s each. If computations start taking 20 s or `flowSeeded` stays false, restart the localnet.
 - **Localnet only.** The test refuses any other cluster offset: it stops the cluster's nodes to simulate a stall.
 - **Circuits.** On localnet they're uploaded on chain: the `localnet` feature registers no off-chain source. Rent is free there, so iterating needs no circuit release.
@@ -228,17 +229,44 @@ ARCIUM_CLUSTER_OFFSET=456 ANCHOR_PROVIDER_URL="$HELIUS_DEVNET_RPC" ANCHOR_WALLET
 ```
 
 The same suite, with `LOCALNET = false`:
-- **Pricing.** The main pool prices from the live Pyth SOL/USD account (`HB9yUZ6…`, about 1–5 s old when measured) with the confidence and skew terms off, so ask and bid are exactly the fee either side of the pool's price. The test refreshes before each swap (`max_price_age_secs` = 30 on this test pool) and computes every expectation from the price it just stored.
+- **Pricing.** The main pool prices from Pyth's devnet SOL/USD push account (`7UVim…LiE`). That account lags by about 30 s, so before each refresh the suite posts a fresh Hermes update to it through the Pyth receiver (needs `PYTH_API_KEY` in `.env.devnet`; about 2 transaction fees per post, the update account is closed afterwards) with the confidence and skew terms off, so ask and bid are exactly the fee either side of the pool's price. The test refreshes before each swap (`max_price_age_secs` = 30 on this test pool) and computes every expectation from the price it just stored.
 - **Amounts** shrink 100×: the LP seeds 0.1 base and 30 quote, and users deposit 10 quote or 0.1 base. The test mints its own SPL tokens, so they cost only rent.
 - **Skipped:** the escape hatch (it stops Docker nodes), and the Pyth guards that each need a pool of their own (`FeedMismatch`, `WideConfidence`, `StalePrice`) or the stub (`WrongPriceSource`). The Rust unit tests and the localnet suite cover them. `BadFeed` and the live-feed cross-check still run.
 - **Added:** once the last epoch settles, the LP removes its whole reserve.
+- **Persistent fixtures.** The program can't close pools, vaults or ledgers, and mints can't be closed, so devnet runs reuse them:
+  - The test signers (users a, b, c, the whale, the agent, the stranger, and the owner of the "someone else's account" check), their x25519 keys and the 4 test mints live in `~/.config/solana/shade-pool-devnet-fixtures.json` (mode 600, never in the repo; override with `POOL_FIXTURES`). The file is written before anything is spent.
+  - An existing pool and ledgers are reused. A reused ledger's balance is read from its opening, a leftover delegate is revoked, and the delegate's daily limit allows for trades already made today.
+  - A run ends by withdrawing what's left in every ledger, so custody ends empty.
 - **Give-back**, in `after()`, failure or not:
-  - claim every computation account's rent back to its payer;
-  - burn and close every test token account, rent to `REFUND_TO`;
-  - sweep every throwaway signer to `REFUND_TO` (env `POOL_REFUND_TO`, default `2H89…aB4`).
+  - each computation's rent is claimed back to its payer right after its step; `after()` retries any that failed;
+  - burn and close every throwaway token account, rent to `REFUND_TO`, and sweep every throwaway signer to `REFUND_TO` (env `POOL_REFUND_TO`, default `2H89…aB4`);
+  - fixture signers keep their SOL and token accounts for the next run. With **`POOL_SWEEP_ALL=1`**, their token accounts (and the LP's for the fixture mints) are burned and closed and their SOL swept to `REFUND_TO` as well.
 
-  Throwaway payers are funded with only what their own steps lock (ledger rent plus 8 computation accounts and fees), on localnet too.
-- **Cost per run:** about 0.03 SOL that doesn't come back: 2 pools with their 4 token accounts and 2 mints each, 5 ledgers, fees and Arcium's per-step fee. Devnet rent is cheaper than mainnet's: 0.00075 SOL per token account.
+  Payers are topped up to what their own steps lock (ledger rent if new, 3 computation accounts, Arcium fees), on localnet too.
+- **Cost:** the first run puts about 0.06–0.07 SOL into rent the program can't return (2 pools with 4 vaults each, 4 mints, 4 ledgers, the comp defs), and parks about 0.13 SOL in the fixture signers (recoverable with `POOL_SWEEP_ALL=1`). Each later run costs about 0.003 SOL in fees and Arcium's per-step fee.
+
+### Test from the app (Swap and Pool pages)
+
+The app trades a **real-asset pool**: wrapped SOL (`So111…112`) / Circle devnet USDC (`4zMMC9sr…DncDU`), separate from the suite's fixture-mint pools. Whoever creates it from `/pool` becomes its `lp_authority` and seeds its reserve, as a protocol LP would on mainnet. The pool address is derived from the two mints, so devnet needs no env. Overrides: `NEXT_PUBLIC_SHADE_POOL_PROGRAM_ID`, `NEXT_PUBLIC_SHADE_POOL_BASE_MINT`, `NEXT_PUBLIC_SHADE_POOL_QUOTE_MINT`, `NEXT_PUBLIC_ARCIUM_CLUSTER_OFFSET`. The agent reads `SHADE_POOL_PROGRAM_ID`, `SHADE_POOL_BASE_MINT`, `SHADE_POOL_QUOTE_MINT`, `SHADE_POOL_PYTH_ACCOUNTS` and `ARCIUM_CLUSTER_OFFSET`. Mainnet is refused on both sides.
+
+1. Circle's faucet (faucet.circle.com) for devnet USDC.
+2. `/pool`: **Create pool** (about 0.013 SOL of rent the program can't return; parameters `DEVNET_APP_POOL_PARAMS`: 20 bps, 150-slot epochs, 15 s price age), then **Add** SOL and USDC to the reserve, then **Start first epoch** (swaps wait for the first settle).
+3. `/swap`: **Unlock** (one `signMessage`; the ledger's x25519 key is derived from the signature and kept in memory only, so the same wallet recovers it anywhere), **Deposit** (the first also creates the ledger, about 0.0056 SOL), **Swap privately**, wait for the epoch to settle (anyone can press **Settle now**, or the agent's keeper does), **Withdraw** (SOL arrives unwrapped, with a second signature).
+4. **Agent access** on `/swap` names the enclave's delegate and its ledger key (both from the attested statement, v2) with per-trade caps and a daily count, and tops up the delegate's fee SOL. Then run the agent with `CHAIN=solana MARKET=shadepool EXECUTION_ENABLED=1` (and `POOL_KEEPER=1` to settle on the timer; fund the keeper address it logs at boot with about 0.05 SOL).
+
+**Price posting.** The app pool takes a price at most 15 s old, and no devnet SOL/USD account is that fresh on its own. So a fresh Hermes update is posted into Pyth's shard-0 push account (`7UVim…`, `PYTH_SOL_USD_PUSH_ACCOUNT`) before each swap, the same as `pushPythPrice()` in the suite (`@shade/shared/pythPost`, about 0.00003 SOL a post):
+- **`/swap`:** the wallet signs the swap (always with `refresh_price` from `7UVim…`), then `POST /api/pyth/post` posts the price, then the browser sends. A slow approval can't age the price. The server holds the Hermes key and a small fee payer (`PYTH_API_KEY`, `PYTH_POSTER_SECRET` in `app/.env.local`). It skips the post when `7UVim…` is under 5 s old, and caps posts at 20 a minute in total and requests at 6 a minute per account. It never sees the order. Wallets that can only sign-and-send post before the prompt instead.
+- **Agent:** `ConfidentialSwapExecutor` posts in the enclave, paid by the delegate key, then re-prices and refuses below the approved minimum. Only with `EXECUTION_ENABLED=1`. Quotes for the model use prices up to 120 s old: they're estimates, and execution re-checks.
+
+Each MPC step's computation-account rent is claimed back: the browser keeps unclaimed offsets in `localStorage` and prepends up to four claims to the next step it sends.
+
+**Risks of the app pool:**
+- **No on-chain minimum out.** The browser and the agent re-price against the freshest Pyth update just before sending and refuse below the quoted minimum, but the price can still move between send and fill (bounded by the price-age limit and the epoch). A `min_out` circuit input is a follow-up.
+- **Circle's devnet USDC has a freeze authority.** A frozen custody or reserve account would make a settle callback fail, the open "stuck settle" item.
+- **`init_pool` is permissionless.** Anyone could create the SOL/USDC pool first and become its LP. Acceptable on devnet; an admin gate is a pre-mainnet item.
+- **Comp defs** must exist on the cluster (the suite's first devnet run registers them). Until then the app says the pool's circuits aren't registered.
+
+**Licence note.** The browser and agent seal orders with Arcium's Rescue cipher, **vendored** from `@arcium-hq/client` 0.20.0-rc.4 into `packages/shared/src/arcium/` (GPL-3.0-only, attribution in each file and in its README) rather than depending on the package, whose bundle pulls Node `crypto`, web3.js and Anchor into the browser. It is golden-tested byte for byte against the package. GPL-3.0 obligations apply to any distribution of the app or agent that includes it; revisit before a closed-source release.
 
 ## Layout
 

@@ -8,10 +8,17 @@
 // either side of the pool's price; amounts shrink 100x; the escape hatch is skipped; the LP takes
 // its liquidity back at the end; every computation's rent is claimed and every throwaway account
 // is closed and swept to REFUND_TO. See solana/pool/README.md for both commands.
+//
+// Persistent fixtures (always on devnet; on localnet with POOL_PERSIST=1): the test users, the
+// agent, the stranger, and the test mints are kept in a fixtures file outside the repo and reused
+// on every run, so the pools, vaults, mints and ledgers, whose rent the program can't return, are
+// paid for once. A reused ledger's starting balance is read from its opening. Each run ends by
+// withdrawing what's left in every ledger. POOL_SWEEP_ALL=1 also sweeps the fixture signers' SOL
+// and closes their token accounts when you're done with the cluster.
 import * as anchor from "@anchor-lang/core";
 import { Program } from "@anchor-lang/core";
 import { PublicKey, Keypair, LAMPORTS_PER_SOL, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
-import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, createAccount, burn, closeAccount } from "@solana/spl-token";
+import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, burn, closeAccount, AccountLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
 import { execSync } from "child_process";
@@ -36,6 +43,12 @@ import {
   x25519,
 } from "@arcium-hq/client";
 import { sha3_256 } from "@noble/hashes/sha3";
+import { createRequire } from "module";
+// The Pyth SDKs load through their CommonJS builds: the receiver's ESM build imports jito-ts by
+// extensionless paths, which Node's ESM loader refuses.
+const requireCjs = createRequire(__filename);
+const { HermesClient } = requireCjs("@pythnetwork/hermes-client") as typeof import("@pythnetwork/hermes-client");
+const { PythSolanaReceiver } = requireCjs("@pythnetwork/pyth-solana-receiver") as typeof import("@pythnetwork/pyth-solana-receiver");
 import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
@@ -44,11 +57,21 @@ import { expect } from "chai";
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
 /** Where throwaway accounts' SOL and token-account rent go when the run ends (the user's devnet wallet). */
 const REFUND_TO = new PublicKey(process.env.POOL_REFUND_TO ?? "2H89jijHWbib5JkzX5xznfwqJDKcPXj2ssyip3uyWaB4");
+/** Reuse test signers, mints, pools and ledgers across runs (see the header). */
+const PERSIST = !LOCALNET || process.env.POOL_PERSIST === "1";
+/** Where the persistent fixtures live: outside the repo, mode 600, never committed or printed. */
+const FIXTURES_PATH = process.env.POOL_FIXTURES ?? `${os.homedir()}/.config/solana/shade-pool-${LOCALNET ? "localnet" : "devnet"}-fixtures.json`;
+/** Also sweep the fixture signers' SOL and close their token accounts at the end. */
+const SWEEP_ALL = process.env.POOL_SWEEP_ALL === "1";
 /** Devnet runs move 1/100 of the localnet amounts: the test mints its own tokens, but the pool stays small. */
 const D = LOCALNET ? 1n : 100n;
 const sc = (n: bigint) => n / D;
-/** The most MPC steps any one throwaway payer queues (user a: 2 deposits, 3 swaps, 2 withdrawals). */
-const MAX_STEPS_PER_USER = 8;
+/** The most MPC steps any one payer queues in a run (user a: 2 deposits, 5 swaps, 2 withdrawals,
+ *  and up to 2 more to empty its ledger at the end), for its Arcium fees. */
+const MAX_STEPS_PER_USER = 12;
+/** Each computation's rent is claimed back as soon as it finalizes, so a payer holds only a few
+ *  computation accounts at once (one, plus slack for a claim that has to wait for `giveBack`). */
+const COMPUTATIONS_HELD = 3;
 /** Room for the largest computation account plus Arcium's per-step fee (10k lamports + ACU). */
 const COMPUTATION_BYTES = 1_024;
 const STEP_FEE_LAMPORTS = 20_000;
@@ -64,7 +87,12 @@ const PRICE_SOURCE_PYTH_PULL = 1;
 /// Pyth's SOL/USD feed id, and a real PriceUpdateV2 for it loaded into the localnet validator from
 /// tests/fixtures/pyth_sol_usd.json (dumped from devnet 2026-12-23).
 const PYTH_SOL_USD_FEED = Buffer.from("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", "hex");
-const PYTH_SOL_USD_ACCOUNT = new PublicKey("HB9yUZ6mchjhWLU7EYxYNPH2Yox4uiJuSYN2KxtZ5i9T");
+/// On devnet: the shard-0 SOL/USD push account of Pyth's push oracle, which `pushPythPrice` rewrites
+/// before each refresh. (`HB9yUZ6…` was a third party's account that stopped updating on 2026-12-24.)
+const PYTH_SOL_USD_ACCOUNT = new PublicKey(LOCALNET ? "HB9yUZ6mchjhWLU7EYxYNPH2Yox4uiJuSYN2KxtZ5i9T" : "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+/** Hermes needs a Pyth API key since Pyth's Core upgrade (2026-08-26), sent as a Bearer token. On
+ *  devnet nobody keeps the SOL/USD push account fresh, so each refresh first posts a fresh update. */
+const HERMES_URL = process.env.PYTH_HERMES_URL ?? "https://pyth.dourolabs.app/hermes";
 const PRICE = 150_000_000n; // the localnet stub price: 150 quote per base, in quote base units
 const FEE_BPS = 20n;
 const EPOCH_SLOTS = 5;
@@ -93,6 +121,18 @@ interface User extends Party {
   quote: PublicKey;
   /** What the user expects the ledger to hold, tracked by the test alongside the circuit. */
   bal: { quote: bigint; base: bigint };
+}
+
+const SIGNERS = ["a", "b", "c", "whale", "agent", "stranger", "other"] as const;
+type SignerName = (typeof SIGNERS)[number];
+const MINTS = ["base", "quote", "base2", "quote2"] as const;
+type MintName = (typeof MINTS)[number];
+/** The fixtures file. Secret keys: mints (so a missing mint can be recreated at its address),
+ *  signers, and each signer's x25519 key (without it a reused ledger's balance can't be read). */
+interface Fixtures {
+  version: 1;
+  mints: Record<MintName, number[]>;
+  signers: Record<SignerName, { secretKey: number[]; x25519: number[] }>;
 }
 
 interface Step {
@@ -127,9 +167,13 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   /** Every computation this run queued, with its payer: the rent is claimed back at the end. */
   const queued = new Map<string, { offset: anchor.BN; payer: Keypair }>();
   const track = (offset: anchor.BN, payer: Keypair) => queued.set(offset.toString(), { offset, payer });
-  /** Throwaway signers and their token accounts, closed and swept to REFUND_TO at the end. */
+  /** Throwaway signers and token accounts, closed and swept to REFUND_TO at the end. Fixture
+   *  signers and their token accounts are left for the next run, unless POOL_SWEEP_ALL=1. */
   const throwaways: Keypair[] = [];
-  const tokenAccounts: { account: PublicKey; mint: PublicKey; owner: Keypair }[] = [];
+  const tokenAccounts: { account: PublicKey; mint: PublicKey; owner: Keypair; persisted: boolean }[] = [];
+  /** Loaded (or created and written) before anything is spent. Null when PERSIST is off. */
+  let fixtures: Fixtures | null = null;
+  const persistedKeys = new Set<string>();
 
   const arciumAccounts = (circuit: string, offset: anchor.BN) => ({
     computationAccount: getComputationAccAddress(clusterOffset, offset),
@@ -157,43 +201,141 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const seconds = (Date.now() - t0) / 1000;
     steps.push({ step: label, seconds, queueCu: await cuOf(queueSig), callbackCu: await cuOf(callbackSig) });
     console.log(`  ⏱ ${label}: ${seconds.toFixed(2)} s`);
+    await claimRent(offset);
   }
 
-  function party(): Party {
-    const kp = Keypair.generate();
-    const sk = x25519.utils.randomSecretKey();
+  /** Claim a finished computation's rent back to its payer now, so payers need only a few
+   *  computation accounts' worth of SOL. A claim that fails stays queued for `giveBack`. */
+  async function claimRent(offset: anchor.BN): Promise<number> {
+    const q = queued.get(offset.toString());
+    if (!q) return 0;
+    const comp = getComputationAccAddress(clusterOffset, offset);
+    const info = await conn.getAccountInfo(comp, "confirmed").catch(() => null);
+    if (!info) {
+      queued.delete(offset.toString());
+      return 0;
+    }
+    try {
+      await arciumProgram.methods
+        .claimComputationRent(offset, clusterOffset)
+        .accountsPartial({ signer: q.payer.publicKey, comp })
+        .signers([q.payer])
+        .rpc({ commitment: "confirmed" });
+      queued.delete(offset.toString());
+      return info.lamports;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** On devnet (or with POOL_PERSIST=1), load the fixtures file, or create every key it holds and
+   *  write it before anything is spent, so a crash mid-run can't orphan a funded key. */
+  function loadFixtures() {
+    if (!PERSIST) return;
+    if (fs.existsSync(FIXTURES_PATH)) {
+      fixtures = JSON.parse(fs.readFileSync(FIXTURES_PATH).toString()) as Fixtures;
+      const missing = [...SIGNERS.filter((s) => !fixtures!.signers[s]), ...MINTS.filter((m) => !fixtures!.mints[m])];
+      if (fixtures.version !== 1 || missing.length) throw new Error(`fixtures file ${FIXTURES_PATH} is incomplete (${missing.join(", ")}); move it aside to start over`);
+      console.log(`  reusing test fixtures from ${FIXTURES_PATH}`);
+    } else {
+      const sign = () => ({ secretKey: Array.from(Keypair.generate().secretKey), x25519: Array.from(x25519.utils.randomSecretKey()) });
+      fixtures = {
+        version: 1,
+        mints: Object.fromEntries(MINTS.map((m) => [m, Array.from(Keypair.generate().secretKey)])) as Fixtures["mints"],
+        signers: Object.fromEntries(SIGNERS.map((s) => [s, sign()])) as Fixtures["signers"],
+      };
+      fs.writeFileSync(FIXTURES_PATH, JSON.stringify(fixtures), { mode: 0o600 });
+      console.log(`  created test fixtures at ${FIXTURES_PATH}`);
+    }
+    fs.chmodSync(FIXTURES_PATH, 0o600);
+    for (const s of SIGNERS) persistedKeys.add(Keypair.fromSecretKey(Uint8Array.from(fixtures.signers[s].secretKey)).publicKey.toBase58());
+  }
+
+  /** A fixture signer when persisting and `name` is given; otherwise a fresh throwaway. */
+  function party(name?: SignerName): Party {
+    const f = name && fixtures ? fixtures.signers[name] : null;
+    const kp = f ? Keypair.fromSecretKey(Uint8Array.from(f.secretKey)) : Keypair.generate();
+    const sk = f ? Uint8Array.from(f.x25519) : x25519.utils.randomSecretKey();
     const pk = x25519.getPublicKey(sk);
     return { kp, sk, pk, cipher: new RescueCipher(x25519.getSharedSecret(sk, mxePublicKey)) };
   }
+  const isPersisted = (kp: Keypair) => persistedKeys.has(kp.publicKey.toBase58());
 
+  /** Top `to` up to `lamports`. A fresh account gets all of it; a reused fixture signer gets only
+   *  what it's short of. Throwaways are remembered for the sweep. */
   async function fund(to: Keypair, lamports: number) {
-    throwaways.push(to);
-    const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: lp.publicKey, toPubkey: to.publicKey, lamports }));
+    if (!isPersisted(to)) throwaways.push(to);
+    const short = lamports - (await conn.getBalance(to.publicKey, "confirmed"));
+    if (short <= 0) return;
+    const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: lp.publicKey, toPubkey: to.publicKey, lamports: short }));
     await sendAndConfirmTransaction(conn, tx, [lp], { commitment: "confirmed" });
   }
   const rent = (bytes: number) => conn.getMinimumBalanceForRentExemption(bytes, "confirmed");
-  /** Only what a throwaway payer's own steps lock (on localnet too, so this path is tested for free):
-   *  its ledger's rent, plus MAX_STEPS_PER_USER computation accounts and their Arcium fees, plus a
-   *  little for transaction fees, on top of the rent-exempt minimum a funded system account must
-   *  keep. The rest comes back in `giveBack`. */
-  async function fundPayer(kp: Keypair) {
-    const ledgerRent = await rent(8 + (program.account.ledger as unknown as { size: number }).size);
-    await fund(kp, (await rent(0)) + ledgerRent + MAX_STEPS_PER_USER * ((await rent(COMPUTATION_BYTES)) + STEP_FEE_LAMPORTS) + 100_000);
+  /** Only what a payer's own steps lock (on localnet too, so this path is tested for free): its
+   *  ledger's rent if the ledger is new, a few computation accounts (each claimed back as soon as it
+   *  finalizes), Arcium's fee for every step, and a little for transaction fees, on top of the
+   *  rent-exempt minimum a funded system account must keep. */
+  async function fundPayer(kp: Keypair, newLedger = true) {
+    const ledgerRent = newLedger ? await rent(8 + (program.account.ledger as unknown as { size: number }).size) : 0;
+    await fund(kp, (await rent(0)) + ledgerRent + COMPUTATIONS_HELD * (await rent(COMPUTATION_BYTES)) + MAX_STEPS_PER_USER * STEP_FEE_LAMPORTS + 100_000);
   }
   /** A signer that only pays transaction fees. */
   const fundFees = async (kp: Keypair) => fund(kp, (await rent(0)) + 100_000);
 
-  async function newUser(quote: bigint, base: bigint): Promise<User> {
-    const p = party();
-    await fundPayer(p.kp);
-    const baseAcc = (await getOrCreateAssociatedTokenAccount(conn, lp, baseMint, p.kp.publicKey, false, "confirmed")).address;
-    const quoteAcc = (await getOrCreateAssociatedTokenAccount(conn, lp, quoteMint, p.kp.publicKey, false, "confirmed")).address;
-    tokenAccounts.push({ account: baseAcc, mint: baseMint, owner: p.kp }, { account: quoteAcc, mint: quoteMint, owner: p.kp });
-    if (base) await mintTo(conn, lp, baseMint, baseAcc, lp, base, [], { commitment: "confirmed" });
-    if (quote) await mintTo(conn, lp, quoteMint, quoteAcc, lp, quote, [], { commitment: "confirmed" });
+  /** A test mint: the fixture's when persisting (created at its stored address if it isn't on chain
+   *  yet, e.g. a restarted localnet), otherwise a fresh one. */
+  async function testMint(name: MintName, decimals: number): Promise<PublicKey> {
+    if (!fixtures) return createMint(conn, lp, lp.publicKey, null, decimals, undefined, { commitment: "confirmed" });
+    const kp = Keypair.fromSecretKey(Uint8Array.from(fixtures.mints[name]));
+    if (await conn.getAccountInfo(kp.publicKey, "confirmed")) return kp.publicKey;
+    return createMint(conn, lp, lp.publicKey, null, decimals, kp, { commitment: "confirmed" });
+  }
+
+  /** `owner`'s token account for `mint`, holding at least `target` (minted up to it). */
+  async function tokenAccount(mint: PublicKey, owner: Keypair, target = 0n): Promise<PublicKey> {
+    const acc = (await getOrCreateAssociatedTokenAccount(conn, lp, mint, owner.publicKey, false, "confirmed")).address;
+    tokenAccounts.push({ account: acc, mint, owner, persisted: isPersisted(owner) || (PERSIST && owner === lp) });
+    const have = await amount(acc);
+    if (have < target) await mintTo(conn, lp, mint, acc, lp, target - have, [], { commitment: "confirmed" });
+    return acc;
+  }
+
+  /** A user holding `quote` and `base` in its wallet, with a ledger on the main pool. With `name`
+   *  (persisting) it's a fixture user: a ledger that already exists is reused, and the user's
+   *  balance starts from what its opening says rather than zero. */
+  async function newUser(quote: bigint, base: bigint, name?: SignerName): Promise<User> {
+    const p = party(name);
     const [ledger] = PublicKey.findProgramAddressSync([Buffer.from("ledger"), pool.toBuffer(), p.kp.publicKey.toBuffer()], program.programId);
-    await program.methods.initLedger(Array.from(p.pk)).accounts({ owner: p.kp.publicKey, pool }).signers([p.kp]).rpc({ commitment: "confirmed" });
-    return { ...p, ledger, base: baseAcc, quote: quoteAcc, bal: { quote: 0n, base: 0n } };
+    let existing = await program.account.ledger.fetchNullable(ledger, "confirmed");
+    await fundPayer(p.kp, !existing);
+    const baseAcc = await tokenAccount(baseMint, p.kp, base);
+    const quoteAcc = await tokenAccount(quoteMint, p.kp, quote);
+    const u: User = { ...p, ledger, base: baseAcc, quote: quoteAcc, bal: { quote: 0n, base: 0n } };
+    if (!existing) {
+      await program.methods.initLedger(Array.from(p.pk)).accounts({ owner: p.kp.publicKey, pool }).signers([p.kp]).rpc({ commitment: "confirmed" });
+      return u;
+    }
+    if (existing.exited) throw new Error(`${name}'s ledger exited the pool; move ${FIXTURES_PATH} aside to start over`);
+    expect(Buffer.from(existing.x25519).equals(Buffer.from(p.pk)), `${name}'s ledger key matches the fixture`).to.equal(true);
+    // A request a crashed run left in flight lands on its own; wait for it.
+    for (let i = 0; existing.pendingSince.toNumber() !== 0; i++) {
+      if (i === 150) throw new Error(`${name}'s ledger still has a pending request after 60 s`);
+      await sleep(400);
+      existing = (await program.account.ledger.fetch(ledger, "confirmed"))!;
+    }
+    // A delegate left from the last run would own the agent's copy of the opening; the suite
+    // expects no delegate until it sets one. The agent copy moves back to the owner's key at the
+    // next MPC step, which comes before the first check of both copies.
+    if (!existing.delegate.equals(PublicKey.default)) {
+      await program.methods.revokeDelegate().accountsPartial({ owner: p.kp.publicKey, ledger }).signers([p.kp]).rpc({ commitment: "confirmed" });
+    }
+    if (existing.funded) {
+      const o = await opening(u);
+      expect(o.commitment.equals(commitment(o.quote, o.base, o.salt)), `${name}'s opening matches its commitment`).to.equal(true);
+      u.bal = { quote: o.quote, base: o.base };
+    }
+    console.log(`  reusing ${name}'s ledger: ${u.bal.quote} quote, ${u.bal.base} base`);
+    return u;
   }
 
   /** Decrypt the owner's (or, with `as`, the agent's) copy of the opening, offline. */
@@ -298,10 +440,29 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       .signers([lp])
       .rpc({ commitment: "confirmed" });
 
+  /** Devnet: fetch the latest signed SOL/USD update from Hermes and post it into the shard-0 push
+   *  account (`PYTH_SOL_USD_ACCOUNT`) through Pyth's push oracle, signed and paid by the provider
+   *  wallet. The builder closes the encoded VAA account it opens, so only fees are spent. */
+  let pythReceiver: InstanceType<typeof PythSolanaReceiver> | undefined;
+  async function pushPythPrice() {
+    if (LOCALNET) return;
+    const accessToken = process.env.PYTH_API_KEY;
+    if (!accessToken) throw new Error("PYTH_API_KEY is not set: Hermes refuses unauthenticated price updates (put it in .env.devnet)");
+    pythReceiver ??= new PythSolanaReceiver({ connection: conn, wallet: provider.wallet as any });
+    expect(pythReceiver.getPriceFeedAccountAddress(0, PYTH_SOL_USD_FEED).equals(PYTH_SOL_USD_ACCOUNT), "shard-0 SOL/USD push account").to.equal(true);
+    const hermes = new HermesClient(HERMES_URL, { accessToken });
+    const upd = await hermes.getLatestPriceUpdates(["0x" + PYTH_SOL_USD_FEED.toString("hex")], { encoding: "base64" });
+    const builder = pythReceiver.newTransactionBuilder({ closeUpdateAccounts: true });
+    await builder.addUpdatePriceFeed(upd.binary.data, 0);
+    const txs = await builder.buildVersionedTransactions({ computeUnitPriceMicroLamports: 1 });
+    await pythReceiver.provider.sendAll(txs, { commitment: "confirmed" });
+  }
+
   /** Devnet: pull the live Pyth price into the pool and use it for the next expectations. Localnet:
    *  the stub price was set once and never changes. */
   async function freshPrice() {
     if (LOCALNET) return;
+    await pushPythPrice();
     await program.methods
       .refreshPrice()
       .accountsPartial({ pool, priceUpdate: PYTH_SOL_USD_ACCOUNT, reserveBase, reserveQuote })
@@ -322,6 +483,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   });
 
   it("sets up circuits, test mints, the pool, its liquidity and the first epoch", async () => {
+    loadFixtures();
     for (const c of CIRCUITS) {
       const t0 = Date.now();
       const source = await initCompDef(c);
@@ -329,13 +491,17 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     }
     // On devnet the cluster runs keygen after `arcium deploy` inits the MXE, which can take minutes.
     mxePublicKey = await getMXEPublicKeyWithRetry(provider, program.programId, LOCALNET ? 40 : 300, LOCALNET ? 500 : 1000);
-    baseMint = await createMint(conn, lp, lp.publicKey, null, BASE_DECIMALS, undefined, { commitment: "confirmed" });
-    quoteMint = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
+    baseMint = await testMint("base", BASE_DECIMALS);
+    quoteMint = await testMint("quote", QUOTE_DECIMALS);
     [pool] = PublicKey.findProgramAddressSync([Buffer.from("pool"), baseMint.toBuffer(), quoteMint.toBuffer()], program.programId);
     const pda = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool.toBuffer(), mint.toBuffer()], program.programId)[0];
     [custodyBase, custodyQuote, reserveBase, reserveQuote] = [pda("custody", baseMint), pda("custody", quoteMint), pda("reserve", baseMint), pda("reserve", quoteMint)];
 
-    await program.methods
+    const reused = await program.account.pool.fetchNullable(pool, "confirmed");
+    if (reused) {
+      expect(reused.exitMode, `the reused pool ${pool.toBase58()} is in exit mode; move ${FIXTURES_PATH} aside to start over`).to.equal(false);
+      console.log(`  reusing pool ${pool.toBase58()} (epoch ${reused.epoch})`);
+    } else await program.methods
       .initPool({
         feeBps: Number(FEE_BPS),
         epochSlots: new anchor.BN(EPOCH_SLOTS),
@@ -363,17 +529,18 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     expect(p.custodyBase.equals(custodyBase) && p.reserveQuote.equals(reserveQuote)).to.equal(true);
     expect(p.lpAuthority.equals(lp.publicKey)).to.equal(true);
 
+    // A reused pool can hold custody (users' balances) and, if a run stopped early, an open epoch
+    // or reserve: everything below is checked against these.
+    const start = await poolTokens();
+
     // The LP (the user, on devnet) seeds both sides of the reserve: 10 base and 3,000 quote on
     // localnet, 0.1 and 30 on devnet.
-    lpBase = (await getOrCreateAssociatedTokenAccount(conn, lp, baseMint, lp.publicKey, false, "confirmed")).address;
-    lpQuote = (await getOrCreateAssociatedTokenAccount(conn, lp, quoteMint, lp.publicKey, false, "confirmed")).address;
-    tokenAccounts.push({ account: lpBase, mint: baseMint, owner: lp }, { account: lpQuote, mint: quoteMint, owner: lp });
-    await mintTo(conn, lp, baseMint, lpBase, lp, sc(100n * BASE_SCALE), [], { commitment: "confirmed" });
-    await mintTo(conn, lp, quoteMint, lpQuote, lp, sc(100_000_000_000n), [], { commitment: "confirmed" });
+    lpBase = await tokenAccount(baseMint, lp, sc(100n * BASE_SCALE));
+    lpQuote = await tokenAccount(quoteMint, lp, sc(100_000_000_000n));
     await liquidity(true, true, sc(10n * BASE_SCALE));
     await liquidity(true, false, sc(3_000_000_000n));
     // A stranger can't touch the reserve.
-    const stranger = Keypair.generate();
+    const stranger = party("stranger").kp;
     await fundFees(stranger);
     await expectFail(
       () => program.methods.removeLiquidity(false, new anchor.BN(1)).accounts({ lpAuthority: stranger.publicKey, pool, reserve: reserveQuote, lpToken: lpQuote }).signers([stranger]).rpc(),
@@ -387,16 +554,33 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       console.log(`  devnet pool priced from Pyth: ${px} quote units per base`);
     }
 
-    await mpcStep("settle_epoch (seed)", lp, queueSettle); // makes the first encrypted zero inside MPC
-    expect((await program.account.pool.fetch(pool)).flowSeeded).to.equal(true);
+    if (!reused?.flowSeeded) {
+      await mpcStep("settle_epoch (seed)", lp, queueSettle); // makes the first encrypted zero inside MPC
+      expect((await program.account.pool.fetch(pool)).flowSeeded).to.equal(true);
+    }
+    // A run that stopped mid-epoch left orders behind: settle them first.
+    const seeded = await program.account.pool.fetch(pool, "confirmed");
+    let leftover = { quote: 0n, base: 0n };
+    if (seeded.ordersInEpoch > 0) {
+      console.log(`  settling ${seeded.ordersInEpoch} orders a previous run left open`);
+      const e = await settle();
+      const q = BigInt(e.quoteAmount.toString()), b = BigInt(e.baseAmount.toString());
+      leftover = { quote: e.quoteNetIn ? q : -q, base: e.baseNetIn ? b : -b };
+    }
     // Nothing to settle: refused until an order arrives.
     await expectFail(() => queueSettle(new anchor.BN(randomBytes(8), "hex"), false), "EpochNotReady");
-    expect(await poolTokens()).to.deep.equal({ custodyBase: 0n, custodyQuote: 0n, reserveBase: sc(10n * BASE_SCALE), reserveQuote: sc(3_000_000_000n) });
+    expect(await poolTokens()).to.deep.equal({
+      custodyBase: start.custodyBase - leftover.base,
+      custodyQuote: start.custodyQuote - leftover.quote,
+      reserveBase: start.reserveBase + leftover.base + sc(10n * BASE_SCALE),
+      reserveQuote: start.reserveQuote + leftover.quote + sc(3_000_000_000n),
+    });
   });
 
   it("deposits move tokens into custody and credit both openings", async () => {
-    for (let i = 0; i < 3; i++) users.push(await newUser(sc(2_000_000_000n), sc(20n * BASE_SCALE)));
+    for (const name of ["a", "b", "c"] as const) users.push(await newUser(sc(2_000_000_000n), sc(20n * BASE_SCALE), name));
     const [a, b, c] = users;
+    const before = await poolTokens();
     await deposit(a, false, sc(1_000_000_000n)); // 1,000 quote (10 on devnet)
     await deposit(b, false, sc(1_000_000_000n));
     await deposit(c, true, sc(10n * BASE_SCALE)); // 10 base (0.1 on devnet)
@@ -404,7 +588,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await expectBalances(c);
     await deposit(a, true, sc(1n * BASE_SCALE)); // a second deposit adds to the stored ciphertext
     await expectBalances(a);
-    expect(await poolTokens()).to.include({ custodyQuote: sc(2_000_000_000n), custodyBase: sc(11n * BASE_SCALE) });
+    expect(await poolTokens()).to.include({ custodyQuote: before.custodyQuote + sc(2_000_000_000n), custodyBase: before.custodyBase + sc(11n * BASE_SCALE) });
   });
 
   it("three swaps in one epoch: no token moves until settle, which moves exactly the net; the fee lands in the reserve", async () => {
@@ -422,6 +606,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const sigs = await Promise.all(orders.map(([u, buy, n], i) => queueSwap(u, buy, n, offsets[i], u, true, false)));
     await Promise.all(offsets.map((o) => awaitComputationFinalization(provider, o, program.programId, "confirmed")));
     steps.push({ step: "3 swaps queued concurrently (wall clock)", seconds: (Date.now() - t0) / 1000 });
+    for (const o of offsets) await claimRent(o);
     for (const [u, buy, n] of orders) filled(u, buy, n);
     for (const u of users) await expectBalances(u);
 
@@ -525,7 +710,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
 
   it("a swap that would draw the reserve below zero is refused", async () => {
     // A fresh user with more quote than the reserve's base can fill.
-    const whale = await newUser(sc(5_000_000_000n), 0n);
+    const whale = await newUser(sc(5_000_000_000n), 0n, "whale");
     users.push(whale);
     await deposit(whale, false, sc(5_000_000_000n));
     await freshPrice();
@@ -537,10 +722,15 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
 
   it("the delegate swaps within its caps and daily limit, can't withdraw, and a stranger can't swap", async () => {
     const [a] = users;
-    agent = party();
-    await fundPayer(agent.kp);
+    agent = party("agent");
+    await fundPayer(agent.kp, false);
+    // The delegate's trade count survives revoke and set_delegate within a day, so a reused ledger
+    // may already have used some of today's trades. Allow 3 more than that.
+    const l = await program.account.ledger.fetch(a.ledger, "confirmed");
+    const today = Math.floor((await conn.getBlockTime(await conn.getSlot("confirmed")))! / 86_400);
+    const usedToday = l.day.toNumber() === today ? l.tradesToday : 0;
     await program.methods
-      .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(sc(200_000_000n).toString()), new anchor.BN(sc(BASE_SCALE).toString()), 3)
+      .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(sc(200_000_000n).toString()), new anchor.BN(sc(BASE_SCALE).toString()), usedToday + 3)
       .accounts({ owner: a.kp.publicKey, ledger: a.ledger })
       .signers([a.kp])
       .rpc({ commitment: "confirmed" });
@@ -571,7 +761,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       "WrongKey",
     );
     // A stranger can't swap on a's ledger.
-    const s = party();
+    const s = party("stranger");
     await fundFees(s.kp);
     await expectFail(() => queueSwap(a, true, 1n, new anchor.BN(randomBytes(8), "hex"), s, false), "NotAuthorized");
     // The agent can't withdraw a's funds: the withdraw accounts tie the ledger to the signer.
@@ -603,21 +793,37 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await expectBalances(a, false, agent.cipher);
     expect((await amount(a.quote)) - tokenBefore).to.equal(w);
 
-    // Someone else's token account: refused before anything is queued.
-    const other = await createAccount(conn, lp, quoteMint, Keypair.generate().publicKey, Keypair.generate(), { commitment: "confirmed" });
+    // Someone else's token account: refused before anything is queued. Its owner's key is kept
+    // (a fixture when persisting), so the account can be closed and its rent returned.
+    const other = await tokenAccount(quoteMint, party("other").kp);
     await expectFail(() => queueWithdraw(a, false, 1n, new anchor.BN(randomBytes(8), "hex"), other, false), "WrongAccount");
   });
 
-  // Devnet only: the localnet escape-hatch test below already ends with the LP taking the reserve back.
-  (LOCALNET ? it.skip : it)("the LP takes its liquidity back once the epoch is settled", async () => {
+  // Devnet and persistent localnet: the fresh-localnet escape-hatch test below already ends with
+  // the LP taking the reserve back, and it would leave a reused pool in exit mode for good.
+  (LOCALNET && !PERSIST ? it.skip : it)("the LP takes its liquidity back once the epoch is settled", async () => {
     const reserve = await poolTokens();
     await liquidity(false, false, reserve.reserveQuote);
     await liquidity(false, true, reserve.reserveBase);
     expect(await poolTokens()).to.include({ reserveQuote: 0n, reserveBase: 0n });
   });
 
-  // Localnet only: it stops the cluster's Docker nodes.
-  (LOCALNET ? it : it.skip)("escape hatch: a stalled cluster lets anyone enter exit mode; owners exit from their openings, drawing on the reserve for an unsettled epoch", async () => {
+  // Persistent fixtures only: empty every ledger, so the next run starts near zero and custody
+  // doesn't build up.
+  (PERSIST ? it : it.skip)("each user takes back what's left in its ledger, and custody ends empty", async () => {
+    for (const u of users) {
+      const o = await opening(u);
+      expect([o.quote, o.base]).to.deep.equal([u.bal.quote, u.bal.base]);
+      if (o.quote > 0n) await mpcStep("withdraw (end of run)", u.kp, (off) => queueWithdraw(u, false, o.quote, off));
+      if (o.base > 0n) await mpcStep("withdraw (end of run)", u.kp, (off) => queueWithdraw(u, true, o.base, off));
+      u.bal = { quote: 0n, base: 0n };
+      if (o.quote > 0n || o.base > 0n) await expectBalances(u, true, u === users[0] ? agent.cipher : undefined);
+    }
+    expect(await poolTokens(), "custody holds exactly the users' balances, which are now zero").to.include({ custodyQuote: 0n, custodyBase: 0n });
+  });
+
+  // Fresh localnet only: it stops the cluster's Docker nodes, and leaves the pool in exit mode.
+  (LOCALNET && !PERSIST ? it : it.skip)("escape hatch: a stalled cluster lets anyone enter exit mode; owners exit from their openings, drawing on the reserve for an unsettled epoch", async () => {
     const [a, b, c] = users;
     // An epoch that never settles: c sells 2 base. The quote c is owed still sits in the reserve.
     await swap(c, false, 2n * BASE_SCALE);
@@ -673,9 +879,10 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
 
   it("prices from Pyth on chain: permissionless refresh, pinned feed, and every guard that stands in front of it", async () => {
     // A second pool, so the stub-priced pool the rest of the suite uses is left alone. Same mints
-    // would collide with its PDA, so this one gets its own pair.
-    const b2 = await createMint(conn, lp, lp.publicKey, null, BASE_DECIMALS, undefined, { commitment: "confirmed" });
-    const q2 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
+    // would collide with its PDA, so this one gets its own pair. Reused, like the main pool, when
+    // persisting.
+    const b2 = await testMint("base2", BASE_DECIMALS);
+    const q2 = await testMint("quote2", QUOTE_DECIMALS);
     const [pool2] = PublicKey.findProgramAddressSync([Buffer.from("pool"), b2.toBuffer(), q2.toBuffer()], program.programId);
     const pda2 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool2.toBuffer(), mint.toBuffer()], program.programId)[0];
     const [rb2, rq2] = [pda2("reserve", b2), pda2("reserve", q2)];
@@ -699,17 +906,20 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       maxSpreadBps: 1_000,
     });
 
-    await program.methods
-      .initPool(params(PYTH_SOL_USD_FEED, 100))
-      .accounts({ payer: lp.publicKey, baseMint: b2, quoteMint: q2 })
-      .signers([lp])
-      .rpc({ commitment: "confirmed" });
+    if (!(await program.account.pool.fetchNullable(pool2, "confirmed"))) {
+      await program.methods
+        .initPool(params(PYTH_SOL_USD_FEED, 100))
+        .accounts({ payer: lp.publicKey, baseMint: b2, quoteMint: q2 })
+        .signers([lp])
+        .rpc({ commitment: "confirmed" });
+    }
 
     // Decode the account independently of the program, so the assertion is a real cross-check of the
     // hand-written layout rather than the program agreeing with itself. On localnet it is a fixed
     // fixture; on devnet it is live, so it is read on both sides of the refresh and the copy whose
     // publish_time the pool stored is the one compared.
     const readUpdate = async () => (await conn.getAccountInfo(PYTH_SOL_USD_ACCOUNT, "confirmed"))!.data;
+    await pushPythPrice();
     const before = await readUpdate();
     expect(before.subarray(41, 73).equals(PYTH_SOL_USD_FEED), "the account is the SOL/USD feed").to.equal(true);
     expect(before[40], "the update is fully verified").to.equal(1);
@@ -722,7 +932,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     };
 
     // Permissionless: a stranger with no authority over the pool can refresh it.
-    const stranger = Keypair.generate();
+    const stranger = party("stranger").kp;
     await fundFees(stranger);
     // `refresh_price` takes no signer at all, so the only way a stranger can be shown to drive it is
     // to make them the fee payer: the transaction then carries their signature and nobody else's.
@@ -835,39 +1045,52 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     return src.offChain ? `off-chain ${src.offChain[0].source}` : Object.keys(def.circuitSource).join(",");
   }
 
-  /** Claim back every finished computation's rent (to its payer); burn and close every test token
-   *  account (rent to REFUND_TO); then sweep each throwaway signer's SOL to REFUND_TO, the LP paying
-   *  the fees. What stays spent: fees, Arcium's per-step fee, ledger, pool and mint rent, and any
-   *  computation that never finished. Never throws: it runs in `after`, failure or not. */
+  /** Claim back the rent of any computation not claimed yet (to its payer); burn and close every
+   *  throwaway token account (rent to REFUND_TO); sweep each throwaway signer's SOL to REFUND_TO,
+   *  the LP paying the fees. Fixture signers and their token accounts are kept for the next run,
+   *  unless POOL_SWEEP_ALL=1: then every fixture signer's token accounts, and the LP's for the
+   *  fixture mints, are burned and closed, and the signers swept, wherever those accounts came from.
+   *  What stays spent: fees, Arcium's per-step fee, ledger, pool and mint rent, and any computation
+   *  that never finished. Never throws: it runs in `after`, failure or not. */
   async function giveBack() {
     const sol = (l: number) => (l / LAMPORTS_PER_SOL).toFixed(6);
-    let claimed = 0, unclaimed = 0, closed = 0, swept = 0, largest = 0;
-    for (const { offset, payer } of queued.values()) {
+    let claimed = 0, unclaimed = 0, closed = 0, swept = 0;
+    for (const { offset } of [...queued.values()]) {
       const comp = getComputationAccAddress(clusterOffset, offset);
-      const info = await conn.getAccountInfo(comp, "confirmed").catch(() => null);
-      if (!info) continue;
-      largest = Math.max(largest, info.data.length);
-      try {
-        await arciumProgram.methods
-          .claimComputationRent(offset, clusterOffset)
-          .accountsPartial({ signer: payer.publicKey, comp })
-          .signers([payer])
-          .rpc({ commitment: "confirmed" });
-        claimed += info.lamports;
-      } catch {
-        unclaimed += info.lamports;
+      const lamports = (await conn.getAccountInfo(comp, "confirmed").catch(() => null))?.lamports ?? 0;
+      const got = await claimRent(offset);
+      claimed += got;
+      if (!got) unclaimed += lamports;
+    }
+
+    const toClose = tokenAccounts.filter((t) => !t.persisted);
+    const toSweep = [...throwaways];
+    if (SWEEP_ALL && fixtures) {
+      const f = fixtures;
+      const mints = new Set(MINTS.map((m) => Keypair.fromSecretKey(Uint8Array.from(f.mints[m])).publicKey.toBase58()));
+      for (const s of SIGNERS) toSweep.push(Keypair.fromSecretKey(Uint8Array.from(f.signers[s].secretKey)));
+      for (const owner of [...toSweep.slice(throwaways.length), lp]) {
+        const accs = await conn.getTokenAccountsByOwner(owner.publicKey, { programId: TOKEN_PROGRAM_ID }, "confirmed").catch(() => ({ value: [] }));
+        for (const { pubkey, account } of accs.value) {
+          const mint = AccountLayout.decode(account.data).mint;
+          if (owner === lp && !mints.has(mint.toBase58())) continue; // the LP's own, unrelated accounts
+          toClose.push({ account: pubkey, mint, owner, persisted: true });
+        }
       }
     }
-    for (const { account, mint, owner } of tokenAccounts) {
+    const done = new Set<string>();
+    for (const { account, mint, owner } of toClose) {
+      if (done.has(account.toBase58())) continue;
+      done.add(account.toBase58());
       try {
         const acc = await getAccount(conn, account, "confirmed");
         if (acc.amount > 0n) await burn(conn, lp, account, mint, owner, acc.amount, [], { commitment: "confirmed" });
-        const lamports = (await conn.getBalance(account, "confirmed"));
+        const lamports = await conn.getBalance(account, "confirmed");
         await closeAccount(conn, lp, account, REFUND_TO, owner, [], { commitment: "confirmed" });
         closed += lamports;
       } catch {}
     }
-    for (const kp of throwaways) {
+    for (const kp of toSweep) {
       const balance = await conn.getBalance(kp.publicKey, "confirmed").catch(() => 0);
       if (balance === 0) continue;
       const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: REFUND_TO, lamports: balance }));
@@ -879,9 +1102,16 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
         console.log(`  could not sweep a test account: ${String(e).slice(0, 120)}`);
       }
     }
+    let kept = "";
+    if (fixtures && !SWEEP_ALL) {
+      const f = fixtures;
+      const held = await Promise.all(SIGNERS.map((s) => conn.getBalance(Keypair.fromSecretKey(Uint8Array.from(f.signers[s].secretKey)).publicKey, "confirmed").catch(() => 0)));
+      kept = `; ${sol(held.reduce((a, b) => a + b, 0))} SOL kept in the ${SIGNERS.length} fixture signers for the next run (POOL_SWEEP_ALL=1 returns it)`;
+    }
     console.log(
-      `\n  give-back: claimed ${sol(claimed)} SOL of computation rent (largest account ${largest} bytes), closed token accounts for ${sol(closed)} SOL, ` +
-        `swept ${sol(swept)} SOL from ${throwaways.length} test signers to ${REFUND_TO.toBase58()}` +
+      `\n  give-back: claimed ${sol(claimed)} SOL of computation rent at the end (the rest was claimed after each step), closed token accounts for ${sol(closed)} SOL, ` +
+        `swept ${sol(swept)} SOL from ${toSweep.length} test signers to ${REFUND_TO.toBase58()}` +
+        kept +
         (unclaimed ? `; ${sol(unclaimed)} SOL still locked in unfinished computations` : ""),
     );
   }
