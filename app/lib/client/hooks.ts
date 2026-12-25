@@ -2,6 +2,7 @@
 // Data hooks: fetch sealed blobs, open them in the browser with the receipt key, and poll.
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
+import { SHADE_POOL, ledgerKeyFor, readLedger, readPool, subscribeLedgerKey } from "./shadePool";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
@@ -38,7 +39,29 @@ export const pollKeys = {
   snapshot: (accountId: string) => `snapshot:${accountId}`,
   receipts: (accountId: string) => `receipts:${accountId}`,
   approvals: (accountId: string) => `approvals:${accountId}`,
+  shadePool: () => "shade-pool",
+  ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
 };
+
+/** The shade_pool pool, its public reserves and the MXE key. Null key where shade_pool isn't deployed. */
+export function useShadePool() {
+  return usePolling(SHADE_POOL ? pollKeys.shadePool() : null, SHADE_POOL ? readPool : null, 6_000);
+}
+
+/** The signed-in account's ledger on shade_pool (still encrypted: open it with useLedgerKey). */
+export function useLedger() {
+  const { accountId } = useApp();
+  const load = useCallback(() => readLedger(accountId!), [accountId]);
+  const on = !!accountId && !!SHADE_POOL;
+  return usePolling(on ? pollKeys.ledger(accountId!) : null, on ? load : null, 6_000);
+}
+
+/** This tab's ledger key for the signed-in account, once unlocked. Memory only. */
+export function useLedgerKey(): Uint8Array | null {
+  const { accountId } = useApp();
+  const get = useCallback(() => ledgerKeyFor(accountId), [accountId]);
+  return useSyncExternalStore(subscribeLedgerKey, get, () => null);
+}
 
 /** What the connected wallet holds on chain (SOL and each SPL asset). Read from the RPC directly. */
 export function useWalletHoldings() {

@@ -147,6 +147,27 @@ export async function sendInstructions(wallet: Wallet, ixs: Instruction[]): Prom
   return signature;
 }
 
+/**
+ * Have the wallet sign `ixs` (without sending), run `between` (e.g. post a fresh price), then send
+ * and confirm. Needs `wallet.signTransaction`. Mind the blockhash: `between` must take well under a
+ * minute.
+ */
+export async function signThenSend(wallet: Wallet, ixs: Instruction[], between: () => Promise<unknown>): Promise<string> {
+  if (!wallet.signTransaction) throw new Error(`${wallet.name} can't sign without sending.`);
+  const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(address(wallet.accountId), m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(ixs, m),
+  );
+  const signed = await wallet.signTransaction(compileTransaction(message));
+  await between();
+  const signature = await sendSigned(signed);
+  await confirm(signature, blockhash.lastValidBlockHeight);
+  return signature;
+}
+
 /** Send an already-signed transaction through our RPC. Used when the wallet only signs. */
 export async function sendSigned(tx: Transaction): Promise<string> {
   return rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64", preflightCommitment: "confirmed" }).send();

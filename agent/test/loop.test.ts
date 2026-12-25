@@ -1,4 +1,4 @@
-import { ed25519 } from "@noble/curves/ed25519.js";
+import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { randomBytes } from "@noble/hashes/utils.js";
 import {
   type AgentDecision,
@@ -43,6 +43,9 @@ import { MockMarket } from "../src/adapters/market";
 import { MockSignals } from "../src/adapters/signals";
 import { type ActivationOutcome, type Activator, MockActivator } from "../src/adapters/tradingAccount";
 import { MockWithdrawer } from "../src/adapters/withdraw";
+import type { PoolPriceSource } from "../src/adapters/priceSource";
+import { ConfidentialSwapExecutor, ShadePoolMarket } from "../src/adapters/shadePool";
+import { MockShadePoolVenue } from "../src/adapters/shadePoolMock";
 import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
@@ -350,6 +353,7 @@ describe("solana chain", () => {
     await tick(solDeps(new MockModel("hold")));
     const [stmt] = app.last.agentSolanaDelegates;
     expect(stmt!.delegate).toBe(keys.solanaDelegateFor(SOL_ACCOUNT).publicKey);
+    expect(stmt!.ledgerX25519).toBe(Buffer.from(keys.solanaLedgerX25519For(SOL_ACCOUNT).publicKey).toString("hex"));
     expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
     await tick(deps(new MockModel("hold")));
     expect(app.last.agentSolanaDelegates).toEqual([]);
@@ -384,6 +388,14 @@ describe("enclave keys", () => {
     // Never the same key as any NEAR role for the same account.
     const raw = (k: { publicKey: string }) => k.publicKey.replace(/^ed25519:/, "");
     for (const k of [keys.agentKeyFor("alice"), keys.tradingKeyFor("alice")]) expect(raw(k)).not.toBe(a.publicKey);
+  });
+
+  it("derives a distinct shade_pool ledger x25519 key per account", () => {
+    const a = keys.solanaLedgerX25519For("alice");
+    expect(a.publicKey).toHaveLength(32);
+    expect(Buffer.from(keys.solanaLedgerX25519For("alice").publicKey)).toEqual(Buffer.from(a.publicKey));
+    expect(Buffer.from(keys.solanaLedgerX25519For("bob").publicKey)).not.toEqual(Buffer.from(a.publicKey));
+    expect(Buffer.from(a.secretKey)).not.toEqual(Buffer.from(keys.solanaDelegateFor("alice").secretKey));
   });
 });
 
@@ -917,5 +929,101 @@ describe("trade frequency", () => {
     // The count the daily cap is checked against: yesterday's trades don't carry past midnight.
     const tomorrow = ctxOf(buildMessages({ ...base, now: clock + 86_400_000, levers: { ...defaultLevers("balanced"), maxTradesPerDay: 4 } })[1]!.content);
     expect(tomorrow.short_term.trades_today).toBe(0);
+  });
+});
+
+describe("shade_pool (MARKET=shadepool) through the tick loop", () => {
+  const poolWallet = ed25519.utils.randomSecretKey();
+  const OWNER = solanaAddress(ed25519.getPublicKey(poolWallet));
+  const cfg = { programId: "FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo", clusterOffset: 456, baseMint: "So11111111111111111111111111111111111111112", quoteMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" };
+  let venue: MockShadePoolVenue;
+  const ownerLedgerPub = x25519.getPublicKey(x25519.utils.randomSecretKey());
+  const secs = () => Math.floor(clock / 1000);
+  // The pool would accept this update: it is always "just published".
+  const price: PoolPriceSource = { kind: "pyth-pull", latest: async () => ((venue.oracle.publishTime = secs()), { ...venue.oracle, postedSlot: 0n, account: "HB9yUZ6mchjhWLU7EYxYNPH2Yox4uiJuSYN2KxtZ5i9T" }) };
+  const poolDeps = (model?: DecisionModel, executionEnabled = true): Deps => ({
+    ...deps(model),
+    chain: "solana",
+    market: new ShadePoolMarket(venue, price, (a) => keys.solanaLedgerX25519For(a).secretKey),
+    executor: new ConfidentialSwapExecutor(venue, price, (a) => keys.solanaLedgerX25519For(a), { executionEnabled, now: () => clock, sleep: async () => {} }),
+  });
+
+  beforeEach(() => {
+    venue = new MockShadePoolVenue(cfg, { price: 150_000_000n, now: secs });
+    venue.deposit(OWNER, ownerLedgerPub, { quote: 5_000_000_000n }); // 5,000 USDC
+    venue.setDelegate(OWNER, keys.solanaDelegateFor(OWNER).publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 500_000_000n, maxInBase: 5_000_000_000n, maxTradesPerDay: 10 });
+    venue.deposit(OWNER, ownerLedgerPub, {}); // the owner's next MPC step re-seals the agent's copy
+  });
+
+  it("named but not re-sealed yet: holds with a reason, once per interval, without asking the model", async () => {
+    venue = new MockShadePoolVenue(cfg, { price: 150_000_000n, now: secs });
+    venue.deposit(OWNER, ownerLedgerPub, { quote: 5_000_000_000n });
+    venue.setDelegate(OWNER, keys.solanaDelegateFor(OWNER).publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 500_000_000n, maxInBase: 5_000_000_000n, maxTradesPerDay: 10 });
+    let calls = 0;
+    const counting: DecisionModel = { decide: (input) => (calls++, new MockModel("swap").decide(input)) };
+    const id = addStrategy({}, OWNER, OWNER);
+    const run = () => tick({ ...poolDeps(counting), evalOverrideMs: 5 * 60_000 });
+    await run();
+    expect(receipts(app.last)).toMatchObject([{ status: "error", note: expect.stringMatching(/next deposit, swap or withdrawal/) }]);
+    expect(app.last.approvals).toEqual([]);
+    expect(app.last.agentSolanaDelegates).toHaveLength(1); // the keys are still published
+    clock += 60_000;
+    await run();
+    expect(receipts(app.last)).toEqual([]); // not repeated every tick
+    venue.deposit(OWNER, ownerLedgerPub, {}); // the owner deposits: the copy is re-sealed
+    clock += 5 * 60_000;
+    await run();
+    expect(calls).toBe(1);
+    expect(app.last.approvals.map((a) => a.strategyId)).toEqual([id]);
+  });
+
+  it("autopilot: trades the private balance, and the snapshot says where the balance came from", async () => {
+    addStrategy({ autonomy: "autopilot" }, OWNER, OWNER);
+    await tick(poolDeps());
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["submitted"]);
+    expect(venue.swaps).toMatchObject([{ owner: OWNER, signer: keys.solanaDelegateFor(OWNER).publicKey, buyBase: true, amount: 100_000_000n, ok: true }]);
+    const snap = open(user.secretKey, app.last.snapshots[0]!.envelope, aad.snapshot(OWNER), AccountSnapshot);
+    expect(snap.balanceSource).toBe("ledger-private");
+  });
+
+  it("copilot: proposes, and sends nothing until the wallet approves", async () => {
+    const id = addStrategy({}, OWNER, OWNER);
+    await tick(poolDeps());
+    expect(app.last.approvals).toHaveLength(1);
+    expect(venue.swaps).toEqual([]);
+    const a = app.last.approvals[0]!;
+    const approval = open(user.secretKey, a.userEnvelope, aad.approval(a.id), ApprovalRequest);
+    const nonce = randomBytes(32);
+    const signature = signSolanaMessage({ message: approvalMessage(a.id, approval.proposalHash), nonce, recipient: NEP413_RECIPIENT, address: OWNER }, poolWallet);
+    app.approvals = [{ id: a.id, strategyId: id, accountId: OWNER, status: "approved", agentEnvelope: a.agentEnvelope, signed: { publicKey: OWNER, signature, nonce: toB64(nonce) }, expiresAt: a.expiresAt }];
+    app.pending.delete(id);
+    clock += 60_000;
+    await tick(poolDeps(new MockModel("hold")));
+    expect(app.last.approvalUpdates).toEqual([{ id: a.id, status: "executed" }]);
+    expect(venue.swaps).toHaveLength(1);
+  });
+
+  it("guardrails reject an over-limit trade before anything is sealed or sent", async () => {
+    addStrategy({ autonomy: "autopilot", maxTradeUsd: 1000 }, OWNER, OWNER);
+    await tick(poolDeps(fixed({ amountUsd: 900 })));
+    const [r] = receipts(app.last);
+    expect(r!.status).toBe("blocked");
+    expect(r!.guardrail!.violations.map((v) => v.rule)).toContain("autopilot_cap");
+    expect(venue.swaps).toEqual([]);
+  });
+
+  it("with EXECUTION_ENABLED=0, records a simulated trade and sends nothing", async () => {
+    addStrategy({ autonomy: "autopilot" }, OWNER, OWNER);
+    await tick(poolDeps(undefined, false));
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
+    expect(venue.swaps).toEqual([]);
+  });
+
+  it("runs the pool keeper once per tick", async () => {
+    let ran = 0;
+    addStrategy({}, OWNER, OWNER);
+    const s = await tick({ ...poolDeps(new MockModel("hold")), keeper: { tick: async () => (ran++, "not-due") } });
+    expect(ran).toBe(1);
+    expect(s.keeper).toBe("not-due");
   });
 });

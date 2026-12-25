@@ -1,0 +1,95 @@
+"use client";
+// What the Swap and Pool pages share: your opened private balance, units, and the MPC step runner.
+import type { Instruction } from "@solana/kit";
+import { useState } from "react";
+import { useAction } from "@/lib/client/action";
+import { pollKeys, useLedger, useLedgerKey, useShadePool } from "@/lib/client/hooks";
+import { BASE_DECIMALS, QUOTE_DECIMALS, type StepOptions, agentCopyPending, ledgerIdle, openLedger, runStep } from "@/lib/client/shadePool";
+import { sendInstructions } from "@/lib/client/solana";
+import { useApp } from "../Providers";
+
+export type Side = "SOL" | "USDC";
+export const decimalsOf = (a: Side) => (a === "SOL" ? BASE_DECIMALS : QUOTE_DECIMALS);
+export const human = (n: bigint, a: Side) => Number(n) / 10 ** decimalsOf(a);
+
+/** Base units for a typed amount, rounded down; null when it isn't a positive number. */
+export function parseAmount(text: string, a: Side): bigint | null {
+  const t = text.trim();
+  if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
+  const d = decimalsOf(a);
+  const [w = "0", f = ""] = t.split(".");
+  const n = BigInt((w || "0") + (f + "0".repeat(d)).slice(0, d));
+  return n > 0n ? n : null;
+}
+
+/** Your private balance, opened in this tab, with everything needed to act on it. */
+export function usePrivateBalance() {
+  const pool = useShadePool();
+  const ledger = useLedger();
+  const key = useLedgerKey();
+  const p = pool.data;
+  const l = ledger.data;
+  const opened = l && key && p?.mxeKey ? openLedger(l, key, p.mxeKey) : null;
+  return {
+    pool: p,
+    poolError: pool.error,
+    ledger: l,
+    ledgerLoaded: ledger.data !== null || ledger.error !== null,
+    key,
+    /** null while locked, missing, or not decryptable with this key. */
+    balance: opened && opened.verified ? { SOL: opened.base, USDC: opened.quote } : null,
+    /** The opening didn't match the commitment: a wrong key, or a ledger made with another one. */
+    unreadable: !!l?.funded && !!key && !!p?.mxeKey && (!opened || !opened.verified),
+    /** The last request's outcome (false: the circuit refused it and nothing moved). */
+    lastOk: opened?.ok ?? true,
+    /** A delegate is named, but the agent's copy is re-sealed to it only at the next MPC step. */
+    agentCopyPending: !!l && !!key && !!p?.mxeKey && agentCopyPending(l, key, p.mxeKey),
+  };
+}
+
+/** Runs wallet actions with the toasts and reloads the rest of the app uses. */
+export function useShadeAction() {
+  const { accountId, requireWallet } = useApp();
+  const { run, busy } = useAction();
+  const [error, setError] = useState<string | null>(null);
+  const reload = accountId ? [pollKeys.shadePool(), pollKeys.ledger(accountId), pollKeys.walletHoldings(accountId)] : [pollKeys.shadePool()];
+
+  const finish = (r: Awaited<ReturnType<typeof run>>) => {
+    if (r && !r.ok && !r.cancelled) setError(r.error);
+    return r?.ok ?? false;
+  };
+
+  /** A plain transaction (no MPC step). */
+  const send = (name: string, build: () => Promise<Instruction[]> | Instruction[], success: string) =>
+    run(
+      name,
+      async () => {
+        setError(null);
+        return sendInstructions(await requireWallet(), await build());
+      },
+      { success, reload, errorToast: false },
+    ).then(finish);
+
+  /** An MPC step on your ledger: waits until the encrypted result lands. */
+  const step = (name: string, build: (offset: bigint) => Promise<Instruction[]>, success: string, pending: string, done?: () => Promise<boolean>, opts?: StepOptions) =>
+    run(
+      name,
+      async () => {
+        setError(null);
+        const wallet = await requireWallet();
+        return runStep(wallet, build, done ?? ledgerIdle(wallet.accountId), opts);
+      },
+      { success, pending, reload, errorToast: false },
+    ).then(finish);
+
+  return { send, step, busy, error, setError };
+}
+
+/** Seconds as "~42 s" or "~3 min". */
+export function approxSecs(s: number): string {
+  if (s < 90) return `~${Math.max(0, Math.round(s))} s`;
+  return `~${Math.round(s / 60)} min`;
+}
+
+/** Slots to seconds at Solana's ~400 ms target. */
+export const slotsToSecs = (slots: bigint) => Number(slots) * 0.4;

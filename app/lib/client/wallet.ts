@@ -32,6 +32,11 @@ export interface Wallet {
    * base58 signature once sent (sendInstructions in solana.ts waits for confirmation).
    */
   sendTransaction(tx: Transaction): Promise<string>;
+  /**
+   * Sign without sending, when the wallet can (`solana:signTransaction`). The private swap signs
+   * first, then posts a fresh Pyth price, then sends, so a slow approval can't age the price.
+   */
+  signTransaction?(tx: Transaction): Promise<Transaction>;
   signOut(): Promise<void>;
 }
 

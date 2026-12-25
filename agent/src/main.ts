@@ -41,6 +41,7 @@ async function main(): Promise<void> {
     testnetReceivers: backend.testnetReceivers,
     activator: backend.activator,
     withdrawer: backend.withdrawer,
+    keeper: backend.keeper ?? null,
     log,
     outbox: { pending: null },
   };

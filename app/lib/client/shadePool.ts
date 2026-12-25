@@ -1,0 +1,283 @@
+// The browser's side of shade_pool (solana/pool, Arcium): which pool, reading it and your private
+// balance from the chain, unlocking your ledger key, and running the MPC steps your wallet signs.
+//
+// Your private balance is decrypted here, in the browser, with a key derived from one wallet
+// signature. That key never leaves this tab: not to our server, not to storage. Reload the page and
+// you unlock again (the same signature gives the same key, so the balance is still yours).
+import {
+  ARCIUM_DEVNET_CLUSTER_OFFSET,
+  DEVNET_PYTH_SOL_USD_ACCOUNTS,
+  LEDGER_KEY_MESSAGE,
+  PYTH_SOL_USD_FEED_ID,
+  type LedgerState,
+  type Opening,
+  type PoolState,
+  SHADE_POOL_CIRCUITS,
+  type ShadePoolConfig,
+  claimComputationRentIx,
+  compDefAddress,
+  computationAddress,
+  decodeLedger,
+  decodeMxeX25519,
+  decodePool,
+  decryptOpening,
+  defaultShadePoolProgramId,
+  ledgerAddress,
+  ledgerCipher,
+  ledgerX25519FromSignature,
+  mxeAddress,
+  openingMatches,
+  poolAddress,
+  poolVaultAddresses,
+  randomComputationOffset,
+  x25519PublicKey,
+} from "@shade/shared/shadePool";
+import { type OraclePrice, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
+import { type Address, type Instruction, address } from "@solana/kit";
+import { SOLANA_CLUSTER, SPL, rpc, sendInstructions, signThenSend } from "./solana";
+import type { Wallet } from "./wallet";
+
+const programId = process.env.NEXT_PUBLIC_SHADE_POOL_PROGRAM_ID || defaultShadePoolProgramId(SOLANA_CLUSTER);
+const quoteMint = process.env.NEXT_PUBLIC_SHADE_POOL_QUOTE_MINT || SPL.USDC.mint;
+
+/** The pool this deployment trades: wrapped SOL / USDC. null where shade_pool isn't deployed (mainnet). */
+export const SHADE_POOL: ShadePoolConfig | null =
+  programId && quoteMint && SOLANA_CLUSTER !== "mainnet-beta"
+    ? {
+        programId,
+        clusterOffset: Number(process.env.NEXT_PUBLIC_ARCIUM_CLUSTER_OFFSET ?? (SOLANA_CLUSTER === "devnet" ? ARCIUM_DEVNET_CLUSTER_OFFSET : 0)),
+        baseMint: process.env.NEXT_PUBLIC_SHADE_POOL_BASE_MINT || WSOL_MINT,
+        quoteMint,
+      }
+    : null;
+
+/** Pyth `PriceUpdateV2` accounts `refresh_price` may read. */
+export const PYTH_ACCOUNTS = (process.env.NEXT_PUBLIC_SHADE_POOL_PYTH_ACCOUNTS || DEVNET_PYTH_SOL_USD_ACCOUNTS.join(",")).split(",").filter(Boolean);
+
+export const BASE_DECIMALS = 9;
+export const QUOTE_DECIMALS = 6;
+
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function accounts(addrs: string[]): Promise<(Uint8Array | null)[]> {
+  const { value } = await rpc.getMultipleAccounts(addrs.map((a) => address(a)), { encoding: "base64", commitment: "confirmed" }).send();
+  return value.map((v) => (v ? b64(v.data[0]) : null));
+}
+
+const tokenAmount = (data: Uint8Array | null) => (data ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
+
+// ---- reads --------------------------------------------------------------------------------------
+
+export interface PoolSnapshot {
+  address: string;
+  /** null until someone creates the pool. */
+  state: PoolState | null;
+  /** The pool's own inventory, public: what swaps fill against. */
+  reserves: { base: bigint; quote: bigint };
+  /** Users' deposits, public in total. */
+  custody: { base: bigint; quote: bigint };
+  /** The MXE's x25519 key, null while keygen hasn't finished. */
+  mxeKey: Uint8Array | null;
+  /** All four circuits are registered (the test suite's first run creates them). */
+  compDefsReady: boolean;
+  slot: bigint;
+  /** The freshest Pyth update on the pool's feed, and its account (what a swap refreshes from). */
+  pyth: (OraclePrice & { account: string }) | null;
+}
+
+export async function readPool(): Promise<PoolSnapshot> {
+  const cfg = SHADE_POOL!;
+  const addr = await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint);
+  const v = await poolVaultAddresses(cfg.programId, addr, cfg.baseMint, cfg.quoteMint);
+  const compDefs = await Promise.all(SHADE_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
+  const [pool, rb, rq, cb, cq, mxe, ...defs] = await accounts([addr, v.reserveBase, v.reserveQuote, v.custodyBase, v.custodyQuote, await mxeAddress(cfg.programId), ...compDefs]);
+  const slot = await rpc.getSlot({ commitment: "confirmed" }).send();
+  const state = pool ? decodePool(pool) : null;
+  return {
+    address: addr,
+    state,
+    reserves: { base: tokenAmount(rb!), quote: tokenAmount(rq!) },
+    custody: { base: tokenAmount(cb!), quote: tokenAmount(cq!) },
+    mxeKey: mxe ? decodeMxeX25519(mxe) : null,
+    compDefsReady: defs.every((d) => d !== null),
+    slot: BigInt(slot),
+    pyth: await readPyth(state?.expectedFeedId ?? PYTH_SOL_USD_FEED_ID),
+  };
+}
+
+/** The freshest update among PYTH_ACCOUNTS that decodes on `feedId`, the same checks refresh_price makes. */
+async function readPyth(feedId: string): Promise<(OraclePrice & { account: string }) | null> {
+  const { value } = await rpc.getMultipleAccounts(PYTH_ACCOUNTS.map((a) => address(a)), { encoding: "base64", commitment: "confirmed" }).send();
+  let best: (OraclePrice & { account: string }) | null = null;
+  value.forEach((v, i) => {
+    if (!v || String(v.owner) !== PYTH_RECEIVER_ID) return;
+    try {
+      const o = decodePriceUpdateV2(b64(v.data[0]), feedId, QUOTE_DECIMALS);
+      if (!best || o.publishTime > best.publishTime) best = { ...o, account: PYTH_ACCOUNTS[i]! };
+    } catch {
+      // not a usable update on this feed
+    }
+  });
+  return best;
+}
+
+export async function readLedger(owner: string): Promise<LedgerState | null> {
+  const cfg = SHADE_POOL!;
+  const [data] = await accounts([await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner)]);
+  return data ? decodeLedger(data) : null;
+}
+
+/** Your balance from your copy of the opening, verified against the public commitment. */
+export function openLedger(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): (Opening & { verified: boolean }) | null {
+  if (!ledger.funded) return { quote: 0n, base: 0n, salt: 0n, ok: true, verified: true };
+  try {
+    const o = decryptOpening(ledgerCipher(secret, mxe), ledger.opening);
+    return { ...o, verified: openingMatches(o, ledger.commitment) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A delegate is named but the agent's copy of the balance still opens with the owner's key:
+ * `set_delegate` only stores the agent's key, and the program re-seals that copy to it at the
+ * ledger's next MPC step (deposit, swap, withdrawal). Until then the agent can't read the balance.
+ */
+export function agentCopyPending(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): boolean {
+  if (!ledger.funded || !ledger.delegate) return false;
+  try {
+    return openingMatches(decryptOpening(ledgerCipher(secret, mxe), ledger.agentOpening), ledger.commitment);
+  } catch {
+    return false;
+  }
+}
+
+// ---- the ledger key (memory only) ---------------------------------------------------------------
+
+const keys = new Map<string, Uint8Array>();
+const listeners = new Set<() => void>();
+
+export function subscribeLedgerKey(onChange: () => void): () => void {
+  listeners.add(onChange);
+  return () => listeners.delete(onChange);
+}
+export const ledgerKeyFor = (accountId: string | null): Uint8Array | null => (accountId ? (keys.get(accountId) ?? null) : null);
+
+/**
+ * Ask the wallet for its one signature over LEDGER_KEY_MESSAGE and derive the ledger key from it.
+ * The recipient and the all-zero nonce are fixed so the same wallet always gets the same key; they
+ * also make this text useless as a sign-in or an approval, which need a fresh random nonce.
+ */
+export async function unlockLedgerKey(wallet: Wallet): Promise<Uint8Array> {
+  const signed = await wallet.signMessage({ message: LEDGER_KEY_MESSAGE, recipient: "shadegpt-ledger-key", nonce: new Uint8Array(32) });
+  const secret = ledgerX25519FromSignature(fromB64(signed.signature));
+  keys.set(wallet.accountId, secret);
+  for (const l of listeners) l();
+  return secret;
+}
+
+export const ledgerPublicKey = (secret: Uint8Array) => x25519PublicKey(secret);
+
+// ---- MPC steps ------------------------------------------------------------------------------------
+
+/**
+ * Computations whose rent hasn't come back yet, per payer. Each later step claims them in its own
+ * transaction, so getting the rent back never costs an extra wallet prompt. Kept in localStorage:
+ * offsets only, which are public on chain anyway.
+ */
+const RENT_KEY = (payer: string) => `shade-pool-unclaimed:${payer}`;
+function unclaimed(payer: string): bigint[] {
+  try {
+    return (JSON.parse(localStorage.getItem(RENT_KEY(payer)) ?? "[]") as string[]).map(BigInt);
+  } catch {
+    return [];
+  }
+}
+function setUnclaimed(payer: string, offsets: bigint[]) {
+  localStorage.setItem(RENT_KEY(payer), JSON.stringify(offsets.map(String)));
+}
+
+export function unclaimedCount(payer: string | null): number {
+  return payer ? unclaimed(payer).length : 0;
+}
+
+/** Claim instructions for finished computations (at most 4 per transaction, to keep it small). */
+async function claimIxs(payer: string): Promise<{ ixs: Instruction[]; offsets: bigint[] }> {
+  const cfg = SHADE_POOL!;
+  const pending = unclaimed(payer).slice(0, 4);
+  if (!pending.length) return { ixs: [], offsets: [] };
+  const comps = await accounts(await Promise.all(pending.map((o) => computationAddress(cfg.clusterOffset, o))));
+  const ixs: Instruction[] = [];
+  const offsets: bigint[] = [];
+  const gone: bigint[] = [];
+  for (const [i, o] of pending.entries()) {
+    if (!comps[i]) gone.push(o); // already claimed elsewhere
+    else {
+      ixs.push(await claimComputationRentIx({ payer, clusterOffset: cfg.clusterOffset, offset: o }));
+      offsets.push(o);
+    }
+  }
+  if (gone.length) setUnclaimed(payer, unclaimed(payer).filter((o) => !gone.includes(o)));
+  return { ixs, offsets };
+}
+
+export interface StepOptions {
+  timeoutMs?: number;
+  /**
+   * Runs after the wallet approves and before the transaction is sent (the swap posts a fresh Pyth
+   * price here, so a slow approval can't age it). With a wallet that can only sign-and-send, it runs
+   * before the wallet prompt instead.
+   */
+  beforeSend?: () => Promise<unknown>;
+}
+
+/**
+ * Run one MPC step: sign and send `build(offset)` (plus any pending rent claims), then wait for the
+ * encrypted result to land (`done` turns true). Resolves with the signature.
+ */
+export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise<Instruction[]>, done: () => Promise<boolean>, opts: StepOptions = {}): Promise<string> {
+  const payer = wallet.accountId;
+  const offset = randomComputationOffset();
+  const claims = await claimIxs(payer);
+  const { beforeSend } = opts;
+  let sentBefore = false;
+  const send = async (ixs: Instruction[]) => {
+    if (beforeSend && wallet.signTransaction) return signThenSend(wallet, ixs, beforeSend);
+    if (beforeSend && !sentBefore) {
+      sentBefore = true;
+      await beforeSend();
+    }
+    return sendInstructions(wallet, ixs);
+  };
+  let signature: string;
+  try {
+    signature = await send([...claims.ixs, ...(await build(offset))]);
+  } catch (e) {
+    // A claim for a computation that hasn't finalized yet fails the whole transaction: retry the
+    // step alone, and leave the claims for next time.
+    if (!claims.ixs.length) throw e;
+    signature = await send(await build(offset));
+    claims.offsets.length = 0;
+  }
+  setUnclaimed(payer, [...unclaimed(payer).filter((o) => !claims.offsets.includes(o)), offset]);
+  const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  while (!(await done())) {
+    if (Date.now() > deadline) throw new Error("Sent, but the encrypted result hasn't landed after 2 minutes. It usually does; refresh in a minute.");
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return signature;
+}
+
+/** A plain transaction for the pending rent claims alone (the "Reclaim rent" button). */
+export async function claimRent(wallet: Wallet): Promise<string | null> {
+  const { ixs, offsets } = await claimIxs(wallet.accountId);
+  if (!ixs.length) return null;
+  const sig = await sendInstructions(wallet, ixs);
+  setUnclaimed(wallet.accountId, unclaimed(wallet.accountId).filter((o) => !offsets.includes(o)));
+  return sig;
+}
+
+/** Wait until the ledger has no request in flight. */
+export const ledgerIdle = (owner: string) => async () => (await readLedger(owner))?.pendingSince === 0n;
+
+export type { Address };

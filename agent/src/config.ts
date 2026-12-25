@@ -1,6 +1,7 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
-import { CHAINS, type Chain, SOLANA_CLUSTERS, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress } from "@shade/shared";
+import { CHAINS, type Chain, SOLANA_CLUSTERS, WSOL_MINT, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress, solanaAssets } from "@shade/shared";
+import { ARCIUM_DEVNET_CLUSTER_OFFSET, DEVNET_PYTH_SOL_USD_ACCOUNTS, defaultShadePoolProgramId } from "@shade/shared/shadePool";
 
 /** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | null;
@@ -28,6 +29,22 @@ export interface AgentConfig {
     hermesUrl: string;
     /** Pyth's hosted Hermes needs a key since the Pyth Core upgrade (2026-08-26); a self-hosted one may not. Without either, prices come from Jupiter. */
     pythApiKey: string | null;
+    /** MARKET=shadepool: the confidential swap pool (solana/pool, Arcium) the agent trades as a ledger delegate. */
+    shadePool: {
+      programId: string | null;
+      clusterOffset: number;
+      baseMint: string;
+      quoteMint: string;
+      /** Pyth `PriceUpdateV2` accounts on the pool's feed that `refresh_price` may read. */
+      pythAccounts: string[];
+      /**
+       * Post a fresh Hermes update to the push account before each live swap (devnet: no account is
+       * fresh enough on its own). Paid by the delegate. SHADE_POOL_PYTH_POST=0 turns it off.
+       */
+      pythPost: boolean;
+      /** Settle due epochs (and the first one) on each tick. Settle is permissionless; this is a convenience. */
+      keeper: boolean;
+    };
   };
   appUrl: string;
   internalToken: string;
@@ -87,7 +104,7 @@ export interface AgentConfig {
   };
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   /** mock: in-memory ledger. live / testnet: NEAR (deprecated). solana: the user's on-chain vault. */
-  market: "mock" | "live" | "testnet" | "solana";
+  market: "mock" | "live" | "testnet" | "solana" | "shadepool";
   oneClick: { baseUrl: string; jwt: string | null };
   nearRpcUrl: string;
   /**
@@ -203,6 +220,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       jupiterUrl: (env.JUPITER_URL || "https://api.jup.ag").replace(/\/$/, ""),
       hermesUrl: (env.PYTH_HERMES_URL || "https://hermes.pyth.network").replace(/\/$/, ""),
       pythApiKey: env.PYTH_API_KEY || null,
+      shadePool: {
+        programId: env.SHADE_POOL_PROGRAM_ID || defaultShadePoolProgramId(env.SOLANA_CLUSTER || "devnet"),
+        clusterOffset: num(env, "ARCIUM_CLUSTER_OFFSET", (env.SOLANA_CLUSTER || "devnet") === "devnet" ? ARCIUM_DEVNET_CLUSTER_OFFSET : 0),
+        baseMint: env.SHADE_POOL_BASE_MINT || WSOL_MINT,
+        // Circle's devnet USDC by default, the mint the app's devnet pool trades.
+        quoteMint: env.SHADE_POOL_QUOTE_MINT || solanaAssets(oneOf(env, "SOLANA_CLUSTER", SOLANA_CLUSTERS, "devnet"), null).USDC.mint || "",
+        pythAccounts: (env.SHADE_POOL_PYTH_ACCOUNTS || DEVNET_PYTH_SOL_USD_ACCOUNTS.join(",")).split(",").map((a) => a.trim()).filter(Boolean),
+        pythPost: (env.SOLANA_CLUSTER || "devnet") === "devnet" && env.SHADE_POOL_PYTH_POST !== "0",
+        keeper: env.POOL_KEEPER === "1",
+      },
     },
     appUrl: (env.APP_INTERNAL_URL || "http://localhost:3000").replace(/\/$/, ""),
     internalToken: env.INTERNAL_TOKEN || (production ? "" : "dev-internal-token"),
@@ -256,7 +283,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       maxTokens: num(env, "LOCAL_MAX_TOKENS", 1500),
     },
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
-    market: oneOf(env, "MARKET", ["mock", "live", "testnet", "solana"] as const, "mock"),
+    market: oneOf(env, "MARKET", ["mock", "live", "testnet", "solana", "shadepool"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },
     nearRpcUrl: env.NEAR_RPC_URL || "https://rpc.mainnet.near.org",
     nearRpcCheckUrls: [],
@@ -292,15 +319,25 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
-  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana)");
+  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana or MARKET=shadepool)");
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
   }
   // Each chain has its own markets: a NEAR market would trade NEAR accounts under a Solana sign-in.
   if (cfg.chain === "solana" && (cfg.market === "live" || cfg.market === "testnet")) {
-    throw new Error(`CHAIN=solana takes MARKET=solana or MARKET=mock (got the NEAR market MARKET=${cfg.market})`);
+    throw new Error(`CHAIN=solana takes MARKET=solana, MARKET=shadepool or MARKET=mock (got the NEAR market MARKET=${cfg.market})`);
   }
-  if (cfg.chain === "near" && cfg.market === "solana") throw new Error("MARKET=solana needs CHAIN=solana");
+  if (cfg.chain === "near" && (cfg.market === "solana" || cfg.market === "shadepool")) throw new Error(`MARKET=${cfg.market} needs CHAIN=solana`);
+  if (cfg.market === "shadepool") {
+    const sp = cfg.solana.shadePool;
+    if (!sp.programId) throw new Error(`MARKET=shadepool needs SHADE_POOL_PROGRAM_ID on ${cfg.solana.cluster}`);
+    for (const [name, v] of [["SHADE_POOL_PROGRAM_ID", sp.programId], ["SHADE_POOL_BASE_MINT", sp.baseMint], ["SHADE_POOL_QUOTE_MINT", sp.quoteMint], ...sp.pythAccounts.map((a) => ["SHADE_POOL_PYTH_ACCOUNTS", a] as const)]) {
+      if (!isSolanaAddress(v)) throw new Error(`${name} is not a Solana address`);
+    }
+    if (sp.pythAccounts.length === 0) throw new Error("MARKET=shadepool needs SHADE_POOL_PYTH_ACCOUNTS");
+    // shade_pool is deployed on devnet and localnet only; it has had no mainnet audit.
+    if (cfg.solana.cluster === "mainnet-beta") throw new Error("MARKET=shadepool is devnet/localnet only until the pool is audited for mainnet");
+  }
   if (cfg.market === "solana") {
     if (!cfg.solana.vaultProgramId) throw new Error(`MARKET=solana needs SOLANA_VAULT_PROGRAM_ID on ${cfg.solana.cluster}`);
     if (!isSolanaAddress(cfg.solana.vaultProgramId)) throw new Error("SOLANA_VAULT_PROGRAM_ID is not a Solana address");

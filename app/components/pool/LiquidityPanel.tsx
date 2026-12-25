@@ -1,0 +1,165 @@
+"use client";
+// Swap pool liquidity, live on devnet: create the SOL/USDC pool, and as its liquidity provider seed
+// the reserve that private swaps fill against, or take it back. Like a protocol LP on mainnet,
+// except here the LP is whichever wallet created the pool (init_pool is permissionless; an admin
+// gate is a pre-mainnet item, solana/pool/README.md).
+import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
+import { address, createNoopSigner } from "@solana/kit";
+import { useState } from "react";
+import { useWalletHoldings } from "@/lib/client/hooks";
+import { SHADE_POOL } from "@/lib/client/shadePool";
+import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
+import { PreviewNote } from "../game";
+import { useApp } from "../Providers";
+import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits } from "../ui";
+import { EpochCard } from "../swap/EpochCard";
+import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
+
+const input = "w-full min-w-0 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono";
+/** The pool account plus its four token accounts, at devnet's rent rate. */
+const CREATE_RENT_SOL = 0.0131;
+
+export function LiquidityPanel() {
+  const { accountId, connect } = useApp();
+  const { pool } = usePrivateBalance();
+  const holdings = useWalletHoldings();
+  const { send, busy, error } = useShadeAction();
+  const [side, setSide] = useState<Side>("SOL");
+  const [text, setText] = useState("");
+
+  if (!SHADE_POOL) return null;
+  const cfg = SHADE_POOL;
+  const params = DEVNET_APP_POOL_PARAMS;
+  const paramsError = checkPoolParams(params);
+  const s = pool?.state ?? null;
+  const isLp = !!s && !!accountId && s.lpAuthority === accountId;
+  const amount = parseAmount(text, side);
+
+  const price = pool?.pyth ? Number(pool.pyth.price) / 1e6 : s ? Number(s.price) / 1e6 : 0;
+  const baseValue = pool ? human(pool.reserves.base, "SOL") * price : 0;
+  const quoteValue = pool ? human(pool.reserves.quote, "USDC") : 0;
+  const baseShare = baseValue + quoteValue > 0 ? (baseValue / (baseValue + quoteValue)) * 100 : null;
+  const epochEmpty = !!s && s.ordersInEpoch === 0 && s.swapsPending === 0 && s.settleSince === 0n;
+
+  const move = (add: boolean) => {
+    if (!amount || !s || !pool) return;
+    const lp = createNoopSigner(address(accountId!));
+    const isBase = side === "SOL";
+    void send(
+      add ? "seed" : "remove",
+      () => liquidityFromWalletIxs({ cfg, lp, pool: pool.address, reserve: isBase ? s.reserveBase : s.reserveQuote, add, isBase, amount }),
+      `${add ? "Added" : "Removed"} ${fmtUnits(human(amount, side))} ${side} ${add ? "to" : "from"} the reserve`,
+    ).then((ok) => ok && setText(""));
+  };
+
+  return (
+    <section className="mb-8 space-y-4">
+      <PreviewNote>
+        Live on {SOLANA_CLUSTER}: the swap pool behind private swaps. Devnet SOL and USDC have no value. Get devnet USDC from Circle&apos;s faucet (faucet.circle.com).
+      </PreviewNote>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <Card title="Swap pool liquidity" titleAside={s ? isLp ? <Pill tone="coin">you are the LP</Pill> : <Pill tone="dim">read only</Pill> : undefined}>
+          {!pool ? (
+            <Loading label="Reading the pool…" />
+          ) : !s ? (
+            <div className="space-y-3 text-sm">
+              <p className="text-dim">
+                No SOL/USDC pool on {SOLANA_CLUSTER} yet. Whoever creates it becomes its liquidity provider: the only wallet that can add to or take from its reserve. It never touches users&apos;
+                deposits, which sit in separate accounts.
+              </p>
+              <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
+                <dt>Fee</dt>
+                <dd className="text-right">{params.feeBps} bps each way</dd>
+                <dt>Epoch</dt>
+                <dd className="text-right">{params.epochSlots.toString()} slots (~1 min)</dd>
+                <dt>Max price age</dt>
+                <dd className="text-right">{params.maxPriceAgeSecs.toString()} s (Pyth SOL/USD)</dd>
+                <dt>Widest spread</dt>
+                <dd className="text-right">
+                  {worstSpreadBps(params)} of {params.maxSpreadBps} bps allowed
+                </dd>
+              </dl>
+              {paramsError && <p className="text-xs text-bad">{paramsError}</p>}
+              {accountId ? (
+                <Button
+                  loading={busy === "create"}
+                  disabled={!!busy || !!paramsError}
+                  onClick={() =>
+                    void send("create", async () => [await initPoolIx({ programId: cfg.programId, payer: accountId, baseMint: cfg.baseMint, quoteMint: cfg.quoteMint, params })], "Pool created")
+                  }
+                >
+                  Create pool
+                </Button>
+              ) : (
+                <Button onClick={() => void connect()}>Connect wallet</Button>
+              )}
+              <p className="text-xs text-faint">About {CREATE_RENT_SOL} SOL of rent for the pool and its four token accounts. The program has no way to close a pool yet, so this rent stays locked.</p>
+            </div>
+          ) : (
+            <div className="space-y-4 text-sm">
+              <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
+                <dt>Reserve</dt>
+                <dd className="text-right">
+                  {fmtUnits(human(pool.reserves.base, "SOL"))} SOL · {fmtUnits(human(pool.reserves.quote, "USDC"))} USDC
+                </dd>
+                <dt>Reserve value</dt>
+                <dd className="text-right">${fmtUnits(baseValue + quoteValue)}</dd>
+                <dt>SOL share</dt>
+                <dd className="text-right">
+                  {baseShare === null ? "—" : `${baseShare.toFixed(1)}%`} (target {s.targetBaseBps / 100}%)
+                </dd>
+                <dt>Users&apos; deposits</dt>
+                <dd className="text-right">
+                  {fmtUnits(human(pool.custody.base, "SOL"))} SOL · {fmtUnits(human(pool.custody.quote, "USDC"))} USDC
+                </dd>
+                <dt>LP</dt>
+                <dd className="text-right">
+                  <a href={explorerUrl("address", s.lpAuthority)} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+                    <Mono>{s.lpAuthority.slice(0, 6)}…</Mono>
+                  </a>
+                </dd>
+                <dt>Fee · price age limit</dt>
+                <dd className="text-right">
+                  {s.feeBps} bps · {s.maxPriceAgeSecs.toString()} s
+                </dd>
+              </dl>
+              {!pool.compDefsReady && <p className="text-xs text-warn">The pool&apos;s circuits aren&apos;t registered on this cluster yet (the test suite&apos;s first devnet run does it).</p>}
+              {pool.compDefsReady && !pool.mxeKey && <p className="text-xs text-warn">The Arcium cluster is still generating the pool&apos;s key.</p>}
+
+              {isLp ? (
+                <div className="space-y-2 border-t border-dashed border-line pt-3">
+                  <p className="text-xs text-faint">Add or take back liquidity (from and to your wallet; SOL is wrapped and unwrapped for you)</p>
+                  <div className="flex gap-2">
+                    <select aria-label="Liquidity asset" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5" value={side} onChange={(e) => setSide(e.target.value as Side)}>
+                      <option value="SOL">SOL</option>
+                      <option value="USDC">USDC</option>
+                    </select>
+                    <input aria-label="Liquidity amount" inputMode="decimal" placeholder="0.0" className={input} value={text} onChange={(e) => setText(e.target.value)} />
+                  </div>
+                  {holdings.data && (
+                    <p className="font-mono text-xs text-faint">
+                      Wallet: {fmtUnits(holdings.data.amounts.SOL)} SOL · {fmtUnits(holdings.data.amounts.USDC)} USDC
+                    </p>
+                  )}
+                  <div className="flex gap-2">
+                    <Button className="flex-1" loading={busy === "seed"} disabled={!!busy || !amount || s.exitMode} onClick={() => move(true)}>
+                      Add
+                    </Button>
+                    <Button variant="ghost" className="flex-1" loading={busy === "remove"} disabled={!!busy || !amount || !epochEmpty} onClick={() => move(false)}>
+                      Take back
+                    </Button>
+                  </div>
+                  {!epochEmpty && <p className="text-xs text-faint">Taking liquidity back waits for an empty epoch, so no order in flight can be counting on it.</p>}
+                </div>
+              ) : (
+                <p className="text-xs text-faint">Only the pool&apos;s LP can add or take back liquidity.</p>
+              )}
+            </div>
+          )}
+          <ErrorNote error={error} />
+        </Card>
+        {s && <EpochCard />}
+      </div>
+    </section>
+  );
+}

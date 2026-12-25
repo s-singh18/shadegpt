@@ -1,0 +1,893 @@
+// Client for the shade_pool program (solana/pool, Arcium): addresses, instruction encoders, the
+// Pool and Ledger decoders, the pool's quote math and the ledger cipher. The browser (Swap and Pool
+// pages), the agent (ConfidentialSwapExecutor, keeper) and the tests build from this one file, so
+// they can never disagree about a layout or a rounding.
+//
+// Hand-written rather than generated, like vault.ts. test/shadePool.test.ts checks every
+// discriminator and account list against a checked-in copy of the devnet IDL, the Arcium PDAs
+// against @arcium-hq/client, and the cipher against vectors from the real package.
+//
+// Imported as "@shade/shared/shadePool", not from the package index: several names (withdrawIx,
+// depositIx…) would collide with vault.ts.
+//
+// Units: `price`, `ask` and `bid` are quote base units per whole base token (the program's unit).
+// Amounts are base units of their mint.
+import { sha256 } from "@noble/hashes/sha2.js";
+import { sha3_256 } from "@noble/hashes/sha3.js";
+import { utf8ToBytes } from "@noble/hashes/utils.js";
+import { x25519 } from "@noble/curves/ed25519.js";
+import {
+  AccountRole,
+  type Address,
+  type Instruction,
+  type TransactionSigner,
+  address,
+  getAddressDecoder,
+  getAddressEncoder,
+  getProgramDerivedAddress,
+} from "@solana/kit";
+import {
+  TOKEN_PROGRAM_ADDRESS,
+  getCloseAccountInstruction,
+  getCreateAssociatedTokenIdempotentInstruction,
+  getSyncNativeInstruction,
+} from "@solana-program/token";
+import { getTransferSolInstruction } from "@solana-program/system";
+import { RescueCipher } from "./arcium/rescueCipher";
+import { deserializeLE, serializeLE } from "./arcium/cryptography";
+import { POOL_PRICE_SOURCE } from "./pythPull";
+import { SYSTEM_PROGRAM, WSOL_MINT, accountDiscriminator, ataAddress, ixDiscriminator } from "./vault";
+
+export { RescueCipher };
+
+// ---- constants ----------------------------------------------------------------------------------
+
+/** Deployed 2026-12-24 (docs/handoff-shade-pool-devnet.md). The localnet build uses 9jq8…fLcan. */
+export const DEVNET_SHADE_POOL_PROGRAM_ID = "FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo";
+export const LOCALNET_SHADE_POOL_PROGRAM_ID = "9jq8yjLzeEJVsPUJZ3PQNoA9Ncz16F5JCu8w7K5fLcan";
+/** Arcium's devnet cluster (solana/pool/Arcium.toml). Localnet is 0. */
+export const ARCIUM_DEVNET_CLUSTER_OFFSET = 456;
+export const ARCIUM_PROGRAM_ID = "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ";
+/** Fixed Arcium accounts every queue instruction names (the IDL pins them). */
+export const ARCIUM_FEE_POOL = "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC";
+export const ARCIUM_CLOCK = "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot";
+/** Pyth SOL/USD feed id (hex), the feed the devnet pool pins. */
+export const PYTH_SOL_USD_FEED_ID = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
+/**
+ * Devnet `PriceUpdateV2` accounts on SOL/USD; `refresh_price` accepts any of them. First, the
+ * shard-0 push account of Pyth's push oracle (measured 2026-12-24: about 30 s old, older than a
+ * 15 s pool accepts, so a fresh update has to be posted first). Second, a third-party account that
+ * was rewritten every ~2 s on 2026-12-23 and had gone stale (minutes old) by 2026-12-24.
+ */
+export const DEVNET_PYTH_SOL_USD_ACCOUNTS = ["7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", "HB9yUZ6mchjhWLU7EYxYNPH2Yox4uiJuSYN2KxtZ5i9T"];
+/**
+ * The shard-0 SOL/USD push account: `PythSolanaReceiver.getPriceFeedAccountAddress(0, feed)`, the
+ * same address on every cluster. Posting a Hermes update (`@shade/shared/pythPost`) rewrites it, so
+ * it is the account a swap refreshes from once a fresh price has been posted.
+ */
+export const PYTH_SOL_USD_PUSH_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
+
+export const SHADE_POOL_CIRCUITS = ["deposit", "swap", "settle_epoch", "withdraw"] as const;
+export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number];
+
+const BPS = 10_000n;
+const U64_MAX = (1n << 64n) - 1n;
+
+/** The shade_pool program a cluster uses unless the deployment names another. */
+export function defaultShadePoolProgramId(cluster: string): string | null {
+  if (cluster === "devnet") return DEVNET_SHADE_POOL_PROGRAM_ID;
+  if (cluster === "localnet") return LOCALNET_SHADE_POOL_PROGRAM_ID;
+  return null;
+}
+
+/** Everything that identifies one deployment of the pool: program, Arcium cluster, pair. */
+export interface ShadePoolConfig {
+  programId: string;
+  clusterOffset: number;
+  baseMint: string;
+  quoteMint: string;
+}
+
+// ---- encoding -----------------------------------------------------------------------------------
+
+function uint(n: bigint, bytes: number): Uint8Array {
+  if (n < 0n || n >= 1n << BigInt(bytes * 8)) throw new Error(`u${bytes * 8} out of range`);
+  return serializeLE(n, bytes);
+}
+const u8 = (n: number) => uint(BigInt(n), 1);
+const u16 = (n: number) => uint(BigInt(n), 2);
+const u32 = (n: number) => uint(BigInt(n), 4);
+const u64 = (n: bigint) => uint(n, 8);
+const u128 = (n: bigint) => uint(n, 16);
+const bool = (b: boolean) => u8(b ? 1 : 0);
+
+function bytes32(b: Uint8Array, what: string): Uint8Array {
+  if (b.length !== 32) throw new Error(`${what} must be 32 bytes`);
+  return b;
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+const pubkey = (a: string) => getAddressEncoder().encode(address(a)) as Uint8Array;
+const meta = (a: string, role: AccountRole) => ({ address: address(a), role });
+const R = AccountRole.READONLY;
+const W = AccountRole.WRITABLE;
+const WS = AccountRole.WRITABLE_SIGNER;
+const RS = AccountRole.READONLY_SIGNER;
+
+// ---- addresses ----------------------------------------------------------------------------------
+
+async function pda(programId: string, seeds: Uint8Array[]): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({ programAddress: address(programId), seeds });
+  return a;
+}
+
+export const poolAddress = (programId: string, baseMint: string, quoteMint: string) =>
+  pda(programId, [utf8ToBytes("pool"), pubkey(baseMint), pubkey(quoteMint)]);
+
+export const ledgerAddress = (programId: string, pool: string, owner: string) => pda(programId, [utf8ToBytes("ledger"), pubkey(pool), pubkey(owner)]);
+
+/** The pool's four token accounts, PDAs of the pool and each mint. */
+export async function poolVaultAddresses(programId: string, pool: string, baseMint: string, quoteMint: string) {
+  const v = (seed: string, mint: string) => pda(programId, [utf8ToBytes(seed), pubkey(pool), pubkey(mint)]);
+  const [custodyBase, custodyQuote, reserveBase, reserveQuote] = await Promise.all([v("custody", baseMint), v("custody", quoteMint), v("reserve", baseMint), v("reserve", quoteMint)]);
+  return { custodyBase, custodyQuote, reserveBase, reserveQuote };
+}
+
+/** Arcium's comp-def offset for a circuit: the first 4 bytes of sha256(name), little-endian. */
+export function compDefOffset(circuit: string): number {
+  const h = sha256(utf8ToBytes(circuit));
+  return new DataView(h.buffer, h.byteOffset, 4).getUint32(0, true);
+}
+
+/** The Arcium accounts a queue instruction names (seeds as in @arcium-hq/client's pda.ts). */
+export async function arciumAccounts(programId: string, clusterOffset: number, circuit: ShadePoolCircuit, computationOffset: bigint) {
+  const arc = (seeds: Uint8Array[]) => pda(ARCIUM_PROGRAM_ID, seeds);
+  const s = utf8ToBytes;
+  const [signPda, mxe, mempool, executingPool, computation, compDef, cluster] = await Promise.all([
+    pda(programId, [s("ArciumSignerAccount")]),
+    arc([s("MXEAccount"), pubkey(programId)]),
+    arc([s("Mempool"), u32(clusterOffset)]),
+    arc([s("Execpool"), u32(clusterOffset)]),
+    arc([s("ComputationAccount"), u32(clusterOffset), u64(computationOffset)]),
+    arc([s("ComputationDefinitionAccount"), pubkey(programId), u32(compDefOffset(circuit))]),
+    arc([s("Cluster"), u32(clusterOffset)]),
+  ]);
+  return { signPda, mxe, mempool, executingPool, computation, compDef, cluster };
+}
+
+export const mxeAddress = (programId: string) => pda(ARCIUM_PROGRAM_ID, [utf8ToBytes("MXEAccount"), pubkey(programId)]);
+export const computationAddress = (clusterOffset: number, computationOffset: bigint) =>
+  pda(ARCIUM_PROGRAM_ID, [utf8ToBytes("ComputationAccount"), u32(clusterOffset), u64(computationOffset)]);
+export const compDefAddress = (programId: string, circuit: ShadePoolCircuit) =>
+  pda(ARCIUM_PROGRAM_ID, [utf8ToBytes("ComputationDefinitionAccount"), pubkey(programId), u32(compDefOffset(circuit))]);
+
+/** A fresh random computation offset (u64). Each queued computation needs its own. */
+export function randomComputationOffset(): bigint {
+  return deserializeLE(globalThis.crypto.getRandomValues(new Uint8Array(8)));
+}
+
+// ---- instructions -------------------------------------------------------------------------------
+
+async function queueAccounts(cfg: ShadePoolConfig, circuit: ShadePoolCircuit, offset: bigint, payer: string) {
+  const a = await arciumAccounts(cfg.programId, cfg.clusterOffset, circuit, offset);
+  return [
+    meta(payer, WS),
+    meta(a.signPda, W),
+    meta(a.mxe, R),
+    meta(a.mempool, W),
+    meta(a.executingPool, W),
+    meta(a.computation, W),
+    meta(a.compDef, R),
+    meta(a.cluster, W),
+    meta(ARCIUM_FEE_POOL, W),
+    meta(ARCIUM_CLOCK, W),
+    meta(SYSTEM_PROGRAM, R),
+    meta(ARCIUM_PROGRAM_ID, R),
+  ];
+}
+
+export interface PoolParams {
+  feeBps: number;
+  epochSlots: bigint;
+  minOrders: number;
+  stallSlots: bigint;
+  lpExitDelaySlots: bigint;
+  maxPriceAgeSecs: bigint;
+  priceSource: number;
+  /** 32 bytes, hex. */
+  expectedFeedId: string;
+  maxConfBps: number;
+  kConfBps: number;
+  kSkewBps: number;
+  targetBaseBps: number;
+  maxSpreadBps: number;
+}
+
+/** The parameters the app's devnet pool is created with (docs: solana/pool/README.md § Devnet app). */
+export const DEVNET_APP_POOL_PARAMS: PoolParams = {
+  feeBps: 20,
+  epochSlots: 150n, // ~1 minute at ~400 ms slots
+  minOrders: 0,
+  stallSlots: 40n,
+  lpExitDelaySlots: 40n,
+  maxPriceAgeSecs: 15n, // README pre-devnet audit: 5–15 s, never 60
+  priceSource: POOL_PRICE_SOURCE.pythPull,
+  expectedFeedId: PYTH_SOL_USD_FEED_ID,
+  maxConfBps: 100,
+  kConfBps: 5_000, // half the oracle's confidence is charged as spread
+  kSkewBps: 200, // the mid moves at most 1 bp per 50 bps of reserve imbalance
+  targetBaseBps: 5_000,
+  maxSpreadBps: 200,
+};
+
+/** The program's `PoolParams::check`, so a bad pool is refused before a wallet is asked to sign. */
+export function checkPoolParams(p: PoolParams): string | null {
+  if (p.feeBps >= 10_000) return "fee must be under 100%";
+  if (p.epochSlots <= 0n || p.stallSlots <= 0n || p.maxPriceAgeSecs <= 0n) return "epoch, stall and price age must be positive";
+  if (p.priceSource !== POOL_PRICE_SOURCE.pythPull) return "only Pyth pull pricing is allowed outside localnet";
+  if (!/^[0-9a-f]{64}$/i.test(p.expectedFeedId) || /^0+$/.test(p.expectedFeedId)) return "a feed id is required";
+  if (p.maxConfBps >= 10_000 || p.maxSpreadBps >= 10_000) return "confidence and spread ceilings must be under 100%";
+  if (p.targetBaseBps > 10_000) return "target base share must be at most 100%";
+  if (worstSpreadBps(p) > p.maxSpreadBps) return `the widest possible spread (${worstSpreadBps(p)} bps) exceeds max_spread_bps (${p.maxSpreadBps})`;
+  if (p.lpExitDelaySlots < p.stallSlots) return "the LP exit delay must be at least the stall period";
+  return null;
+}
+
+/** fee + the confidence term at its ceiling + the largest possible |skew| (`worst_spread_bps`). */
+export function worstSpreadBps(p: Pick<PoolParams, "feeBps" | "kConfBps" | "maxConfBps" | "kSkewBps" | "targetBaseBps">): number {
+  const target = p.targetBaseBps;
+  const maxGap = Math.max(target, 10_000 - target);
+  return p.feeBps + Math.floor((p.kConfBps * p.maxConfBps) / 10_000) + Math.floor((p.kSkewBps * maxGap) / 10_000);
+}
+
+export async function initPoolIx(p: { programId: string; payer: string; baseMint: string; quoteMint: string; params: PoolParams }): Promise<Instruction> {
+  const pool = await poolAddress(p.programId, p.baseMint, p.quoteMint);
+  const v = await poolVaultAddresses(p.programId, pool, p.baseMint, p.quoteMint);
+  const q = p.params;
+  const feed = Uint8Array.from(q.expectedFeedId.match(/../g)!.map((h) => parseInt(h, 16)));
+  return {
+    programAddress: address(p.programId),
+    accounts: [
+      meta(p.payer, WS),
+      meta(p.baseMint, R),
+      meta(p.quoteMint, R),
+      meta(pool, W),
+      meta(v.custodyBase, W),
+      meta(v.custodyQuote, W),
+      meta(v.reserveBase, W),
+      meta(v.reserveQuote, W),
+      meta(TOKEN_PROGRAM_ADDRESS, R),
+      meta(SYSTEM_PROGRAM, R),
+    ],
+    data: concat(
+      ixDiscriminator("init_pool"),
+      u16(q.feeBps),
+      u64(q.epochSlots),
+      u32(q.minOrders),
+      u64(q.stallSlots),
+      u64(q.lpExitDelaySlots),
+      u64(q.maxPriceAgeSecs),
+      u8(q.priceSource),
+      bytes32(feed, "feed id"),
+      u16(q.maxConfBps),
+      u16(q.kConfBps),
+      u16(q.kSkewBps),
+      u16(q.targetBaseBps),
+      u16(q.maxSpreadBps),
+    ),
+  };
+}
+
+/** `seed_liquidity` (add) or `remove_liquidity`: the LP moves tokens into or out of the reserve. */
+export function liquidityIx(p: { programId: string; lpAuthority: string; pool: string; reserve: string; lpToken: string; add: boolean; isBase: boolean; amount: bigint }): Instruction {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.lpAuthority, RS), meta(p.pool, R), meta(p.reserve, W), meta(p.lpToken, W), meta(TOKEN_PROGRAM_ADDRESS, R)],
+    data: concat(ixDiscriminator(p.add ? "seed_liquidity" : "remove_liquidity"), bool(p.isBase), u64(p.amount)),
+  };
+}
+
+export function refreshPriceIx(p: { programId: string; pool: string; priceUpdate: string; reserveBase: string; reserveQuote: string }): Instruction {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.pool, W), meta(p.priceUpdate, R), meta(p.reserveBase, R), meta(p.reserveQuote, R)],
+    data: ixDiscriminator("refresh_price"),
+  };
+}
+
+export function initLedgerIx(p: { programId: string; owner: string; pool: string; ledger: string; x25519: Uint8Array }): Instruction {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.owner, WS), meta(p.pool, R), meta(p.ledger, W), meta(SYSTEM_PROGRAM, R)],
+    data: concat(ixDiscriminator("init_ledger"), bytes32(p.x25519, "x25519 key")),
+  };
+}
+
+export interface LedgerDelegateCaps {
+  maxInQuote: bigint;
+  maxInBase: bigint;
+  maxTradesPerDay: number;
+}
+
+export function setLedgerDelegateIx(p: { programId: string; owner: string; ledger: string; delegate: string; delegateX25519: Uint8Array } & LedgerDelegateCaps): Instruction {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.owner, RS), meta(p.ledger, W)],
+    data: concat(
+      ixDiscriminator("set_delegate"),
+      pubkey(p.delegate),
+      bytes32(p.delegateX25519, "delegate x25519 key"),
+      u64(p.maxInQuote),
+      u64(p.maxInBase),
+      u16(p.maxTradesPerDay),
+    ),
+  };
+}
+
+/**
+ * SOL the owner sends the agent's delegate key when naming it. The delegate pays each swap's
+ * transaction fee, Arcium's per-step fee (~11,000 lamports) and the computation account's rent,
+ * which comes back when the agent claims it after the result lands. Enough for a few dozen swaps.
+ */
+export const LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS = 30_000_000n;
+
+/** Name the enclave's delegate on the owner's ledger and send it SOL for fees, in one transaction. */
+export function setLedgerDelegateIxs(p: { programId: string; owner: TransactionSigner; ledger: string; delegate: string; delegateX25519: Uint8Array; feeTopUpLamports?: bigint } & LedgerDelegateCaps): Instruction[] {
+  const ixs: Instruction[] = [
+    setLedgerDelegateIx({ programId: p.programId, owner: p.owner.address, ledger: p.ledger, delegate: p.delegate, delegateX25519: p.delegateX25519, maxInQuote: p.maxInQuote, maxInBase: p.maxInBase, maxTradesPerDay: p.maxTradesPerDay }),
+  ];
+  const topUp = p.feeTopUpLamports ?? LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS;
+  if (topUp > 0n) ixs.push(getTransferSolInstruction({ source: p.owner, destination: address(p.delegate), amount: topUp }));
+  return ixs;
+}
+
+export function revokeLedgerDelegateIx(p: { programId: string; owner: string; ledger: string }): Instruction {
+  return { programAddress: address(p.programId), accounts: [meta(p.owner, RS), meta(p.ledger, W)], data: ixDiscriminator("revoke_delegate") };
+}
+
+export async function depositIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; source: string; custody: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "deposit", p.offset, p.payer)),
+      meta(p.pool, W),
+      meta(p.ledger, W),
+      meta(p.source, W),
+      meta(p.custody, W),
+      meta(TOKEN_PROGRAM_ADDRESS, R),
+    ],
+    data: concat(ixDiscriminator("deposit"), u64(p.offset), bool(p.isBase), u64(p.amount)),
+  };
+}
+
+/** An encrypted order: `order` is what `encryptOrder` returns. `payer` is the owner or the delegate. */
+export async function swapIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; reserveBase: string; reserveQuote: string; offset: bigint; order: EncryptedOrder }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "swap", p.offset, p.payer)),
+      meta(p.pool, W),
+      meta(p.ledger, W),
+      meta(p.reserveBase, R),
+      meta(p.reserveQuote, R),
+    ],
+    data: concat(
+      ixDiscriminator("swap"),
+      u64(p.offset),
+      bytes32(p.order.pubkey, "order key"),
+      u128(p.order.nonce),
+      bytes32(p.order.ciphertexts[0], "order ciphertext"),
+      bytes32(p.order.ciphertexts[1], "order ciphertext"),
+    ),
+  };
+}
+
+/** `destination` must be a token account of the pool's mint that the owner (`payer`) holds. */
+export async function withdrawIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; destination: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [...(await queueAccounts(p.cfg, "withdraw", p.offset, p.payer)), meta(p.pool, R), meta(p.ledger, W), meta(p.destination, R)],
+    data: concat(ixDiscriminator("withdraw"), u64(p.offset), bool(p.isBase), u64(p.amount)),
+  };
+}
+
+export async function settleEpochIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; offset: bigint }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [...(await queueAccounts(p.cfg, "settle_epoch", p.offset, p.payer)), meta(p.pool, W)],
+    data: concat(ixDiscriminator("settle_epoch"), u64(p.offset)),
+  };
+}
+
+/** Arcium's `claim_computation_rent`: a finished computation account's rent back to its payer. */
+export const CLAIM_COMPUTATION_RENT_DISCRIMINATOR = Uint8Array.from([215, 218, 1, 166, 81, 218, 16, 151]);
+export async function claimComputationRentIx(p: { payer: string; clusterOffset: number; offset: bigint }): Promise<Instruction> {
+  return {
+    programAddress: address(ARCIUM_PROGRAM_ID),
+    accounts: [meta(p.payer, WS), meta(await computationAddress(p.clusterOffset, p.offset), W), meta(SYSTEM_PROGRAM, R)],
+    data: concat(CLAIM_COMPUTATION_RENT_DISCRIMINATOR, u64(p.offset), u32(p.clusterOffset)),
+  };
+}
+
+// ---- composed owner flows (the browser signs these) ----------------------------------------------
+
+/**
+ * Deposit from the owner's wallet. SOL is wrapped into a temporary wSOL account first and the
+ * emptied account is closed after `deposit` has moved its tokens into custody, all in one
+ * transaction, so the owner never holds wSOL.
+ */
+export async function depositFromWalletIxs(p: { cfg: ShadePoolConfig; owner: TransactionSigner; pool: string; custody: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction[]> {
+  const owner = p.owner.address;
+  const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
+  const source = await ataAddress(owner, mint);
+  const ledger = await ledgerAddress(p.cfg.programId, p.pool, owner);
+  const dep = await depositIx({ cfg: p.cfg, payer: owner, pool: p.pool, ledger, source, custody: p.custody, offset: p.offset, isBase: p.isBase, amount: p.amount });
+  if (mint !== WSOL_MINT) return [dep];
+  return [
+    getCreateAssociatedTokenIdempotentInstruction({ payer: p.owner, ata: source, owner: address(owner), mint: address(mint) }),
+    getTransferSolInstruction({ source: p.owner, destination: source, amount: p.amount }),
+    getSyncNativeInstruction({ account: source }),
+    dep,
+    getCloseAccountInstruction({ account: source, destination: address(owner), owner: p.owner }),
+  ];
+}
+
+/**
+ * Ask to withdraw to the owner's token account (created if missing). The tokens arrive when the
+ * callback lands, so wSOL is unwrapped afterwards by `unwrapSolIxs`, not here.
+ */
+export async function withdrawToWalletIxs(p: { cfg: ShadePoolConfig; owner: TransactionSigner; pool: string; offset: bigint; isBase: boolean; amount: bigint }): Promise<Instruction[]> {
+  const owner = p.owner.address;
+  const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
+  const destination = await ataAddress(owner, mint);
+  const ledger = await ledgerAddress(p.cfg.programId, p.pool, owner);
+  return [
+    getCreateAssociatedTokenIdempotentInstruction({ payer: p.owner, ata: destination, owner: address(owner), mint: address(mint) }),
+    await withdrawIx({ cfg: p.cfg, payer: owner, pool: p.pool, ledger, destination, offset: p.offset, isBase: p.isBase, amount: p.amount }),
+  ];
+}
+
+/** Close the owner's wSOL account, turning its whole balance back into SOL. */
+export async function unwrapSolIxs(owner: TransactionSigner): Promise<Instruction[]> {
+  return [getCloseAccountInstruction({ account: await ataAddress(owner.address, WSOL_MINT), destination: owner.address, owner })];
+}
+
+/** LP: seed or remove liquidity from the LP's wallet, wrapping or unwrapping SOL around it. */
+export async function liquidityFromWalletIxs(p: { cfg: ShadePoolConfig; lp: TransactionSigner; pool: string; reserve: string; add: boolean; isBase: boolean; amount: bigint }): Promise<Instruction[]> {
+  const lp = p.lp.address;
+  const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
+  const lpToken = await ataAddress(lp, mint);
+  const ix = liquidityIx({ programId: p.cfg.programId, lpAuthority: lp, pool: p.pool, reserve: p.reserve, lpToken, add: p.add, isBase: p.isBase, amount: p.amount });
+  const ensure = getCreateAssociatedTokenIdempotentInstruction({ payer: p.lp, ata: lpToken, owner: address(lp), mint: address(mint) });
+  if (mint !== WSOL_MINT) return p.add ? [ix] : [ensure, ix];
+  const close = getCloseAccountInstruction({ account: lpToken, destination: address(lp), owner: p.lp });
+  if (p.add) return [ensure, getTransferSolInstruction({ source: p.lp, destination: lpToken, amount: p.amount }), getSyncNativeInstruction({ account: lpToken }), ix, close];
+  return [ensure, ix, close];
+}
+
+// ---- accounts -----------------------------------------------------------------------------------
+
+class Reader {
+  o = 8;
+  private readonly view: DataView;
+  constructor(private readonly data: Uint8Array) {
+    this.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  }
+  bytes(n: number) {
+    const b = this.data.slice(this.o, this.o + n);
+    if (b.length !== n) throw new Error("account data too short");
+    this.o += n;
+    return b;
+  }
+  key() {
+    return getAddressDecoder().decode(this.bytes(32)) as string;
+  }
+  u8() {
+    return this.bytes(1)[0]!;
+  }
+  bool() {
+    return this.u8() === 1;
+  }
+  u16() {
+    const v = this.view.getUint16(this.o, true);
+    this.o += 2;
+    return v;
+  }
+  u32() {
+    const v = this.view.getUint32(this.o, true);
+    this.o += 4;
+    return v;
+  }
+  u64() {
+    const v = this.view.getBigUint64(this.o, true);
+    this.o += 8;
+    return v;
+  }
+  i64() {
+    const v = this.view.getBigInt64(this.o, true);
+    this.o += 8;
+    return v;
+  }
+  u128() {
+    return deserializeLE(this.bytes(16));
+  }
+  cts(n: number) {
+    return Array.from({ length: n }, () => this.bytes(32));
+  }
+}
+
+function expectDiscriminator(data: Uint8Array, name: string) {
+  const disc = accountDiscriminator(name);
+  if (data.length < 8 || disc.some((b, i) => data[i] !== b)) throw new Error(`not a shade_pool ${name} account`);
+}
+
+export interface PoolState {
+  flowSeeded: boolean;
+  baseMint: string;
+  quoteMint: string;
+  baseScale: bigint;
+  custodyBase: string;
+  custodyQuote: string;
+  reserveBase: string;
+  reserveQuote: string;
+  lpAuthority: string;
+  feeBps: number;
+  epochSlots: bigint;
+  minOrders: number;
+  stallSlots: bigint;
+  lpExitDelaySlots: bigint;
+  maxPriceAgeSecs: bigint;
+  price: bigint;
+  pricePublishTime: bigint;
+  quoteScale: bigint;
+  quoteDecimals: number;
+  priceSource: number;
+  expectedFeedId: string;
+  maxConfBps: number;
+  kConfBps: number;
+  kSkewBps: number;
+  targetBaseBps: number;
+  maxSpreadBps: number;
+  confBps: number;
+  epoch: bigint;
+  epochStartSlot: bigint;
+  ordersInEpoch: number;
+  swapsPending: number;
+  settleSince: bigint;
+  closing: boolean;
+  lastCallbackSlot: bigint;
+  exitMode: boolean;
+  exitModeSlot: bigint;
+}
+
+export function decodePool(data: Uint8Array): PoolState {
+  expectDiscriminator(data, "Pool");
+  const r = new Reader(data);
+  r.u128(); // flow_nonce
+  r.cts(4); // flow (encrypted)
+  const flowSeeded = r.bool();
+  const baseMint = r.key();
+  const quoteMint = r.key();
+  const baseScale = r.u64();
+  const custodyBase = r.key();
+  const custodyQuote = r.key();
+  const reserveBase = r.key();
+  const reserveQuote = r.key();
+  const lpAuthority = r.key();
+  r.key(); // price_authority: unused outside localnet
+  const feeBps = r.u16();
+  const epochSlots = r.u64();
+  const minOrders = r.u32();
+  const stallSlots = r.u64();
+  const lpExitDelaySlots = r.u64();
+  const maxPriceAgeSecs = r.u64();
+  const price = r.u64();
+  const pricePublishTime = r.i64();
+  const quoteScale = r.u64();
+  const quoteDecimals = r.u8();
+  const priceSource = r.u8();
+  const expectedFeedId = Array.from(r.bytes(32), (b) => b.toString(16).padStart(2, "0")).join("");
+  return {
+    flowSeeded,
+    baseMint,
+    quoteMint,
+    baseScale,
+    custodyBase,
+    custodyQuote,
+    reserveBase,
+    reserveQuote,
+    lpAuthority,
+    feeBps,
+    epochSlots,
+    minOrders,
+    stallSlots,
+    lpExitDelaySlots,
+    maxPriceAgeSecs,
+    price,
+    pricePublishTime,
+    quoteScale,
+    quoteDecimals,
+    priceSource,
+    expectedFeedId,
+    maxConfBps: r.u16(),
+    kConfBps: r.u16(),
+    kSkewBps: r.u16(),
+    targetBaseBps: r.u16(),
+    maxSpreadBps: r.u16(),
+    confBps: r.u16(),
+    epoch: r.u64(),
+    epochStartSlot: r.u64(),
+    ordersInEpoch: r.u32(),
+    swapsPending: r.u32(),
+    settleSince: r.u64(),
+    closing: r.bool(),
+    lastCallbackSlot: r.u64(),
+    exitMode: r.bool(),
+    exitModeSlot: r.u64(),
+  };
+}
+
+/** One encrypted opening as stored: (quote, base, salt, ok) under `nonce`. */
+export interface StoredOpening {
+  nonce: bigint;
+  ciphertexts: Uint8Array[];
+}
+
+export interface LedgerState {
+  opening: StoredOpening;
+  agentOpening: StoredOpening;
+  commitment: Uint8Array;
+  pool: string;
+  owner: string;
+  x25519: Uint8Array;
+  /** null when no delegate is set. */
+  delegate: string | null;
+  delegateX25519: Uint8Array;
+  maxInQuote: bigint;
+  maxInBase: bigint;
+  maxTradesPerDay: number;
+  day: bigint;
+  tradesToday: number;
+  /** The epoch the owner's last swap landed in; withdrawals wait until `pool.epoch` reaches it. */
+  swapEpoch: bigint;
+  funded: boolean;
+  /** Slot of the request in flight, 0 when none. */
+  pendingSince: bigint;
+  exited: boolean;
+}
+
+/** Ledger account size, discriminator included (Anchor InitSpace), for its rent. */
+export const LEDGER_ACCOUNT_BYTES = 8 + 16 + 64 + 16 + 128 + 16 + 128 + 32 + 32 + 32 + 32 + 32 + 32 + 8 + 8 + 2 + 8 + 2 + 8 + 1 + 8 + 8 + 8 + 8 + 1 + 32 + 1 + 1;
+
+export function decodeLedger(data: Uint8Array): LedgerState {
+  expectDiscriminator(data, "Ledger");
+  const r = new Reader(data);
+  r.u128(); // bal_nonce
+  r.cts(2); // bal (MXE-only)
+  const opening = { nonce: r.u128(), ciphertexts: r.cts(4) };
+  const agentOpening = { nonce: r.u128(), ciphertexts: r.cts(4) };
+  const commitment = r.bytes(32);
+  const pool = r.key();
+  const owner = r.key();
+  const x = r.bytes(32);
+  const delegate = r.key();
+  const delegateX25519 = r.bytes(32);
+  const maxInQuote = r.u64();
+  const maxInBase = r.u64();
+  const maxTradesPerDay = r.u16();
+  const day = r.i64();
+  const tradesToday = r.u16();
+  const swapEpoch = r.u64();
+  const funded = r.bool();
+  const pendingSince = r.u64();
+  r.u64(); // pending_quote
+  r.u64(); // pending_base
+  r.u64(); // pending_withdraw
+  r.bool(); // pending_withdraw_base
+  r.key(); // pending_withdraw_to
+  const exited = r.bool();
+  return {
+    opening,
+    agentOpening,
+    commitment,
+    pool,
+    owner,
+    x25519: x,
+    delegate: delegate === SYSTEM_PROGRAM ? null : delegate,
+    delegateX25519,
+    maxInQuote,
+    maxInBase,
+    maxTradesPerDay,
+    day,
+    tradesToday,
+    swapEpoch,
+    funded,
+    pendingSince,
+    exited,
+  };
+}
+
+/** Whether the ledger may withdraw now (the program's `Unsettled` check). */
+export const withdrawSettled = (ledger: Pick<LedgerState, "swapEpoch">, pool: Pick<PoolState, "epoch">) => ledger.swapEpoch <= pool.epoch;
+
+/**
+ * The MXE's x25519 key from its `MXEAccount` data, or null while keygen hasn't finished. Layout:
+ * discriminator, padding u8, cluster u32, keygen_offset u64, key_recovery_init_offset u64,
+ * mxe_program_id, authority Option<Pubkey>, then `utility_pubkeys: SetUnset<UtilityPubkeys>` whose
+ * first field is the x25519 key. `Unset` counts only once every node has reported.
+ */
+export function decodeMxeX25519(data: Uint8Array): Uint8Array | null {
+  let o = 8 + 1 + 4 + 8 + 8 + 32;
+  o += data[o] === 1 ? 33 : 1;
+  const tag = data[o++];
+  const key = data.slice(o, o + 32);
+  if (key.length !== 32) throw new Error("MXE account too short");
+  if (tag === 0) return key;
+  if (tag !== 1) throw new Error("unknown MXE utility key state");
+  o += 32 + 32 + 32 + 64;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const n = view.getUint32(o, true);
+  for (let i = 0; i < n; i++) if (data[o + 4 + i] !== 1) return null;
+  return key;
+}
+
+// ---- quote math (mirrors Pool::ask_bid and the swap circuit) --------------------------------------
+
+export class PoolQuoteError extends Error {
+  constructor(
+    readonly code: "SpreadTooWide" | "BadPrice" | "StalePrice" | "NoPrice",
+    message: string,
+  ) {
+    super(message);
+    this.name = "PoolQuoteError";
+  }
+}
+
+type QuoteInputs = Pick<PoolState, "price" | "baseScale" | "feeBps" | "kConfBps" | "confBps" | "kSkewBps" | "targetBaseBps" | "maxSpreadBps">;
+
+/** Signed skew in bps: positive when the reserve holds less base than target (`skew_bps`). */
+export function skewBps(p: QuoteInputs, reserveBase: bigint, reserveQuote: bigint, price = p.price): bigint {
+  if (p.kSkewBps === 0) return 0n;
+  const baseValue = (reserveBase * price) / p.baseScale;
+  const total = baseValue + reserveQuote;
+  if (total === 0n) return 0n;
+  const baseFracBps = (baseValue * BPS) / total;
+  const gap = BigInt(p.targetBaseBps) - baseFracBps;
+  // Rust's i64 division truncates toward zero, as BigInt's does.
+  return (gap * BigInt(p.kSkewBps)) / BPS;
+}
+
+/** ask rounds up, bid rounds down, both in the pool's favour. Throws where the program refuses. */
+export function askBid(p: QuoteInputs, reserveBase: bigint, reserveQuote: bigint): { ask: bigint; bid: bigint; spreadBps: number } {
+  if (p.price <= 0n) throw new PoolQuoteError("NoPrice", "the pool has no price yet");
+  const conf = (BigInt(p.kConfBps) * BigInt(p.confBps)) / BPS;
+  const widen = BigInt(p.feeBps) + conf;
+  const skew = skewBps(p, reserveBase, reserveQuote);
+  const spread = widen + (skew < 0n ? -skew : skew);
+  if (spread > BigInt(p.maxSpreadBps)) throw new PoolQuoteError("SpreadTooWide", "the pool refuses to quote: spread over its ceiling");
+  const askNum = BPS + widen + skew;
+  const bidNum = BPS - widen + skew;
+  if (bidNum <= 0n || askNum <= bidNum) throw new PoolQuoteError("BadPrice", "the pool's quote is invalid");
+  const ask = (p.price * askNum + BPS - 1n) / BPS;
+  const bid = (p.price * bidNum) / BPS;
+  if (bid <= 0n || ask > U64_MAX) throw new PoolQuoteError("BadPrice", "the pool's quote is invalid");
+  return { ask, bid, spreadBps: Number(spread) };
+}
+
+/** Base out for `quoteIn` at `ask` (the circuit's buy, rounded down). */
+export const buyOut = (quoteIn: bigint, ask: bigint, baseScale: bigint) => (quoteIn * baseScale) / ask;
+/** Quote out for `baseIn` at `bid` (the circuit's sell, rounded down). */
+export const sellOut = (baseIn: bigint, bid: bigint, baseScale: bigint) => (baseIn * bid) / baseScale;
+
+/**
+ * The price a swap sent now fills at, and the Pyth account to refresh from first (null: no refresh).
+ * The pool refuses a refresh that moves backwards in time (`PriceRegressed`), so a refresh is only
+ * worth sending with an update newer than the one the pool holds.
+ */
+export function fillPrice(
+  state: Pick<PoolState, "price" | "confBps" | "pricePublishTime">,
+  fresh: { price: bigint; confBps: number; publishTime: number; account: string | null } | null,
+): { price: bigint; confBps: number; publishTime: bigint; refreshFrom: string | null } {
+  if (fresh?.account && BigInt(fresh.publishTime) > state.pricePublishTime) {
+    return { price: fresh.price, confBps: fresh.confBps, publishTime: BigInt(fresh.publishTime), refreshFrom: fresh.account };
+  }
+  return { price: state.price, confBps: state.confBps, publishTime: state.pricePublishTime, refreshFrom: null };
+}
+
+export interface PoolQuote {
+  buyBase: boolean;
+  amountIn: bigint;
+  amountOut: bigint;
+  /** The price this side fills at: ask for a buy, bid for a sell. */
+  fillPrice: bigint;
+  ask: bigint;
+  bid: bigint;
+  spreadBps: number;
+}
+
+/**
+ * What an order fills at, given the pool's stored price and public reserves. A refused order
+ * (balance short, over the delegate's cap, a dust output, or one the reserve can't pay) is
+ * reported as `null` rather than a quote; `reserveOut` is checked here too so the browser refuses
+ * before spending an MPC step.
+ */
+export function quoteSwap(p: QuoteInputs, reserves: { base: bigint; quote: bigint }, buyBase: boolean, amountIn: bigint): PoolQuote | null {
+  const { ask, bid, spreadBps } = askBid(p, reserves.base, reserves.quote);
+  const amountOut = buyBase ? buyOut(amountIn, ask, p.baseScale) : sellOut(amountIn, bid, p.baseScale);
+  if (amountIn > 0n && amountOut === 0n) return null;
+  if (amountOut > (buyBase ? reserves.base : reserves.quote)) return null;
+  return { buyBase, amountIn, amountOut, fillPrice: buyBase ? ask : bid, ask, bid, spreadBps };
+}
+
+// ---- the ledger cipher -------------------------------------------------------------------------
+
+/** A Rescue cipher keyed by x25519(secret, mxe), the key the circuits seal openings to. */
+export function ledgerCipher(x25519Secret: Uint8Array, mxeX25519: Uint8Array): RescueCipher {
+  return new RescueCipher(x25519.getSharedSecret(x25519Secret, mxeX25519));
+}
+
+export const x25519PublicKey = (secret: Uint8Array) => x25519.getPublicKey(secret);
+
+/** What a wallet signs to unlock its ledger key. Fixed forever: change it and every balance is lost. */
+export const LEDGER_KEY_MESSAGE = "ShadeGPT private balance key v1\n\nSign to unlock your private balance on shade_pool. This signature never leaves your browser and costs nothing.";
+
+/**
+ * The owner's ledger x25519 secret from their wallet's signature over `LEDGER_KEY_MESSAGE`.
+ * Ed25519 signatures are deterministic, so the same wallet recovers the same key on any device.
+ */
+export function ledgerX25519FromSignature(signature: Uint8Array): Uint8Array {
+  if (signature.length !== 64) throw new Error("expected a 64-byte ed25519 signature");
+  return sha256(concat(utf8ToBytes("shadegpt:ledger-x25519:v1"), signature));
+}
+
+function nonceBytes(n: bigint): Uint8Array {
+  return serializeLE(n, 16);
+}
+
+export interface Opening {
+  quote: bigint;
+  base: bigint;
+  salt: bigint;
+  /** false when the last request was refused (short balance, over a cap, dust, reserve short). */
+  ok: boolean;
+}
+
+/** Decrypt a stored opening, offline. Check it with `openingMatches` before trusting it. */
+export function decryptOpening(cipher: RescueCipher, stored: StoredOpening): Opening {
+  const [quote, base, salt, ok] = cipher.decrypt(stored.ciphertexts.map((c) => Array.from(c)), nonceBytes(stored.nonce));
+  return { quote: quote!, base: base!, salt: salt!, ok: ok === 1n };
+}
+
+/** SHA3-256(quote ‖ base ‖ salt), all little-endian: the on-chain commitment. */
+export function ledgerCommitment(quote: bigint, base: bigint, salt: bigint): Uint8Array {
+  return sha3_256(concat(u64(quote), u64(base), u128(salt)));
+}
+
+/** An opening is trustworthy only if it opens the ledger's public commitment. */
+export function openingMatches(o: Opening, commitment: Uint8Array): boolean {
+  const c = ledgerCommitment(o.quote & U64_MAX, o.base & U64_MAX, o.salt & ((1n << 128n) - 1n));
+  return c.length === commitment.length && c.every((b, i) => b === commitment[i]);
+}
+
+export interface EncryptedOrder {
+  pubkey: Uint8Array;
+  nonce: bigint;
+  ciphertexts: [Uint8Array, Uint8Array];
+}
+
+/** Seal (buyBase, amount) to the MXE under the signer's key: the owner's or the delegate's. */
+export function encryptOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array, buyBase: boolean, amount: bigint, nonce?: Uint8Array): EncryptedOrder {
+  if (amount < 0n || amount > U64_MAX) throw new Error("amount out of range");
+  const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const cts = ledgerCipher(x25519Secret, mxeX25519).encrypt([buyBase ? 1n : 0n, amount], n);
+  return { pubkey: x25519.getPublicKey(x25519Secret), nonce: deserializeLE(n), ciphertexts: [Uint8Array.from(cts[0]!), Uint8Array.from(cts[1]!)] };
+}

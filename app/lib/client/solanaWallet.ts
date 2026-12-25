@@ -36,6 +36,7 @@ export function solanaDevWallet(): Wallet {
   }
   const secret = hexToBytes(stored);
   const addr = solanaAddress(ed25519.getPublicKey(secret));
+  const signDev = (tx: Transaction): Transaction => ({ ...tx, signatures: { ...tx.signatures, [addr]: ed25519.sign(tx.messageBytes as unknown as Uint8Array, secret) as SignatureBytes } });
   return {
     chain: "solana",
     kind: "dev",
@@ -45,8 +46,10 @@ export function solanaDevWallet(): Wallet {
       return { accountId: addr, publicKey: addr, signature: signSolanaMessage({ message, recipient, nonce, address: addr }, secret) };
     },
     async sendTransaction(tx) {
-      const signed: Transaction = { ...tx, signatures: { ...tx.signatures, [addr]: ed25519.sign(tx.messageBytes as unknown as Uint8Array, secret) as SignatureBytes } };
-      return sendSigned(signed);
+      return sendSigned(signDev(tx));
+    },
+    async signTransaction(tx) {
+      return signDev(tx);
     },
     async signOut() {
       localStorage.removeItem(DEV_KEY);
@@ -119,6 +122,13 @@ function wrap(w: StdWallet, account: StdAccount): Wallet {
       if (!out) throw new Error("The wallet didn't return a signed transaction.");
       return sendSigned(dec.decode(out.signedTransaction));
     },
+    ...(signOnly && {
+      async signTransaction(tx: Transaction) {
+        const [out] = await signOnly.signTransaction({ account, chain: WALLET_CHAIN, transaction: enc.encode(tx) as Uint8Array });
+        if (!out) throw new Error("The wallet didn't return a signed transaction.");
+        return dec.decode(out.signedTransaction) as Transaction;
+      },
+    }),
     async signOut() {
       localStorage.removeItem(LAST_WALLET);
       const disconnect = (w.features as Partial<StandardDisconnectFeature>)[StandardDisconnect];

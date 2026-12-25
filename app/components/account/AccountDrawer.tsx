@@ -5,7 +5,7 @@
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAction } from "@/lib/client/action";
 import { useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
-import { PRIMARY_ASSET, SOLANA_CLUSTER, VAULT_PROGRAM_ID, shownAssets } from "@/lib/client/solana";
+import { PRIMARY_ASSET, SOLANA_CLUSTER, shownAssets } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
@@ -132,29 +132,26 @@ function VaultBalance({ hidden }: { hidden: boolean }) {
 }
 
 /**
- * The headline: the vault's value from the agent's snapshot. Before the first snapshot, with live
- * deposits, the vault's SOL read from the chain, so a deposit shows at once.
+ * The headline. Live: the connected wallet's SOL, read from the chain. The vault and the agent's
+ * view of it have their own sections, so they never show here. Mock: the agent's sample snapshot.
  */
 function AccountTotal({ s, hidden, live }: { s: Snapshot | null; hidden: boolean; live: boolean }) {
-  const { data } = useVault();
-  const { data: wallet } = useWalletHoldings();
-  const sol = (n: number) => (hidden ? MASK : `${fmtUnits(n)} ${PRIMARY_ASSET}`);
-  let text = "—";
-  let where: string | null = null;
-  if (s) text = hidden ? MASK : usd(s.valueUsd);
-  else if (live && VAULT_PROGRAM_ID && data?.state) text = sol(data.amounts[PRIMARY_ASSET]);
-  else if (live && VAULT_PROGRAM_ID && data && !data.state && wallet) {
-    // No vault yet: nothing for agents to trade, so show what the wallet holds instead, labelled.
-    text = sol(wallet.amounts[PRIMARY_ASSET]);
-    where = "in your wallet · no vault yet";
+  const { data: wallet, error } = useWalletHoldings();
+  if (live) {
+    const sol = wallet ? `${fmtUnits(wallet.amounts[PRIMARY_ASSET])} ${PRIMARY_ASSET}` : error ? "—" : "…";
+    return (
+      <>
+        <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
+          {hidden ? MASK : sol}
+        </div>
+        <span className="text-xs text-faint">in your wallet</span>
+      </>
+    );
   }
   return (
-    <>
-      <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
-        {text}
-      </div>
-      {where && <span className="text-xs text-faint">{where}</span>}
-    </>
+    <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
+      {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
+    </div>
   );
 }
 
@@ -199,6 +196,9 @@ function AccountDrawer({
   const { run, busy } = useAction();
   const bodyRef = useRef<HTMLDivElement>(null);
   const s = data?.snapshot;
+  // Live: the headline and holdings are the connected wallet's own balances. The vault and the
+  // agent's snapshot are shown only in their own sections, and the mock ledger's snapshot here.
+  const live = deposits === "live";
 
   useEffect(() => {
     if (!open || !section) return;
@@ -229,12 +229,12 @@ function AccountDrawer({
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-baseline gap-3">
-          <AccountTotal s={s ?? null} hidden={hidden} live={deposits === "live"} />
-          {s && <DayChange s={s} hidden={hidden} />}
+          <AccountTotal s={s ?? null} hidden={hidden} live={live} />
+          {s && !live && <DayChange s={s} hidden={hidden} />}
         </div>
         <div className="relative mt-1 flex items-center gap-2 text-xs text-faint">
           <span>
-            {deposits === "mock" ? "Mock ledger" : "Your vault"} · shared by all your agents
+            {live ? "Your wallet" : "Mock ledger · shared by all your agents"}
             {wallet ? ` · ${wallet.name}` : ""} · Solana {SOLANA_CLUSTER}
           </span>
           <InfoTip label="How your agents share funds">
@@ -279,7 +279,7 @@ function AccountDrawer({
               </PreviewNote>
             )}
             <Holdings data={data} hidden={hidden} />
-            <WalletLine hidden={hidden} />
+            {!live && <WalletLine hidden={hidden} />}
             <AccountSection id="vault" title="Trading vault" open={section === "vault"} aside={<VaultBalance hidden={hidden} />}>
               <VaultCard hidden={hidden} />
             </AccountSection>
