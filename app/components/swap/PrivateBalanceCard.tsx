@@ -1,8 +1,10 @@
 "use client";
 // Your private balance on shade_pool. Shielding and unshielding are public (amount and wallet); what
-// you hold afterwards, and every swap in between, is not. Shielded funds sit in the pool's custody,
-// 1:1 and apart from its reserve (the liquidity): they aren't lent out and earn nothing there. The balance shown here is decrypted in
-// this tab and checked against the commitment the chain stores, so it can't be faked by our server.
+// you hold afterwards, and every swap in between, is not. Private balances are held 1:1 in the pool
+// program's custody accounts, apart from the pool's liquidity: they aren't lent out and earn nothing
+// there. The balance shown here is decrypted in this tab and checked against the commitment the chain
+// stores, so it can't be faked by our server. The Swap page shows it as a card; the pool page embeds
+// the same body in its "Private balance" tab.
 import { LEDGER_ACCOUNT_BYTES, depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
@@ -28,7 +30,38 @@ function SideSelect({ value, onChange, label }: { value: Side; onChange: (s: Sid
   );
 }
 
+/** The card, for the Swap page. */
 export function PrivateBalanceCard() {
+  return <PrivateBalance />;
+}
+
+/** The same content without the card, for the pool page's tab. */
+export function PrivateBalanceBody() {
+  return <PrivateBalance embedded />;
+}
+
+/** The card's chrome, or a plain section with the same header extras when embedded. */
+function Shell({ embedded, aside, action, children }: { embedded?: boolean; aside?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
+  if (!embedded)
+    return (
+      <Card title="Private balance" titleAside={aside} action={action}>
+        {children}
+      </Card>
+    );
+  return (
+    <section aria-label="Private balance">
+      {(aside || action) && (
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="flex">{aside}</div>
+          {action}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+function PrivateBalance({ embedded }: { embedded?: boolean }) {
   const { accountId, requireWallet } = useApp();
   const { pool, ledger, key, balance, unreadable } = usePrivateBalance();
   const holdings = useWalletHoldings();
@@ -41,11 +74,25 @@ export function PrivateBalanceCard() {
   const [unlocking, setUnlocking] = useState(false);
 
   if (!SHADE_POOL) return null;
-  const title = "Private balance";
-  if (!accountId) return <Card title={title}><p className="text-sm text-dim">Connect a wallet to see your private balance.</p></Card>;
-  if (!pool) return <Card title={title}><Loading label="Reading the pool…" /></Card>;
+  if (!accountId)
+    return (
+      <Shell embedded={embedded}>
+        <p className="text-sm text-dim">Connect a wallet to see your private balance.</p>
+      </Shell>
+    );
+  if (!pool)
+    return (
+      <Shell embedded={embedded}>
+        <Loading label="Reading the pool…" />
+      </Shell>
+    );
   const s = pool.state;
-  if (!s) return <Card title={title}><p className="text-sm text-dim">No pool on this cluster yet.</p></Card>;
+  if (!s)
+    return (
+      <Shell embedded={embedded}>
+        <p className="text-sm text-dim">No pool on this cluster yet.</p>
+      </Shell>
+    );
   const cfg = SHADE_POOL;
   const owner = createNoopSigner(address(accountId));
   const wallet = holdings.data?.amounts;
@@ -106,9 +153,9 @@ export function PrivateBalanceCard() {
   const owed = unclaimedCount(accountId);
 
   return (
-    <Card
-      title={title}
-      titleAside={key && balance ? <Pill tone="good">✓ verified</Pill> : undefined}
+    <Shell
+      embedded={embedded}
+      aside={key && balance ? <Pill tone="good">✓ verified</Pill> : undefined}
       action={
         !key ? (
           <Button variant="ghost" className="px-2.5 py-1 text-xs" loading={unlocking} disabled={unlocking} onClick={() => void unlock()}>
@@ -137,7 +184,7 @@ export function PrivateBalanceCard() {
           </tbody>
         </table>
 
-        <p className="text-xs text-faint">Shielded funds stay yours 1:1 and are what you (and your agent) trade. They aren&apos;t pool liquidity and earn no fees.</p>
+        <p className="text-xs text-faint">Your private balance stays yours 1:1 and is what you (and your agent) trade. It isn&apos;t pool liquidity and earns no fees: add it to the pool on a pool page to earn the fee.</p>
 
         {!key && (
           <p className="text-xs text-dim">
@@ -207,6 +254,6 @@ export function PrivateBalanceCard() {
         )}
         <ErrorNote error={error} />
       </div>
-    </Card>
+    </Shell>
   );
 }

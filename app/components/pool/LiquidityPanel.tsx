@@ -1,7 +1,7 @@
 "use client";
 // The pool page's admin section, live on devnet: create the SOL/USDC pool, and as its protocol LP
-// seed the reserve or take some back. The protocol's shares are public and priced like everyone
-// else's (at the reserve's value per share), so it can take back only what its shares are worth.
+// seed the pool's liquidity or take some back. The protocol's shares are public and priced like everyone
+// else's (at the pool's value per share), so it can take back only what its shares are worth.
 // The LP is whichever wallet created the pool (init_pool is permissionless; an admin gate is a
 // pre-mainnet item, solana/pool/README.md). Collapsed unless there is no pool yet.
 import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
@@ -48,8 +48,8 @@ export function LiquidityPanel() {
     void send(
       add ? "seed" : "remove",
       async () => {
-        // Shares are priced at the reserve's value, so base needs a fresh price (the program refuses
-        // a stale one whenever base is moved or already in the reserve).
+        // Shares are priced at the pool's value, so base needs a fresh price (the program refuses
+        // a stale one whenever base is moved or already in the pool).
         const needsPrice = isBase || pool.reserves.base > 0n;
         if (needsPrice && POSTS_PRICE) await postFreshPrice();
         return liquidityFromWalletIxs({
@@ -64,7 +64,7 @@ export function LiquidityPanel() {
           before: needsPrice ? priceRefreshIxs(pool) : [],
         });
       },
-      `${add ? "Added" : "Removed"} ${fmtUnits(human(amount, side))} ${side} ${add ? "to" : "from"} the reserve`,
+      `${add ? "Added" : "Removed"} ${fmtUnits(human(amount, side))} ${side} ${add ? "to" : "from"} the pool`,
     ).then((ok) => ok && setText(""));
   };
 
@@ -82,8 +82,8 @@ export function LiquidityPanel() {
       ) : !s ? (
         <div className="space-y-3 text-sm">
           <p className="text-dim">
-            No SOL/USDC pool on {SOLANA_CLUSTER} yet. Whoever creates it becomes its protocol LP and seeds the first reserve; after that anyone can provide from their private
-            balance. The protocol LP never touches users&apos; custody, which sits in separate accounts. Get devnet USDC from Circle&apos;s faucet (faucet.circle.com).
+            No SOL/USDC pool on {SOLANA_CLUSTER} yet. Whoever creates it becomes its protocol LP and seeds the first liquidity; after that anyone can add from their private
+            balance. The protocol LP never touches users&apos; private balances, which sit in separate accounts. Get devnet USDC from Circle&apos;s faucet (faucet.circle.com).
           </p>
           <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
             <dt>Fee</dt>
@@ -130,11 +130,11 @@ export function LiquidityPanel() {
       ) : (
         <div className="space-y-4 text-sm">
           <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
-            <dt>Reserve</dt>
+            <dt>Liquidity</dt>
             <dd className="text-right">
               {fmtUnits(human(pool.reserves.base, "SOL"))} SOL · {fmtUnits(human(pool.reserves.quote, "USDC"))} USDC
             </dd>
-            <dt>Reserve value</dt>
+            <dt>Liquidity value</dt>
             <dd className="text-right">${fmtUnits(baseValue + quoteValue)}</dd>
             <dt>SOL share</dt>
             <dd className="text-right">
@@ -144,7 +144,7 @@ export function LiquidityPanel() {
             <dd className="text-right">
               {s.totalShares > 0n ? `${((Number(s.protocolShares) / Number(s.totalShares)) * 100).toFixed(1)}%` : "—"} (≈ ${fmtUnits(protocolValue)})
             </dd>
-            <dt>Users&apos; custody</dt>
+            <dt>Users&apos; private balances</dt>
             <dd className="text-right">
               {fmtUnits(human(pool.custody.base, "SOL"))} SOL · {fmtUnits(human(pool.custody.quote, "USDC"))} USDC
             </dd>
@@ -167,7 +167,7 @@ export function LiquidityPanel() {
           {isLp ? (
             <div className="space-y-2 border-t border-dashed border-line pt-3">
               <p className="text-xs text-faint">
-                Add or take back protocol liquidity (from and to your wallet; SOL is wrapped and unwrapped for you). Taking back burns shares at the reserve&apos;s value, never
+                Add or take back protocol liquidity (from and to your wallet; SOL is wrapped and unwrapped for you). Taking back burns shares at the pool&apos;s value, never
                 more than the protocol holds.
               </p>
               <div className="flex gap-2">

@@ -570,6 +570,69 @@ export function Drawer({ open, onClose, label, children }: { open: boolean; onCl
   );
 }
 
+/**
+ * A row of tabs, underlined like Orca's panels. One tab stop: the selected tab holds it, and the
+ * arrow keys move the selection. `fill` stretches the tabs across the row. The caller renders the
+ * selected panel; give it `id={tabPanelId(idBase, value)}` so the tab's aria-controls points at it.
+ */
+export function Tabs<T extends string>({
+  label,
+  tabs,
+  value,
+  onChange,
+  idBase,
+  fill,
+  className,
+}: {
+  label: string;
+  tabs: { value: T; label: ReactNode }[];
+  value: T;
+  onChange: (v: T) => void;
+  idBase: string;
+  fill?: boolean;
+  className?: string;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div role="tablist" aria-label={label} className={cx("flex border-b border-line", className)}>
+      {tabs.map((t, i) => {
+        const on = t.value === value;
+        return (
+          <button
+            key={t.value}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`${idBase}-tab-${t.value}`}
+            aria-selected={on}
+            aria-controls={tabPanelId(idBase, t.value)}
+            tabIndex={on ? 0 : -1}
+            onClick={() => onChange(t.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              const next = (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+              onChange(tabs[next]!.value);
+              refs.current[next]?.focus();
+            }}
+            className={cx(
+              "-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition",
+              fill && "flex-1",
+              on ? "border-accent font-semibold text-text" : "border-transparent text-dim hover:text-text",
+            )}
+          >
+            {t.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export const tabPanelId = (idBase: string, value: string) => `${idBase}-panel-${value}`;
+
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
   return <p className="rounded-sm border border-bad/40 bg-bad/5 px-3 py-2 text-sm text-bad">{error}</p>;

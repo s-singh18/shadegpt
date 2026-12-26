@@ -38,7 +38,7 @@ export function usePrivateBalance() {
     key,
     /** null while locked, missing, or not decryptable with this key. */
     balance: opened && opened.verified ? { SOL: opened.base, USDC: opened.quote } : null,
-    /** Your reserve shares (earning the fee, not tradable), null while the balance is unread. */
+    /** Your shares of the pool's liquidity (earning the fee, not tradable), null while the balance is unread. */
     shares: opened && opened.verified ? opened.shares : null,
     /** The opening didn't match the commitment: a wrong key, or a ledger made with another one. */
     unreadable: !!l?.funded && !!key && !!p?.mxeKey && (!opened || !opened.verified),

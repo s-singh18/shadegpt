@@ -2,7 +2,7 @@
 // The account sidebar: open it from your address in the header. Everything here belongs to your
 // wallet, not to one agent: what the wallet holds, the trading account every agent trades from, and
 // the agent's access to it. Where the private pool is deployed (devnet), the trading account is your
-// private balance (shade_pool custody, decrypted in this browser only), and funds left in the old
+// private balance (held in shade_pool, decrypted in this browser only), and funds left in the old
 // public vault can move across. Elsewhere it is the public vault (shade_vault).
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAction } from "@/lib/client/action";
@@ -140,13 +140,13 @@ function VaultBalance({ hidden }: { hidden: boolean }) {
   );
 }
 
-/** Your private balance at a glance: custody (tradable), and the reserve position if you have one. */
+/** Your private balance at a glance (tradable), and what you have in the pool if anything. */
 function PrivateSummary({ hidden }: { hidden: boolean }) {
   const { key, balance, shares, pool } = usePrivateBalance();
   if (!key) return <span className="text-xs text-faint">locked</span>;
   if (!balance) return <span className="text-xs text-faint">…</span>;
   const reserve = pool && shares ? positionValue(pool, shares).usd : 0;
-  const text = `${fmtUnits(human(balance.SOL, "SOL"))} SOL · ${fmtUnits(human(balance.USDC, "USDC"))} USDC${reserve > 0 ? ` · ${usd(reserve)} in reserve` : ""}`;
+  const text = `${fmtUnits(human(balance.SOL, "SOL"))} SOL · ${fmtUnits(human(balance.USDC, "USDC"))} USDC${reserve > 0 ? ` · ${usd(reserve)} in the pool` : ""}`;
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="private-summary">
       {hidden ? MASK : text}
@@ -154,14 +154,14 @@ function PrivateSummary({ hidden }: { hidden: boolean }) {
   );
 }
 
-/** Reserve shares can't be traded; say where they are and link to the pool to move them. */
+/** Pool shares can't be traded; say where they are and link to the pool to move them. */
 function ReserveNote() {
   const { shares, pool } = usePrivateBalance();
   const listed = SHADE_POOLS[0];
   if (!pool || !shares || !listed) return null;
   return (
     <p className="text-xs text-dim">
-      {usd(positionValue(pool, shares).usd)} of your balance is in the pool&apos;s reserve, earning the fee. Agents can&apos;t trade it until it moves back to custody:{" "}
+      {usd(positionValue(pool, shares).usd)} is in the pool, earning the fee. Agents can&apos;t trade it until you withdraw it to your private balance:{" "}
       <a href={`/pool/${listed.pair}`} className="text-accent underline">
         manage on the pool page
       </a>

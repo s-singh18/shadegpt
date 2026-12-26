@@ -1,5 +1,5 @@
 "use client";
-// The reserve's share value over the pool's on-chain history (an hourly ring of 32 points), drawn
+// The pool's share value over the pool's on-chain history (an hourly ring of 32 points), drawn
 // without an indexer. Flat or missing until the pool has settled across a few hours.
 import type { NavPoint } from "@shade/shared/shadePool";
 

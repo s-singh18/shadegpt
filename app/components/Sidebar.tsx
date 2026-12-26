@@ -61,7 +61,7 @@ const GLYPHS: Record<NavIcon, string[]> = {
   stake: ["", "     ##     ", "    #  #    ", "   #    #   ", "  #  ##  #  ", "   #    #   ", "    #  #    ", "  ########  ", " ########## ", "", "", ""],
 };
 
-function Glyph({ name, className }: { name: NavIcon; className?: string }) {
+export function Glyph({ name, className }: { name: NavIcon; className?: string }) {
   const rects: ReactNode[] = [];
   GLYPHS[name].forEach((row, y) =>
     [...row].forEach((c, x) => {

@@ -1,5 +1,5 @@
 // Numbers the pool pages show, all from public chain data plus, for "your position", the opening
-// decrypted in this tab. Share value is an index: 1.0000 when the reserve was first seeded (one share
+// decrypted in this tab. Share value is an index: 1.0000 when the pool's liquidity was first seeded (one share
 // per quote unit), rising as the fee accrues and moving with SOL's price and traders' results.
 import { navApr, reserveValue, valueOfShares } from "@shade/shared/shadePool";
 import type { PoolSnapshot } from "@/lib/client/shadePool";
@@ -8,7 +8,7 @@ export interface PoolStats {
   price: number;
   reserveUsd: number;
   custodyUsd: number;
-  /** Reserve value per share, quote units: 1.0 at launch. null before any shares exist. */
+  /** Pool liquidity value per share, quote units: 1.0 at launch. null before any shares exist. */
   shareValue: number | null;
   apr7d: number | null;
   apr24h: number | null;
@@ -29,7 +29,7 @@ export function poolStats(pool: PoolSnapshot): PoolStats {
   };
 }
 
-/** Your reserve shares' value (USDC, at the pool's stored price, as the program values them) and pool share. */
+/** Your pool shares' value (USDC, at the pool's stored price, as the program values them) and pool share. */
 export function positionValue(pool: PoolSnapshot, shares: bigint): { usd: number; pct: number } {
   const s = pool.state;
   if (!s || s.totalShares === 0n) return { usd: 0, pct: 0 };

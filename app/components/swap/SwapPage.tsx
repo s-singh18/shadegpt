@@ -67,11 +67,11 @@ function PoolFacts() {
   return (
     <Card title="The pool" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
-        <dt>Pool reserve (earns the fee)</dt>
+        <dt>Pool liquidity (earns the fee)</dt>
         <dd className="text-right">
           {fmtUnits(human(pool.reserves.base, "SOL"))} SOL · {fmtUnits(human(pool.reserves.quote, "USDC"))} USDC
         </dd>
-        <dt>Shielded by users (custody, 1:1)</dt>
+        <dt>Users&apos; private balances (1:1)</dt>
         <dd className="text-right">
           {fmtUnits(human(pool.custody.base, "SOL"))} SOL · {fmtUnits(human(pool.custody.quote, "USDC"))} USDC
         </dd>
@@ -83,12 +83,12 @@ function PoolFacts() {
         </dd>
       </dl>
       <p className="mt-3 text-xs text-faint">
-        Swaps fill at the Pyth oracle price plus the fee, not along a curve, so a fill tells nobody anything about other orders in the epoch. Custody backs private
-        balances 1:1; the reserve is the{" "}
+        Swaps fill at the Pyth oracle price plus the fee, not along a curve, so a fill tells nobody anything about other orders in the epoch. Private balances are
+        held 1:1 and never lent; the{" "}
         <Link href="/pool" className="text-accent underline">
           pool&apos;s liquidity
-        </Link>
-        , the other side of every swap, and the fee accrues to it.
+        </Link>{" "}
+        is the other side of every swap, and the fee accrues to it.
       </p>
     </Card>
   );
@@ -96,7 +96,7 @@ function PoolFacts() {
 
 /** The three steps, so nobody mistakes shielding for providing liquidity. */
 const STEPS: [string, string, string][] = [
-  ["1 · Shield", "SOL or USDC moves from your wallet into the pool's custody, 1:1. The amount is public.", "public"],
+  ["1 · Shield", "SOL or USDC moves from your wallet into your private balance, held 1:1. The amount is public.", "public"],
   ["2 · Swap privately", "Your private balance trades at the Pyth price plus the fee. Size and direction stay encrypted.", "hidden"],
   ["3 · Unshield", "Back to your wallet once your last swap's epoch has settled (about a minute). The amount is public.", "public"],
 ];

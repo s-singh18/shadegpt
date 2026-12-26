@@ -1,30 +1,77 @@
 "use client";
-// The pool page's action panel. Provide moves custody into the reserve for shares; Withdraw burns
-// shares and pays their value back into custody, as the asset you pick. Both are sealed orders run
-// by the Arcium cluster (the provide_v2 circuit): what you move, and which way, stays encrypted, and
-// an order the pool can't honour exactly (balance, dust, reserve) is refused whole, never reduced.
+// The pool page's action panel, laid out like Orca's position panel. Add moves part of your private
+// balance into the pool's liquidity for shares; Withdraw burns shares and pays their value back into
+// your private balance, as the asset you pick. Both are sealed orders run by the Arcium cluster (the
+// provide_v2 circuit): what you move, and which way, stays encrypted, and an order the pool can't
+// honour exactly (balance, dust, liquidity) is refused whole, never reduced.
 import { encryptLpOrder, fillPrice, ledgerAddress, provideIx, quoteProvide, withdrawSettled } from "@shade/shared/shadePool";
 import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { POSTS_PRICE, SHADE_POOL, priceRefreshIxs, unlockLedgerKey } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
-import { Button, ErrorNote, Loading, fmtUnits, usd } from "../ui";
+import { Button, ErrorNote, Loading, cx, fmtUnits, usd } from "../ui";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
-import { positionValue } from "./stats";
+import { fmtPct, poolStats, positionValue } from "./stats";
 
-const input = "w-full min-w-0 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono";
+export type PositionTab = "details" | "add" | "withdraw";
+
 const PCTS = [25, 50, 75, 100] as const;
 
 function SideSelect({ value, onChange, label }: { value: Side; onChange: (s: Side) => void; label: string }) {
   return (
-    <select aria-label={label} className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5" value={value} onChange={(e) => onChange(e.target.value as Side)}>
+    <select
+      aria-label={label}
+      className="rounded-full border border-line-bright bg-panel px-3 py-1.5 font-mono text-sm font-semibold"
+      value={value}
+      onChange={(e) => onChange(e.target.value as Side)}
+    >
       <option value="USDC">USDC</option>
       <option value="SOL">SOL</option>
     </select>
   );
 }
 
-export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw" }) {
+/** A row of percentage chips, Orca-style. */
+function PctChips({ value, onPick, label }: { value: number | null; onPick: (p: number) => void; label: string }) {
+  return (
+    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={label}>
+      {PCTS.map((p) => (
+        <button
+          key={p}
+          type="button"
+          aria-pressed={value === p}
+          onClick={() => onPick(p)}
+          className={cx(
+            "rounded-sm border py-1 font-mono text-xs transition",
+            value === p ? "border-accent/70 bg-accent/10 text-accent" : "border-line-bright text-dim hover:border-accent/50 hover:text-text",
+          )}
+        >
+          {p === 100 ? "Max" : `${p}%`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "Label    current → next" rows, for the preview under an amount. */
+function Change({ label, now, next }: { label: string; now: string; next?: string | null }) {
+  return (
+    <div className="flex items-center justify-between font-mono text-xs">
+      <span className="text-faint">{label}</span>
+      <span className="text-dim">
+        {now}
+        {next && (
+          <>
+            {" "}
+            → <span className="text-text">{next}</span>
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+export function PositionPanel({ tab }: { tab: PositionTab }) {
   const { accountId, connect, requireWallet } = useApp();
   const { pool, ledger, key, balance, shares, unreadable, lastOk } = usePrivateBalance();
   const { step, busy, error, setError } = useShadeAction();
@@ -115,12 +162,12 @@ export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw"
     );
 
   const blocked = !ledger?.funded
-    ? "Shield SOL or USDC on the Swap page first: providing moves funds from your custody."
+    ? "Shield SOL or USDC first (Private balance tab, below): adding moves funds from your private balance."
     : !ready
       ? s.exitMode
         ? "The pool is in exit mode."
         : s.totalShares === 0n
-          ? "The reserve hasn't been seeded yet."
+          ? "The pool's liquidity hasn't been seeded yet."
           : "The pool isn't ready yet (its circuits, key or first epoch)."
       : settling
         ? "The pool is settling an epoch; try again in a moment."
@@ -128,53 +175,89 @@ export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw"
           ? "A request on your balance is in flight."
           : null;
 
+  const st = poolStats(pool);
+  const privateUsd = balance ? human(balance.SOL, "SOL") * st.price + human(balance.USDC, "USDC") : null;
+
   if (tab === "details") {
     const settled = !ledger || withdrawSettled(ledger, s);
     return (
-      <div className="space-y-3 text-sm" data-testid="position-details">
-        <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
-          <dt>Custody SOL</dt>
+      <div className="space-y-4 text-sm" data-testid="position-details">
+        <div className="grid grid-cols-2 gap-3 rounded-md border border-line bg-panel-2/50 p-4">
+          <div>
+            <p className="text-xs text-faint">In the pool</p>
+            <p className="mt-1 font-mono text-xl">{mine ? usd(mine.usd) : "—"}</p>
+            <p className="font-mono text-xs text-dim">{mine ? `${mine.pct.toFixed(2)}% of pool` : ""}</p>
+          </div>
+          <div>
+            <p className="text-xs text-faint">Private balance</p>
+            <p className="mt-1 font-mono text-xl">{privateUsd !== null ? usd(privateUsd) : "—"}</p>
+            <p className="font-mono text-xs text-dim">tradable, earns nothing</p>
+          </div>
+        </div>
+        <dl className="grid grid-cols-2 gap-y-1.5 font-mono text-xs text-dim">
+          <dt className="text-faint">Private SOL</dt>
           <dd className="text-right">{balance ? fmtUnits(human(balance.SOL, "SOL")) : "—"}</dd>
-          <dt>Custody USDC</dt>
+          <dt className="text-faint">Private USDC</dt>
           <dd className="text-right">{balance ? fmtUnits(human(balance.USDC, "USDC")) : "—"}</dd>
-          <dt>Reserve value</dt>
-          <dd className="text-right">{mine ? usd(mine.usd) : "—"}</dd>
-          <dt>Share of pool</dt>
-          <dd className="text-right">{mine ? `${mine.pct.toFixed(2)}%` : "—"}</dd>
+          <dt className="text-faint">Pool shares</dt>
+          <dd className="text-right">{shares !== null ? `${fmtUnits(Number(shares) / 1e6)}M` : "—"}</dd>
+          <dt className="text-faint">Share value</dt>
+          <dd className="text-right">{st.shareValue ? st.shareValue.toFixed(4) : "—"}</dd>
+          <dt className="text-faint">Est. APR (7d)</dt>
+          <dd className="text-right">{fmtPct(st.apr7d)}</dd>
         </dl>
         {unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
         {!settled && <p className="text-xs text-faint">Unshielding waits for the epoch of your last swap or liquidity move to settle (about a minute).</p>}
         <p className="text-xs text-faint">
-          The reserve is the other side of every swap. Its value moves with SOL&apos;s price and with what traders win or lose against the pool, and the fee accrues to it. You can
-          lose money in it. Your position stays private: only the epoch&apos;s net share change is public.
+          The pool is the other side of every swap. Its value moves with SOL&apos;s price and with what traders win or lose against it, and the fee accrues to it. You can lose
+          money in it. Your position stays private: only the epoch&apos;s net share change is public.
         </p>
       </div>
     );
   }
 
-  if (tab === "provide") {
+  if (tab === "add") {
     const amount = parseAmount(text, side);
     const have = balance ? balance[side] : 0n;
     const q = amount ? quote({ add: true, isBase: side === "SOL", amount }) : null;
     const over = !!amount && amount > have;
+    const haveH = human(have, side);
+    const typed = amount ? human(amount, side) : 0;
+    const pctNow = haveH > 0 && typed > 0 ? Math.round((typed / haveH) * 100) : null;
+    const amountUsd = typed * (side === "SOL" ? st.price : 1);
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-xs text-faint">Move from custody into the reserve. Shares are priced at the reserve&apos;s value; SOL counts at the pool&apos;s bid.</p>
-        <div className="flex gap-2">
-          <SideSelect value={side} onChange={setSide} label="Provide asset" />
-          <input aria-label="Provide amount" inputMode="decimal" placeholder="0.0" className={input} value={text} onChange={(e) => setText(e.target.value)} />
-          <Button variant="ghost" className="px-2 text-xs" onClick={() => setText(String(human(have, side)))}>
-            Max
-          </Button>
+        <p className="text-xs text-faint">Add from your private balance to the pool&apos;s liquidity to earn the fee. Shares are priced at the pool&apos;s value; SOL counts at the pool&apos;s bid.</p>
+        <div className="rounded-md border border-line-bright bg-panel-2/60 p-3 focus-within:border-accent/60">
+          <div className="flex items-center gap-2">
+            <input
+              aria-label="Add amount"
+              inputMode="decimal"
+              placeholder="0"
+              className="w-full min-w-0 bg-transparent font-mono text-2xl placeholder:text-faint focus:outline-none"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <SideSelect value={side} onChange={setSide} label="Add asset" />
+          </div>
+          <div className="mt-1 flex items-center justify-between font-mono text-xs text-faint">
+            <span>{typed > 0 ? usd(amountUsd) : "$0.00"}</span>
+            <button type="button" className="hover:text-accent" onClick={() => setText(String(haveH))} aria-label={`Use all ${fmtUnits(haveH)} ${side}`}>
+              Private: <span className="text-dim underline">{balance ? fmtUnits(haveH) : "—"}</span>
+            </button>
+          </div>
         </div>
-        <p className="font-mono text-xs text-dim">
-          In custody: {balance ? fmtUnits(human(have, side)) : "—"} {side}
-          {q && ` · ≈ ${usd(Number(q.value) / 1e6)} → ${fmtUnits(Number(q.out) / 1e6)}M shares`}
-        </p>
+        <PctChips label="Share of your private balance" value={pctNow} onPick={(p) => setText(String((haveH * p) / 100))} />
+        <div className="space-y-1.5 rounded-md border border-line bg-panel-2/40 p-3">
+          <p className="text-xs font-semibold text-dim">New position</p>
+          <Change label="In the pool" now={mine ? usd(mine.usd) : "—"} next={q && mine ? usd(mine.usd + Number(q.value) / 1e6) : null} />
+          <Change label={`Private ${side}`} now={balance ? fmtUnits(haveH) : "—"} next={amount && !over ? fmtUnits(haveH - typed) : null} />
+          {q && <Change label="Shares minted" now={`${fmtUnits(Number(q.out) / 1e6)}M`} />}
+        </div>
         {amount && !q && <p className="text-xs text-warn">The pool would refuse this: too small to mint a share, or it can&apos;t price right now.</p>}
-        {over && <p className="text-xs text-warn">More than you have in custody.</p>}
+        {over && <p className="text-xs text-warn">More than your private balance holds.</p>}
         {blocked && <p className="text-xs text-dim">{blocked}</p>}
-        {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or reserve). Nothing moved.</p>}
+        {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
         <Button
           className="w-full"
           loading={busy === "provide"}
@@ -183,12 +266,12 @@ export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw"
             void send(
               "provide",
               { add: true, isBase: side === "SOL", amount: amount! },
-              `Moved ${fmtUnits(human(amount!, side))} ${side} into the reserve`,
+              `Added ${fmtUnits(human(amount!, side))} ${side} to the pool`,
               "Sealing your order for the Arcium cluster…",
             ).then((ok) => ok && setText(""))
           }
         >
-          Move to reserve
+          Add to pool
         </Button>
         <ErrorNote error={error} />
       </div>
@@ -200,25 +283,29 @@ export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw"
   const q = burn > 0n ? quote({ add: false, isBase: outSide === "SOL", amount: burn }) : null;
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-xs text-faint">Burn reserve shares and take their value back into custody, as SOL (at the pool&apos;s ask) or USDC.</p>
-      <div className="flex flex-wrap gap-2">
-        {PCTS.map((p) => (
-          <Button key={p} variant={pct === p ? "primary" : "ghost"} className="px-3 py-1 text-xs" onClick={() => setPct(p)}>
-            {p}%
-          </Button>
-        ))}
-        <SideSelect value={outSide} onChange={setOutSide} label="Receive asset" />
+      <p className="text-xs text-faint">Withdraw from the pool back to your private balance, as SOL (at the pool&apos;s ask) or USDC.</p>
+      <div className="rounded-md border border-line-bright bg-panel-2/60 p-3">
+        <p className="text-xs text-faint">Withdraw</p>
+        <p className="mt-1 font-mono text-2xl">{pct}%</p>
+        <p className="font-mono text-xs text-faint">
+          {shares !== null ? `${fmtUnits(Number(burn) / 1e6)}M of ${fmtUnits(Number(shares) / 1e6)}M shares` : "—"}
+          {mine && ` · ${usd((mine.usd * pct) / 100)}`}
+        </p>
       </div>
-      <p className="font-mono text-xs text-dim">
-        {shares !== null ? `${fmtUnits(Number(burn) / 1e6)}M of ${fmtUnits(Number(shares) / 1e6)}M shares` : "—"}
-        {q && ` → ≈ ${fmtUnits(human(q.out, outSide))} ${outSide} (${usd(Number(q.value) / 1e6)})`}
-      </p>
-      {burn > 0n && !q && <p className="text-xs text-warn">The pool would refuse this: too small, or the reserve is short of {outSide}. Try the other asset.</p>}
-      {shares === 0n && <p className="text-xs text-dim">You have no reserve shares yet.</p>}
+      <PctChips label="Share of your position to withdraw" value={pct} onPick={setPct} />
+      <div className="space-y-1.5 rounded-md border border-line bg-panel-2/40 p-3">
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-semibold text-dim">You receive</p>
+          <SideSelect value={outSide} onChange={setOutSide} label="Receive asset" />
+        </div>
+        <Change label="To your private balance" now={q ? `≈ ${fmtUnits(human(q.out, outSide))} ${outSide}` : "—"} />
+        <Change label="In the pool" now={mine ? usd(mine.usd) : "—"} next={mine && q ? usd(Math.max(0, mine.usd - Number(q.value) / 1e6)) : null} />
+      </div>
+      {burn > 0n && !q && <p className="text-xs text-warn">The pool would refuse this: too small, or the pool is short of {outSide}. Try the other asset.</p>}
+      {shares === 0n && <p className="text-xs text-dim">You have nothing in the pool yet.</p>}
       {blocked && <p className="text-xs text-dim">{blocked}</p>}
-      {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or reserve). Nothing moved.</p>}
+      {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
       <Button
-        variant="ghost"
         className="w-full"
         loading={busy === "remove"}
         disabled={!!busy || !!blocked || burn === 0n || !q}
@@ -226,12 +313,12 @@ export function PositionPanel({ tab }: { tab: "details" | "provide" | "withdraw"
           void send(
             "remove",
             { add: false, isBase: outSide === "SOL", amount: burn },
-            `Moved ${pct}% of your reserve shares back to custody`,
+            `Withdrew ${pct}% of your pool position to your private balance`,
             "Sealing your order for the Arcium cluster…",
           )
         }
       >
-        Move to custody
+        Withdraw to private balance
       </Button>
       <ErrorNote error={error} />
     </div>

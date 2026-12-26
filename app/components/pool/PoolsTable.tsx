@@ -17,7 +17,7 @@ export function PoolsTable() {
   return (
     <>
       <PreviewNote>
-        {SOLANA_CLUSTER} only: devnet SOL and USDC have no value. Providing to the reserve is open on devnet; on mainnet it waits for legal review. The pool program has had an
+        {SOLANA_CLUSTER} only: devnet SOL and USDC have no value. Adding to the pool is open on devnet; on mainnet it waits for legal review. The pool program has had an
         internal review, not an external audit.
       </PreviewNote>
       {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
@@ -27,8 +27,8 @@ export function PoolsTable() {
             <tr className="text-left text-xs text-faint">
               <th className="py-2 font-normal">Pool</th>
               <th className="py-2 text-right font-normal">Price</th>
-              <th className="py-2 text-right font-normal">Reserve</th>
-              <th className="py-2 text-right font-normal">Shielded</th>
+              <th className="py-2 text-right font-normal">Liquidity</th>
+              <th className="py-2 text-right font-normal">Private balances</th>
               <th className="py-2 text-right font-normal">Share value</th>
               <th className="py-2 text-right font-normal">APR (7d)</th>
               <th className="py-2 text-right font-normal">Volume</th>
@@ -68,7 +68,7 @@ export function PoolsTable() {
                           "—"
                         ) : (
                           <span>
-                            {usd(custodyUsd)} <span className="text-faint">custody</span> · {usd(mine.usd)} <span className="text-faint">reserve</span>
+                            {usd(custodyUsd)} <span className="text-faint">private</span> · {usd(mine.usd)} <span className="text-faint">in pool</span>
                           </span>
                         )}
                       </td>
@@ -80,8 +80,8 @@ export function PoolsTable() {
           </tbody>
         </table>
         <p className="mt-3 text-xs text-faint">
-          Swaps fill at the Pyth price plus the fee, never along a curve. <span className="text-dim">Reserve</span> is the liquidity every swap trades against; it earns the fee and
-          moves with SOL&apos;s price. <span className="text-dim">Shielded</span> is users&apos; private balances (custody), held 1:1 and never lent out. Volume stays hidden: only
+          Swaps fill at the Pyth price plus the fee, never along a curve. <span className="text-dim">Liquidity</span> is what every swap trades against; it earns the fee and
+          moves with SOL&apos;s price. <span className="text-dim">Private balances</span> are users&apos; shielded SOL and USDC, held 1:1 and never lent out. Volume stays hidden: only
           each epoch&apos;s net moves on chain.
         </p>
       </Card>

@@ -42,7 +42,7 @@ export function SwapCard() {
   if (s && live && amount) {
     try {
       quote = quoteSwap({ ...s, price: live.price, confBps: live.confBps }, pool!.reserves, sell === "USDC", amount);
-      if (!quote) quoteError = "The pool would refuse this order: its output rounds to zero, or the reserve can't pay it.";
+      if (!quote) quoteError = "The pool would refuse this order: its output rounds to zero, or the pool's liquidity can't pay it.";
     } catch (e) {
       quoteError = (e as Error).message;
     }
@@ -225,7 +225,7 @@ export function SwapCard() {
       )}
       {quoteError && <p className="mt-3 text-xs text-warn">{quoteError}</p>}
       {stale && pool?.pyth && <p className="mt-3 text-xs text-dim">The pool&apos;s stored price is old; this swap {PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT) ? "posts a fresh Pyth price and refreshes from it" : "refreshes it from Pyth in the same transaction"}.</p>}
-      {!lastOk && <p className="mt-3 text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or reserve). Nothing moved.</p>}
+      {!lastOk && <p className="mt-3 text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
 
       <Button className="mt-4 w-full rounded-xl py-3.5 text-base" loading={busy === "swap" || unlocking} disabled={disabled || (!!busy && busy !== "swap")} onClick={onClick}>
         {label}
