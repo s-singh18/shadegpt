@@ -1,19 +1,28 @@
 "use client";
 // The account sidebar: open it from your address in the header. Everything here belongs to your
-// wallet, not to one agent: what the wallet holds, the vault every agent trades from, and the
-// agent's access to it. The agent's view of the vault is decrypted in this browser only.
+// wallet, not to one agent: what the wallet holds, the trading account every agent trades from, and
+// the agent's access to it. Where the private pool is deployed (devnet), the trading account is your
+// private balance (held in shade_pool, decrypted in this browser only), and funds left in the old
+// public vault can move across. Elsewhere it is the public vault (shade_vault).
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAction } from "@/lib/client/action";
 import { useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
-import { SOLANA_ASSET_LIST, SOLANA_CLUSTER } from "@/lib/client/solana";
+import { SHADE_POOLS } from "@/lib/client/pools";
+import { SHADE_POOL } from "@/lib/client/shadePool";
+import { PRIMARY_ASSET, SOLANA_CLUSTER, shownAssets } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
-import { DayChange, Holdings, MASK } from "./Holdings";
+import { AgentLedgerCard } from "../swap/AgentLedgerCard";
+import { PrivateBalanceCard } from "../swap/PrivateBalanceCard";
+import { human, usePrivateBalance } from "../swap/common";
+import { positionValue } from "../pool/stats";
+import { DayChange, Holdings, MASK, type Snapshot } from "./Holdings";
+import { MoveToPrivate } from "./MoveToPrivate";
 import { VaultCard } from "./VaultCard";
 import { VaultDelegateCard } from "./VaultDelegateCard";
 
-type Section = "vault" | "access";
+type Section = "trading" | "access";
 
 interface AccountDrawerState {
   /** Open the sidebar, optionally scrolled to a section. */
@@ -114,20 +123,83 @@ function AccountSection({ id, title, open, aside, children }: { id: Section; tit
 
 /** What the vault holds, visible without opening the section. */
 function VaultBalance({ hidden }: { hidden: boolean }) {
-  const { data } = useVault();
-  if (!data) return <span className="text-xs text-faint">…</span>;
+  const { data, error } = useVault();
+  if (!data)
+    return error ? (
+      <span className="text-xs text-bad" title={error} data-testid="vault-balance">
+        couldn&apos;t read
+      </span>
+    ) : (
+      <span className="text-xs text-faint">…</span>
+    );
   if (!data.state) return <span className="text-xs text-faint">not created</span>;
-  const held = SOLANA_ASSET_LIST.filter((a) => data.amounts[a] > 0);
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="vault-balance">
-      {hidden ? MASK : held.length ? held.map((a) => `${fmtUnits(data.amounts[a])} ${a}`).join(" · ") : "empty"}
+      {hidden ? MASK : shownAssets(data.amounts).map((a) => `${fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
     </span>
+  );
+}
+
+/** Your private balance at a glance (tradable), and what you have in the pool if anything. */
+function PrivateSummary({ hidden }: { hidden: boolean }) {
+  const { key, balance, shares, pool } = usePrivateBalance();
+  if (!key) return <span className="text-xs text-faint">locked</span>;
+  if (!balance) return <span className="text-xs text-faint">…</span>;
+  const reserve = pool && shares ? positionValue(pool, shares).usd : 0;
+  const text = `${fmtUnits(human(balance.SOL, "SOL"))} SOL · ${fmtUnits(human(balance.USDC, "USDC"))} USDC${reserve > 0 ? ` · ${usd(reserve)} in the pool` : ""}`;
+  return (
+    <span className="font-mono text-sm tabular-nums" data-testid="private-summary">
+      {hidden ? MASK : text}
+    </span>
+  );
+}
+
+/** Pool shares can't be traded; say where they are and link to the pool to move them. */
+function ReserveNote() {
+  const { shares, pool } = usePrivateBalance();
+  const listed = SHADE_POOLS[0];
+  if (!pool || !shares || !listed) return null;
+  return (
+    <p className="text-xs text-dim">
+      {usd(positionValue(pool, shares).usd)} is in the pool, earning the fee. Agents can&apos;t trade it until you withdraw it to your private balance:{" "}
+      <a href={`/pool/${listed.pair}`} className="text-accent underline">
+        manage on the pool page
+      </a>
+      .
+    </p>
+  );
+}
+
+/**
+ * The headline. Live: the connected wallet's SOL, read from the chain. The vault and the agent's
+ * view of it have their own sections, so they never show here. Mock: the agent's sample snapshot.
+ */
+function AccountTotal({ s, hidden, live }: { s: Snapshot | null; hidden: boolean; live: boolean }) {
+  const { data: wallet, error } = useWalletHoldings();
+  if (live) {
+    const sol = wallet ? `${fmtUnits(wallet.amounts[PRIMARY_ASSET])} ${PRIMARY_ASSET}` : error ? "—" : "…";
+    return (
+      <>
+        <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
+          {hidden ? MASK : sol}
+        </div>
+        <span className="text-xs text-faint">in your wallet</span>
+      </>
+    );
+  }
+  return (
+    <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
+      {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
+    </div>
   );
 }
 
 /** The connected wallet's own balances, read from the chain. */
 function WalletLine({ hidden }: { hidden: boolean }) {
   const { data, error } = useWalletHoldings();
+  const { data: vault } = useVault();
+  // With no vault, Holdings above already lists the wallet.
+  if (vault && !vault.state) return null;
   if (!data)
     return (
       <p className="text-xs text-faint" data-testid="wallet-holdings">
@@ -136,7 +208,7 @@ function WalletLine({ hidden }: { hidden: boolean }) {
     );
   return (
     <p className="text-xs text-dim" data-testid="wallet-holdings">
-      In your wallet: {SOLANA_ASSET_LIST.map((a) => `${hidden ? MASK : fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
+      In your wallet: {shownAssets(data.amounts).map((a) => `${hidden ? MASK : fmtUnits(data.amounts[a])} ${a}`).join(" · ")}
     </p>
   );
 }
@@ -163,6 +235,9 @@ function AccountDrawer({
   const { run, busy } = useAction();
   const bodyRef = useRef<HTMLDivElement>(null);
   const s = data?.snapshot;
+  // Live: the headline and holdings are the connected wallet's own balances. The vault and the
+  // agent's snapshot are shown only in their own sections, and the mock ledger's snapshot here.
+  const live = deposits === "live";
 
   useEffect(() => {
     if (!open || !section) return;
@@ -193,18 +268,18 @@ function AccountDrawer({
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-baseline gap-3">
-          <div className="text-3xl font-semibold tabular-nums" data-testid="account-total">
-            {s ? (hidden ? MASK : usd(s.valueUsd)) : "—"}
-          </div>
-          {s && <DayChange s={s} hidden={hidden} />}
+          <AccountTotal s={s ?? null} hidden={hidden} live={live} />
+          {s && !live && <DayChange s={s} hidden={hidden} />}
         </div>
         <div className="relative mt-1 flex items-center gap-2 text-xs text-faint">
           <span>
-            {deposits === "mock" ? "Mock ledger" : "Your vault"} · shared by all your agents
+            {live ? "Your wallet" : "Mock ledger · shared by all your agents"}
             {wallet ? ` · ${wallet.name}` : ""} · Solana {SOLANA_CLUSTER}
           </span>
           <InfoTip label="How your agents share funds">
-            <span className="block">Every agent you run trades the same vault, and each one stays inside its own levers and the vault&apos;s on-chain caps.</span>
+            <span className="block">
+              Every agent you run trades the same {SHADE_POOL ? "private balance" : "vault"}, and each one stays inside its own levers and the on-chain caps you set.
+            </span>
             <span className="block">What you keep in your wallet is not at risk: the agent holds no key for it.</span>
           </InfoTip>
         </div>
@@ -241,17 +316,35 @@ function AccountDrawer({
           <>
             {deposits === "mock" && (
               <PreviewNote>
-                The agent trades a mock ledger in this deployment: the holdings below are sample balances, not your vault. Your vault and wallet below are real {SOLANA_CLUSTER} accounts.
+                The agent trades a mock ledger in this deployment: the holdings below are sample balances, not your trading account. Your trading account and wallet below are real {SOLANA_CLUSTER}{" "}
+                accounts.
               </PreviewNote>
             )}
             <Holdings data={data} hidden={hidden} />
-            <WalletLine hidden={hidden} />
-            <AccountSection id="vault" title="Trading vault" open={section === "vault"} aside={<VaultBalance hidden={hidden} />}>
-              <VaultCard hidden={hidden} />
-            </AccountSection>
-            <AccountSection id="access" title="Agent access" open={section === "access"}>
-              <VaultDelegateCard />
-            </AccountSection>
+            {!live && <WalletLine hidden={hidden} />}
+            {SHADE_POOL ? (
+              <>
+                <AccountSection id="trading" title="Trading account (private)" open={section === "trading"} aside={<PrivateSummary hidden={hidden} />}>
+                  <div className="space-y-3">
+                    <MoveToPrivate hidden={hidden} />
+                    <PrivateBalanceCard />
+                    <ReserveNote />
+                  </div>
+                </AccountSection>
+                <AccountSection id="access" title="Agent access" open={section === "access"}>
+                  <PrivateAgentAccess />
+                </AccountSection>
+              </>
+            ) : (
+              <>
+                <AccountSection id="trading" title="Trading vault" open={section === "trading"} aside={<VaultBalance hidden={hidden} />}>
+                  <VaultCard hidden={hidden} />
+                </AccountSection>
+                <AccountSection id="access" title="Agent access" open={section === "access"}>
+                  <VaultDelegateCard />
+                </AccountSection>
+              </>
+            )}
           </>
         ) : (
           <PreviewNote>Account activity (deposits, withdrawals and every agent&apos;s trades in one feed) is coming. For now, each agent&apos;s page shows its own activity log.</PreviewNote>
@@ -259,4 +352,12 @@ function AccountDrawer({
       </div>
     </Drawer>
   );
+}
+
+/** The ledger delegate card, or what to do first when there is no private balance yet. */
+function PrivateAgentAccess() {
+  const { ledger, pool } = usePrivateBalance();
+  if (!pool) return <p className="text-xs text-faint">Reading the pool…</p>;
+  if (!ledger) return <p className="text-sm text-dim">Shield some SOL or USDC first (Trading account, above). Then name your agent here, with the caps it trades under.</p>;
+  return <AgentLedgerCard />;
 }

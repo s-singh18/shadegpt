@@ -20,7 +20,6 @@ import {
   ASSETS,
   type Asset,
   defaultVaultProgramId,
-  SOLANA_CLUSTERS,
   type SolanaCluster,
   ataAddress,
   decodeVault,
@@ -29,25 +28,32 @@ import {
   type VaultState,
   zeroAmounts,
 } from "@shade/shared";
+import { resolveSolanaCluster, resolveSolanaRpcUrl } from "../solanaEndpoint";
 import type { Wallet } from "./wallet";
 
-const clusterEnv = (process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? "devnet") as SolanaCluster;
-export const SOLANA_CLUSTER: SolanaCluster = (SOLANA_CLUSTERS as readonly string[]).includes(clusterEnv) ? clusterEnv : "devnet";
+export const SOLANA_CLUSTER: SolanaCluster = resolveSolanaCluster(process.env.NEXT_PUBLIC_SOLANA_CLUSTER);
+/** The RPC every browser read and send goes to. next.config.ts allows exactly its origin in the CSP. */
+export const SOLANA_RPC_URL = resolveSolanaRpcUrl(process.env.NEXT_PUBLIC_SOLANA_RPC_URL, SOLANA_CLUSTER);
 
-const DEFAULT_RPC: Record<SolanaCluster, string> = {
-  "mainnet-beta": "https://api.mainnet-beta.solana.com",
-  devnet: "https://api.devnet.solana.com",
-  localnet: "http://127.0.0.1:8899",
-};
-export const SOLANA_RPC_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || DEFAULT_RPC[SOLANA_CLUSTER];
-
-/** The vault program on this cluster, or null where it isn't deployed yet (devnet, mainnet today). */
+/** The vault program on this cluster (NEXT_PUBLIC_VAULT_PROGRAM_ID, else the deployed default), or null where none is deployed (mainnet today). */
 export const VAULT_PROGRAM_ID: string | null = process.env.NEXT_PUBLIC_VAULT_PROGRAM_ID || defaultVaultProgramId(SOLANA_CLUSTER);
 
 /** The mints this deployment uses. USDC can be overridden on localnet only. */
 export const SPL = solanaAssets(SOLANA_CLUSTER, process.env.NEXT_PUBLIC_SOLANA_USDC_MINT || null);
 /** Assets with a mint here, in registry order. */
 export const SOLANA_ASSET_LIST: Asset[] = ASSETS.filter((a) => SPL[a].mint !== null);
+
+/** The asset the account screens always show. */
+export const PRIMARY_ASSET: Asset = "SOL";
+
+/**
+ * The balances worth showing: SOL always, any other asset this cluster has a mint for only while
+ * it is held. Assets with no Solana mint (NEAR, from a mock ledger) are never shown. Only for
+ * display: deposits, withdrawals and delegate caps still cover every asset in SOLANA_ASSET_LIST.
+ */
+export function shownAssets(amounts: Partial<Amounts>): Asset[] {
+  return SOLANA_ASSET_LIST.filter((a) => a === PRIMARY_ASSET || (amounts[a] ?? 0) > 0);
+}
 
 /** Wallet Standard chain id for the cluster. */
 export const WALLET_CHAIN = `solana:${SOLANA_CLUSTER === "mainnet-beta" ? "mainnet" : SOLANA_CLUSTER}` as const;
@@ -137,6 +143,27 @@ export async function sendInstructions(wallet: Wallet, ixs: Instruction[]): Prom
     (m) => appendTransactionMessageInstructions(ixs, m),
   );
   const signature = await wallet.sendTransaction(compileTransaction(message));
+  await confirm(signature, blockhash.lastValidBlockHeight);
+  return signature;
+}
+
+/**
+ * Have the wallet sign `ixs` (without sending), run `between` (e.g. post a fresh price), then send
+ * and confirm. Needs `wallet.signTransaction`. Mind the blockhash: `between` must take well under a
+ * minute.
+ */
+export async function signThenSend(wallet: Wallet, ixs: Instruction[], between: () => Promise<unknown>): Promise<string> {
+  if (!wallet.signTransaction) throw new Error(`${wallet.name} can't sign without sending.`);
+  const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(address(wallet.accountId), m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+    (m) => appendTransactionMessageInstructions(ixs, m),
+  );
+  const signed = await wallet.signTransaction(compileTransaction(message));
+  await between();
+  const signature = await sendSigned(signed);
   await confirm(signature, blockhash.lastValidBlockHeight);
   return signature;
 }

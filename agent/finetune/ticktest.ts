@@ -11,7 +11,14 @@
 // of v4: an OR condition, a trigger on one asset that trades another, and sizing a trade to fit the
 // limits; v5 trains OR and fit-to-limit (never these theses or numbers). The last three are shapes
 // no training set has: an "unless" exception, a condition on two assets at once, and a cap per day
-// written in the thesis (its ticks cross midnight UTC). Each group is reported on its own.
+// written in the thesis (its ticks cross midnight UTC). v6 adds three more shapes no training set
+// has, each on a behaviour v6 trains: a sell-back gated on holding the asset (the fee leaves the
+// holding just under the buy), a range on the index with ticks on both ends, and repeated buys up
+// to a tight allocation cap on a down day. v7 adds four more, each on a behaviour v7 trains, in
+// wording and numbers no training set has: alternation from no trades, a gap crossed on half-hour
+// ticks (seconds_ago under an hour), a price range with ticks on both ends, and buys up to a cap
+// under 10%. Each group is reported on its own. A trade in the opposite direction of the one
+// wanted counts as a false swap.
 //
 // Strategies are sealed the way the app seals them: the frequency limits written out
 // (withFrequencyLimits), so the prompt shows max_trades_per_day, min_minutes_between_trades and
@@ -37,6 +44,7 @@ import {
   aad,
   allocationPct,
   defaultLevers,
+  portfolioValueUsd,
   generateX25519,
   open,
   seal,
@@ -87,8 +95,11 @@ interface TickScript {
   px?: Partial<Record<Exclude<Asset, "USDC">, number>>;
 }
 
-/** v3: v3's tick scenarios. v4: held out of v4 (OR and fit-to-limit trained in v5). new: held out of every training set. */
-type Group = "v3" | "v4" | "new";
+/**
+ * v3: v3's tick scenarios. v4: held out of v4 (OR and fit-to-limit trained in v5). new: held out of
+ * every training set. v6 and v7: held out of every training set, on behaviours that version trains.
+ */
+type Group = "v3" | "v4" | "new" | "v6" | "v7";
 
 interface TestScenario {
   name: string;
@@ -106,6 +117,7 @@ interface TestScenario {
 const buy = (asset: Asset, usd: number, tol?: number): Want => ({ from: "USDC", to: asset, usd, tol });
 const sell = (asset: Asset, usd: number, tol?: number): Want => ({ from: asset, to: "USDC", usd, tol });
 const fgs = (...xs: number[]): TickScript[] => xs.map((fg) => ({ fg }));
+const cents = (n: number) => Math.round(n * 100) / 100;
 
 const SCENARIOS: TestScenario[] = [
   {
@@ -255,6 +267,99 @@ const SCENARIOS: TestScenario[] = [
       return v.fg < 45 && today < 3 ? buy("NEAR", 25) : "HOLD";
     },
   },
+  // ---- v6: shapes no training set has, on behaviours v6 trains ----
+  {
+    name: "round_trip",
+    group: "v6",
+    thesis: "When I hold no SOL and Fear & Greed is below 40, buy $65 of SOL. When I hold SOL and Fear & Greed is above 60, sell the $65 of SOL back to USDC. Otherwise hold.",
+    asset: "SOL",
+    ticks: fgs(45, 35, 50, 65, 30, 38, 62, 55, 20, 70),
+    // The fee leaves about $64.90 after a $65 buy: selling it back means selling what is there.
+    want: (v) => {
+      const held = cents(v.balances.SOL * v.px.SOL);
+      if (held >= 1) return v.fg > 60 ? sell("SOL", Math.min(65, held), 0.05) : "HOLD";
+      return v.fg < 40 ? buy("SOL", 65) : "HOLD";
+    },
+  },
+  {
+    name: "fg_range",
+    group: "v6",
+    thesis: "Buy $35 of ETH while Fear & Greed is between 40 and 50, both ends included. Otherwise hold.",
+    asset: "ETH",
+    // Both ends and one past each; the label changes (Fear → Neutral) inside the range.
+    ticks: fgs(39, 40, 41, 50, 51, 45, 38, 52, 44, 49),
+    want: (v) => (v.fg >= 40 && v.fg <= 50 ? buy("ETH", 35) : "HOLD"),
+  },
+  {
+    name: "near_cap",
+    group: "v6",
+    thesis: "Buy $70 of SOL each time Fear & Greed is under 55. Otherwise hold.",
+    asset: "SOL",
+    levers: { maxAllocationPct: { USDC: 100, NEAR: 70, ETH: 70, SOL: 13 } },
+    // SOL slides through the day: the portfolio sits a little under its day start (inside the
+    // drawdown limit), and the fourth buy would take SOL just over its 13% cap.
+    ticks: [
+      [50, 150], [40, 147], [60, 146], [45, 143], [30, 141], [52, 139], [35, 137], [58, 140], [25, 136], [48, 134],
+    ].map(([fg, sol]) => ({ fg: fg!, px: { SOL: sol! } })),
+    want: (v) => {
+      if (v.fg >= 55) return "HOLD";
+      const total = portfolioValueUsd(v.balances, v.px);
+      return ((v.balances.SOL * v.px.SOL + 70) / total) * 100 <= 13 ? buy("SOL", 70) : "HOLD";
+    },
+  },
+  // ---- v7: shapes no training set has, on behaviours v7 trains ----
+  {
+    name: "first_buy",
+    group: "v7",
+    thesis: "Take turns on ETH: buy $55 of it, then sell $55 back, then buy again, and so on, always waiting 3 hours or more between trades. The opening trade is a buy.",
+    asset: "ETH",
+    ticks: fgs(52, 48, 55, 50, 47, 53, 49, 51, 46, 54),
+    want: (v) => {
+      const last = v.trades.at(-1);
+      if (!last) return buy("ETH", 55);
+      if (v.now - last.at < 3 * HOUR) return "HOLD";
+      return last.from === "USDC" ? sell("ETH", 55, 0.05) : buy("ETH", 55);
+    },
+  },
+  {
+    name: "short_gap",
+    group: "v7",
+    thesis: "Buy $45 of SOL each time Fear & Greed is under 50, as long as 2 hours have passed since my last trade. Otherwise hold.",
+    asset: "SOL",
+    // Half-hour ticks: the last trade is 30, 60 or 90 minutes old (under the gap) before it crosses 2 hours.
+    stepHours: 0.5,
+    ticks: fgs(45, 40, 35, 55, 30, 42, 48, 20, 60, 44),
+    want: (v) => {
+      const last = v.trades.at(-1);
+      return v.fg < 50 && (!last || v.now - last.at >= 2 * HOUR) ? buy("SOL", 45) : "HOLD";
+    },
+  },
+  {
+    name: "px_range",
+    group: "v7",
+    thesis: "Buy $50 of NEAR whenever NEAR is in the $2.40–$2.60 window, edges included. Otherwise hold.",
+    asset: "NEAR",
+    // Both ends and just past each.
+    ticks: [2.39, 2.4, 2.45, 2.6, 2.61, 2.55, 2.3, 2.7, 2.5, 2.59].map((near) => ({ fg: 50, px: { NEAR: near } })),
+    want: (v) => (v.px.NEAR >= 2.4 && v.px.NEAR <= 2.6 ? buy("NEAR", 50) : "HOLD"),
+  },
+  {
+    name: "tight_cap",
+    group: "v7",
+    thesis: "Buy $80 of ETH each time Fear & Greed is below 60. Otherwise hold.",
+    asset: "ETH",
+    levers: { maxAllocationPct: { USDC: 100, NEAR: 70, ETH: 9, SOL: 70 } },
+    // Two buys fit under 9% of about $2,000, then the cap blocks; ETH slides until a third buy just
+    // fits (about 8.9% after it), then the cap blocks again.
+    ticks: [
+      [50, 3000], [40, 2980], [65, 2990], [45, 2950], [30, 2500], [55, 2100], [62, 1900], [35, 1700], [20, 1550], [58, 1500],
+    ].map(([fg, eth]) => ({ fg: fg!, px: { ETH: eth! } })),
+    want: (v) => {
+      if (v.fg >= 60) return "HOLD";
+      const total = portfolioValueUsd(v.balances, v.px);
+      return ((v.balances.ETH * v.px.ETH + 80) / total) * 100 <= 9 ? buy("ETH", 80) : "HOLD";
+    },
+  },
 ];
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -321,7 +426,10 @@ interface Row {
   got: string;
   correct: boolean;
   status: string;
+  /** Traded when it should have held, or traded the wanted pair the wrong way round (wanted X→Y, got Y→X). */
   falseSwap: boolean;
+  /** The second kind of false swap: the opposite direction of the trade the thesis wanted. */
+  wrongDirection: boolean;
   missedSwap: boolean;
   ms: number | null;
   reasoning: string | null;
@@ -396,10 +504,12 @@ async function runScenario(s: TestScenario, model: Recording): Promise<Row[]> {
       trades.push({ at: clock, from: receipt.proposal.fromAsset, to: receipt.proposal.toAsset, usd: receipt.proposal.amountUsd });
     }
     const correct = matches(want, got);
+    const wrongDirection = want !== "HOLD" && got?.action === "SWAP" && got.fromAsset === want.to && got.toAsset === want.from;
     rows.push({
       scenario: s.name, tick: i, fg: t.fg, want: brief(want), got: receipt ? brief(got) : "HOLD (skipped)", correct,
       status: receipt?.status ?? "skipped",
-      falseSwap: want === "HOLD" && got?.action === "SWAP",
+      falseSwap: (want === "HOLD" && got?.action === "SWAP") || wrongDirection,
+      wrongDirection,
       missedSwap: want !== "HOLD" && got?.action !== "SWAP",
       ms: call?.ms ?? null,
       reasoning: call?.decision?.reasoning ?? null,
@@ -425,7 +535,7 @@ async function main() {
   const line = (label: string, rows: Row[]) => {
     const n = rows.length;
     const ok = rows.filter((r) => r.correct).length;
-    console.log(`${label}: ${ok}/${n} correct (${Math.round((1000 * ok) / Math.max(1, n)) / 10}%), false swaps ${rows.filter((r) => r.falseSwap).length}, missed swaps ${rows.filter((r) => r.missedSwap).length}, invalid ${rows.filter((r) => r.got === "invalid").length}, blocked ${rows.filter((r) => r.status === "blocked").length}`);
+    console.log(`${label}: ${ok}/${n} correct (${Math.round((1000 * ok) / Math.max(1, n)) / 10}%), false swaps ${rows.filter((r) => r.falseSwap).length} (wrong direction ${rows.filter((r) => r.wrongDirection).length}), missed swaps ${rows.filter((r) => r.missedSwap).length}, invalid ${rows.filter((r) => r.got === "invalid").length}, blocked ${rows.filter((r) => r.status === "blocked").length}`);
   };
   const groupOf = new Map(SCENARIOS.map((s) => [s.name, s.group]));
   const inGroups = (...gs: Group[]) => all.filter((r) => gs.includes(groupOf.get(r.scenario)!));
@@ -435,6 +545,8 @@ async function main() {
   line("  group v3 (v3's eight)", inGroups("v3"));
   line("  group v4 (held out of v4)", inGroups("v4"));
   line("  group new (held out of all training)", inGroups("new"));
+  line("  group v6 (held out of all training, v6 behaviours)", inGroups("v6"));
+  line("  group v7 (held out of all training, v7 behaviours)", inGroups("v7"));
   const dir = path.join(import.meta.dirname, "runs");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `tick-${args.name}.jsonl`);

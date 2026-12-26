@@ -57,7 +57,7 @@ import {
 import { z } from "zod";
 import type { AppClient } from "./appClient";
 import type { Executor, ExecutionResult } from "./adapters/execution";
-import type { Market, Quote } from "./adapters/market";
+import { BalanceUnreadableError, type Market, type Quote } from "./adapters/market";
 import type { Signals } from "./adapters/signals";
 import type { ActivationOutcome, Activator } from "./adapters/tradingAccount";
 import { type WithdrawOutcome, type Withdrawer, withdrawNote, withdrawStatusOf } from "./adapters/withdraw";
@@ -101,6 +101,8 @@ export interface Deps {
   activator: Activator;
   /** Sweeps a trading account back to its owner on the user's signed request (testnet); a mock elsewhere. */
   withdrawer: Withdrawer;
+  /** shade_pool's epoch keeper, run once per tick when set. Its outcome is logged, never user data. */
+  keeper?: { tick(): Promise<string> } | null;
   log: (msg: string) => void;
   /**
    * Results that failed to reach the app, resent on the next tick (our version of a
@@ -134,6 +136,8 @@ export interface TickSummary {
   activation: Partial<Record<ActivationOutcome, number>>;
   /** Withdrawal outcomes, counted per kind. Counts only: never which account, never an amount. */
   withdrawals: Partial<Record<WithdrawOutcome, number>>;
+  /** shade_pool keeper outcome this tick (pool-wide, no user data), when a keeper runs. */
+  keeper?: string;
 }
 
 interface Opened {
@@ -450,7 +454,17 @@ export async function tick(d: Deps): Promise<TickSummary> {
   for (const o of opened.values()) {
     try {
       await evaluate(o);
-    } catch {
+    } catch (e) {
+      if (e instanceof BalanceUnreadableError) {
+        // Nothing to evaluate until the balance is readable. Say why once per eval interval, not
+        // every tick, and never ask the model about a balance it would see as empty.
+        const base = d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000;
+        if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) continue;
+        addReceipt(o, { ...base_(o, 0), status: "error", note: e.message });
+        o.state.lastEvalAt = now;
+        o.dirty = true;
+        continue;
+      }
       const value = await safeValue(o);
       addReceipt(o, { ...base_(o, value), status: "error", note: "Evaluation failed; holding." });
       o.state.lastEvalAt = now;
@@ -764,10 +778,12 @@ export async function tick(d: Deps): Promise<TickSummary> {
       // market down: the dashboard keeps the last snapshot
     }
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
-    // Solana: publish the delegate key for this account's vault, signed by the identity key, so the
-    // browser can check it against the attested report before the owner names it on chain.
+    // Solana: publish the delegate key for this account's vault (and, for a shade_pool ledger, the
+    // x25519 key the owner names beside it), signed by the identity key, so the browser can check
+    // both against the attested report before the owner names them on chain.
     if (d.chain === "solana") {
-      out.agentSolanaDelegates.push(signAgentSolanaDelegateStatement(d.keys.identitySecret, accountId, d.keys.solanaDelegateFor(accountId).publicKey));
+      const ledgerKey = Buffer.from(d.keys.solanaLedgerX25519For(accountId).publicKey).toString("hex");
+      out.agentSolanaDelegates.push(signAgentSolanaDelegateStatement(d.keys.identitySecret, accountId, d.keys.solanaDelegateFor(accountId).publicKey, ledgerKey));
     }
     // Testnet mode: publish the full-access key the agent holds on the user's trading account
     // (the implicit account of that key), so the browser can check it against the attested
@@ -824,6 +840,8 @@ export async function tick(d: Deps): Promise<TickSummary> {
     const statusSet = new Set(out.strategyStatus.map((s) => s.id));
     out.strategyStatus = [...prev.strategyStatus.filter((s) => !statusSet.has(s.id)), ...out.strategyStatus];
   }
+  // The pool keeper runs after this tick's trades, so an epoch they joined can settle on time.
+  if (d.keeper) summary.keeper = await d.keeper.tick().catch(() => "failed");
   try {
     await d.app.postResults(out);
   } catch (e) {
@@ -840,7 +858,8 @@ export async function tick(d: Deps): Promise<TickSummary> {
       (summary.skipped ? `, ${summary.skipped} skipped (nothing moved)` : "") +
       (summary.staleState ? `, ${summary.staleState} stale checkpoints repaired` : "") +
       activationLog(summary.activation) +
-      withdrawalLog(summary.withdrawals),
+      withdrawalLog(summary.withdrawals) +
+      (summary.keeper ? `, pool keeper: ${summary.keeper}` : ""),
   );
   return summary;
 }

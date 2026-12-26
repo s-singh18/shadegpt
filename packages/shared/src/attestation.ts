@@ -281,16 +281,26 @@ export const AgentSolanaDelegateStatement = z.object({
   accountId: z.string(),
   /** base58 address of the delegate's ed25519 key. */
   delegate: z.string(),
+  /**
+   * The enclave's x25519 key for this account's shade_pool ledger (hex), which the owner names as
+   * `delegate_x25519` so the agent can read the ledger's balance and seal orders. Optional: a
+   * statement without it is the v1 form, signed over the delegate alone.
+   */
+  ledgerX25519: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   signature: z.string(),
 });
 export type AgentSolanaDelegateStatement = z.infer<typeof AgentSolanaDelegateStatement>;
 
-export function agentSolanaDelegateMessage(accountId: string, delegate: string): Uint8Array {
-  return utf8ToBytes(`shade-agent-solana-delegate:v1:${accountId}:${delegate}`);
+export function agentSolanaDelegateMessage(accountId: string, delegate: string, ledgerX25519?: string): Uint8Array {
+  return utf8ToBytes(ledgerX25519 ? `shade-agent-solana-delegate:v2:${accountId}:${delegate}:${ledgerX25519}` : `shade-agent-solana-delegate:v1:${accountId}:${delegate}`);
 }
 
-export function signAgentSolanaDelegateStatement(identitySecret: Uint8Array, accountId: string, delegate: string): AgentSolanaDelegateStatement {
-  return { accountId, delegate, signature: toB64(ed25519.sign(agentSolanaDelegateMessage(accountId, delegate), identitySecret)) };
+export function signAgentSolanaDelegateStatement(identitySecret: Uint8Array, accountId: string, delegate: string, ledgerX25519?: string): AgentSolanaDelegateStatement {
+  const signature = toB64(ed25519.sign(agentSolanaDelegateMessage(accountId, delegate, ledgerX25519), identitySecret));
+  return ledgerX25519 ? { accountId, delegate, ledgerX25519, signature } : { accountId, delegate, signature };
 }
 
 /** The owner must be the one expected, the delegate a 32-byte key, and the identity key the signer. */
@@ -298,7 +308,7 @@ export function verifyAgentSolanaDelegateStatement(stmt: AgentSolanaDelegateStat
   if (stmt.accountId !== accountId) return false;
   try {
     if (base58.decode(stmt.delegate).length !== 32) return false;
-    return ed25519.verify(fromB64(stmt.signature), agentSolanaDelegateMessage(stmt.accountId, stmt.delegate), fromB64(identityPubB64));
+    return ed25519.verify(fromB64(stmt.signature), agentSolanaDelegateMessage(stmt.accountId, stmt.delegate, stmt.ledgerX25519), fromB64(identityPubB64));
   } catch {
     return false;
   }

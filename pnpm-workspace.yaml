@@ -8,3 +8,11 @@ allowBuilds:
   unrs-resolver: false
   esbuild: true
   secp256k1: false
+  bufferutil: false
+  protobufjs: false
+  utf-8-validate: false
+
+# jito-ts (pulled in by @pythnetwork/pyth-solana-receiver) ships web3.js 1.77, which crashes on
+# rpc-websockets. Same fix as solana/pool/package.json.
+overrides:
+  "jito-ts>@solana/web3.js": "1.99.0"

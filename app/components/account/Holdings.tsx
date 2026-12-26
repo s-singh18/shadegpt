@@ -1,15 +1,18 @@
 "use client";
-// Your holdings, decrypted in this browser from the agent's sealed snapshot. Shared by all your
-// agents: they all trade from this one balance.
-import { ASSETS, ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
-import { SOLANA_ASSET_LIST } from "@/lib/client/solana";
-import type { useSnapshot } from "@/lib/client/hooks";
-import { Pill, ago, fmtUnits, usd } from "../ui";
+// Your holdings. Live: the connected wallet's own balances, read from the chain. Mock: the agent's
+// sample snapshot. The trading account (private balance, or the vault where the pool isn't
+// deployed) and the agent's access to it have their own sections in the drawer.
+import { ASSET_INFO, type Asset, allocationPct, drawdownPct } from "@shade/shared";
+import { SHADE_POOL } from "@/lib/client/shadePool";
+import { shownAssets } from "@/lib/client/solana";
+import { type useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
+import { useApp } from "../Providers";
+import { ErrorNote, Pill, ago, fmtUnits, usd } from "../ui";
 
 export const MASK = "****";
 
 type SnapshotData = ReturnType<typeof useSnapshot>["data"];
-type Snapshot = NonNullable<NonNullable<SnapshotData>["snapshot"]>;
+export type Snapshot = NonNullable<NonNullable<SnapshotData>["snapshot"]>;
 
 export function balanceSourceLabel(s: Snapshot["balanceSource"]): string {
   switch (s) {
@@ -19,6 +22,8 @@ export function balanceSourceLabel(s: Snapshot["balanceSource"]): string {
       return "mock ledger";
     case "vault-public":
       return "vault balance (public)";
+    case "ledger-private":
+      return "private balance (shade_pool)";
     case "testnet-public":
       return "testnet balance (public)";
     case "intents-public":
@@ -65,17 +70,52 @@ export function HoldingRow({ asset, amount, price, pct, hidden }: { asset: Asset
   );
 }
 
+const WAITING = <p className="text-sm text-dim">Waiting for the agent&apos;s first sealed snapshot. It arrives after you activate an agent.</p>;
+
+/**
+ * The connected wallet's own balances, read from the chain. Prices come from the agent's last
+ * snapshot when there is one; otherwise they show "—". Shares of the account are the vault's, so
+ * they don't apply here.
+ */
+function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot["prices"] }) {
+  const { data, error } = useWalletHoldings();
+  const { data: vault } = useVault();
+  if (!data) return error ? <ErrorNote error={`Couldn't read your wallet: ${error}`} /> : <p className="text-sm text-dim">Reading your wallet…</p>;
+  const noVault = !!vault && !vault.state;
+  return (
+    <div data-testid="wallet-holdings">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
+        <Pill tone="warn">wallet balance (on chain)</Pill>
+      </div>
+      <ul className="mt-3 divide-y divide-line">
+        {shownAssets(data.amounts).map((a) => (
+          <HoldingRow key={a} asset={a} amount={data.amounts[a]} price={prices?.[a] ?? null} pct={null} hidden={hidden} />
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-faint">
+        {SHADE_POOL
+          ? "Your agents trade your private balance below, not this wallet balance. Shield to fund it."
+          : noVault
+            ? "No vault yet: create one below and fund it; your agents trade from it."
+            : "Your agents trade from the vault below, not from this balance."}
+        {prices && " Prices from the agent's last snapshot."}
+      </p>
+    </div>
+  );
+}
+
 export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean }) {
+  const { deposits } = useApp();
   const s = data?.snapshot;
-  if (!s) return <p className="text-sm text-dim">Waiting for the agent&apos;s first sealed snapshot. It arrives after you activate an agent.</p>;
+  if (deposits === "live") return <WalletHoldings hidden={hidden} prices={s?.prices} />;
+  if (!s) return WAITING;
   const alloc = allocationPct(s.balances, s.prices);
-  const held = ASSETS.filter((a) => s.balances[a] > 0);
-  // Every asset this cluster has a mint for, plus anything held that it doesn't (a mock ledger).
-  const shown = ASSETS.filter((a) => SOLANA_ASSET_LIST.includes(a) || s.balances[a] > 0);
+  const shown = shownAssets(s.balances);
   return (
     <div data-testid="balance-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-pixel text-[10px] uppercase fire-text">Holdings ({held.length})</span>
+        <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
         <Pill tone={s.balanceSource === "confidential" ? "good" : "warn"}>{balanceSourceLabel(s.balanceSource)}</Pill>
       </div>
       <ul className="mt-3 divide-y divide-line">

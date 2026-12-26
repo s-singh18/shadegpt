@@ -4,10 +4,10 @@ import { useApp } from "./Providers";
 import { Button, ErrorNote } from "./ui";
 
 const STEPS = [
-  ["Fund a confidential balance", "Deposit USDC, NEAR, ETH or SOL into NEAR Intents. Amounts and history stay off public explorers."],
+  ["Fund your own vault", "Deposit SOL or USDC into a vault only your wallet can withdraw from. The agent can swap within on-chain caps, nothing more."],
   ["Write a thesis, set hard levers", "Plain-English strategy plus limits: trade size, reserve floor, allocation caps, daily drawdown, slippage."],
   ["Seal it to the enclave", "Your browser verifies the TEE's attestation, then encrypts the strategy so only that exact code can read it."],
-  ["The agent trades in the dark", "A NEAR AI model proposes; deterministic guardrails decide. Trades settle through intent solvers, not a public mempool."],
+  ["The agent trades in the dark", "A private AI model proposes; deterministic guardrails decide. Your strategy never leaves the enclave unencrypted."],
 ] as const;
 
 export function Landing() {
@@ -15,17 +15,17 @@ export function Landing() {
   return (
     <div className="mx-auto max-w-4xl py-10">
       <p className="mb-6 font-pixel text-[10px] uppercase tracking-widest text-accent">
-        ▶ Insert coin · AI trading agent on NEAR<span aria-hidden className="blink ml-1">_</span>
+        ▶ Insert coin · AI trading agent on Solana<span aria-hidden className="blink ml-1">_</span>
       </p>
       <h1 className="font-pixel text-xl leading-[1.6] sm:text-3xl sm:leading-[1.5]">
         <span className="coin-text">ShadeGPT.AI</span>
         <span className="mt-4 block text-base leading-[1.8] sm:text-xl sm:leading-[1.7] fire-text">
-          Agentic Private Cross-Chain DeFi on NEAR
+          Agentic Private DeFi on Solana
         </span>
       </h1>
       <p className="mt-6 max-w-3xl text-lg text-dim">
-        ShadeGPT.AI runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and executes cross-chain
-        through NEAR Intents. Nobody can read your strategy or your balances, including us.
+        ShadeGPT.AI runs your thesis inside a Trusted Execution Environment, sizes every trade against limits enforced in code, and trades from a vault
+        only you can withdraw from. Nobody can read your strategy, including us.
       </p>
       <div className="mt-8 flex flex-wrap gap-3">
         {accountId ? (

@@ -79,6 +79,22 @@ SOLANA_CLUSTER=devnet SOLANA_RPC_URL=https://api.devnet.solana.com FUNDER_KEYPAI
 SOLANA_VAULT_PROGRAM_ID=6quxXmGYgUsDYEPPa9rAARPyFXb8bDgRL2ifiFaWuNDQ pnpm --filter agent exec tsx scripts/vault-smoke.ts
 ```
 
+## Phantom on devnet
+
+Run by hand on 2026-12-24 with a real Phantom wallet on devnet: wallet picker, sign-in, create
+vault, deposit, set delegate, an agent tick, withdraw and revoke all pass, each checked on chain.
+Signatures and findings: [../docs/phantom-devnet-smoke-results.md](../docs/phantom-devnet-smoke-results.md).
+
+Two things to know before repeating it:
+
+- **Create a strategy before setting the delegate.** The enclave publishes its delegate key only for
+  accounts that already have an opened strategy, so a fresh vault shows "Waiting for the agent's
+  delegate key" until one exists.
+- **A SOL-only vault can only ever HOLD**, so the simulated-swap leg stays untested. The mock model
+  buys only *with* USDC, and only an asset it holds none of. For a swap, fund the vault with devnet
+  USDC and no SOL, and pick a risk preset above `conservative`, whose $5 max-trade rejects the
+  mock's buy.
+
 ## Localnet against the app and agent
 
 ```sh

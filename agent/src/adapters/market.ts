@@ -42,10 +42,22 @@ export interface Quote extends QuoteSummary {
 }
 
 export interface Market {
-  balanceSource: "confidential" | "intents-public" | "testnet-public" | "vault-public" | "mock";
+  balanceSource: "confidential" | "intents-public" | "testnet-public" | "vault-public" | "ledger-private" | "mock";
   balances(accountId: string): Promise<Amounts>;
   prices(): Promise<Amounts>;
   quote(req: QuoteRequest): Promise<Quote>;
+}
+
+/**
+ * The account has a balance the agent is allowed to trade but can't read yet (shade_pool: the
+ * owner named this enclave's key, and the program re-seals the agent's copy only at the ledger's
+ * next MPC step). The loop holds with this message rather than treating the balance as zero.
+ */
+export class BalanceUnreadableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BalanceUnreadableError";
+  }
 }
 
 /** How long a dry quote counts as fresh for the guardrails. */

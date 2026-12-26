@@ -1,5 +1,5 @@
 "use client";
-// The alert stack, bottom-right. Reads lib/client/toast.ts.
+// The alert stack, bottom-left. Reads lib/client/toast.ts.
 //
 // Modal and Drawer are native <dialog>s opened with showModal(), which puts them in the browser's
 // top layer above any z-index, and makes everything outside them inert. So the stack is a manual
@@ -55,6 +55,9 @@ function Stack({ toasts }: { toasts: readonly Toast[] }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof el.showPopover !== "function") return;
+    // The dialog we're portaled into can leave the DOM in the same commit as a toast (sign-out
+    // closes the drawer and toasts). The dialog observer then re-targets body, remounting this.
+    if (!el.isConnected) return;
     const isOpen = el.matches(":popover-open");
     if (toasts.length === 0) {
       if (isOpen) el.hidePopover();
@@ -71,7 +74,7 @@ function Stack({ toasts }: { toasts: readonly Toast[] }) {
       popover="manual"
       role="region"
       aria-label="Notifications"
-      className="pointer-events-none fixed inset-auto bottom-4 right-4 m-0 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 overflow-visible border-0 bg-transparent p-0 text-text"
+      className="pointer-events-none fixed inset-auto bottom-4 left-4 m-0 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 overflow-visible border-0 bg-transparent p-0 text-text"
     >
       {/* Polite for progress and success; errors announce themselves with role=alert below. */}
       <ol aria-live="polite" className="flex flex-col gap-2">

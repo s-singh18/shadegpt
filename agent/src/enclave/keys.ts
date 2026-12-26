@@ -51,6 +51,17 @@ export interface EnclaveKeys {
    * on-chain caps: it is never an owner and never holds the user's funds itself.
    */
   solanaDelegateFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account x25519 key for the user's shade_pool ledger. The owner names its public key as the
+   * ledger's `delegate_x25519` (beside `solanaDelegateFor` as the delegate), so the circuits seal a
+   * copy of the balance to it and the delegate's orders are encrypted under it.
+   */
+  solanaLedgerX25519For(accountId: string): { secretKey: Uint8Array; publicKey: Uint8Array };
+  /**
+   * One Solana key for the shade_pool keeper (settle_epoch is permissionless). It holds only the
+   * SOL it needs for fees and computation rent, and has no authority over any user's funds.
+   */
+  solanaKeeper(): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -64,6 +75,7 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
   const identitySecret = derive(root, "identity-ed25519");
   const cache = new Map<string, { secretKey: Uint8Array; publicKey: string }>();
   const solanaCache = new Map<string, { secretKey: Uint8Array; publicKey: string }>();
+  const ledgerCache = new Map<string, { secretKey: Uint8Array; publicKey: Uint8Array }>();
   const cached = (label: string) => {
     let k = cache.get(label);
     if (!k) {
@@ -96,6 +108,25 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
         const secretKey = derive(root, `agent-solana-delegate-ed25519:${accountId}`);
         k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
         solanaCache.set(accountId, k);
+      }
+      return k;
+    },
+    solanaKeeper() {
+      let k = solanaCache.get("\u0000keeper");
+      if (!k) {
+        const secretKey = derive(root, "agent-solana-keeper-ed25519");
+        k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
+        solanaCache.set("\u0000keeper", k);
+      }
+      return k;
+    },
+    solanaLedgerX25519For(accountId) {
+      // Its own label namespace: an x25519 key must never double as a signing key.
+      let k = ledgerCache.get(accountId);
+      if (!k) {
+        const secretKey = derive(root, `agent-solana-ledger-x25519:${accountId}`);
+        k = { secretKey, publicKey: x25519.getPublicKey(secretKey) };
+        ledgerCache.set(accountId, k);
       }
       return k;
     },

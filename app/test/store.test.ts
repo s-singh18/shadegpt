@@ -41,6 +41,8 @@ import {
   agentWork,
   applyResults,
   forgetStrategyMemory,
+  clearApprovalHistory,
+  restartStrategy,
   pruneReceipts,
   saveStrategyMemory,
   decideApproval,
@@ -187,6 +189,36 @@ describe("store", () => {
     expect(agentWork().strategies[0]!.memoryEnvelope).toBeNull();
     // Forget pauses the agent so it can't rebuild what was just cleared; the user resumes it.
     expect(agentWork().strategies[0]!.status).toBe("paused");
+  });
+
+  it("clears finished approvals, keeps pending ones, and only for the caller's own agent", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    await tick(deps);
+    const [ap] = listApprovals(ACCOUNT);
+    expect(ap?.status).toBe("pending");
+    decideApproval(ACCOUNT, ap!.id, "reject", null);
+    await tick(deps); // the agent proposes again; the new one is pending
+    expect(listApprovals(ACCOUNT).map((a) => a.status).sort()).toEqual(["pending", "rejected"]);
+    expect(clearApprovalHistory("mallory.near", s.id)).toBe(0);
+    expect(clearApprovalHistory(ACCOUNT, s.id)).toBe(1);
+    expect(listApprovals(ACCOUNT).map((a) => a.status)).toEqual(["pending"]);
+  });
+
+  it("Restart wipes memory, approvals and receipts, pauses, and keeps the brief", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    await tick(deps);
+    expect(listApprovals(ACCOUNT)).toHaveLength(1);
+    expect(listReceipts(ACCOUNT).length).toBeGreaterThan(0);
+    expect(() => restartStrategy("mallory.near", s.id)).toThrow(HttpError);
+    restartStrategy(ACCOUNT, s.id);
+    expect(listApprovals(ACCOUNT)).toHaveLength(0);
+    expect(listReceipts(ACCOUNT)).toHaveLength(0);
+    const w = agentWork().strategies[0]!;
+    expect(w.status).toBe("paused");
+    expect(w.stateEnvelope).toBeNull();
+    expect(w.envelope).toEqual(s.envelope); // brief and levers untouched
   });
 
   it("Forget clears the enclave's checkpoint too, and beats the tick already in flight", () => {

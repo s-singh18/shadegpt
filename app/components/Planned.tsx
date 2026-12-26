@@ -14,6 +14,7 @@ export function Planned({
   body,
   privacy,
   ideas,
+  live,
 }: {
   kicker: string;
   title: string;
@@ -22,13 +23,18 @@ export function Planned({
   body: string;
   privacy: string;
   ideas: [string, string][];
+  /** A part of the page that is already live, shown first with its own labels. */
+  live?: React.ReactNode;
 }) {
   return (
     <>
       <PageTitle kicker={kicker} title={title}>
         {intro}
       </PageTitle>
-      <PreviewNote>{title} is not built yet. This page describes what&apos;s planned; nothing here trades or holds funds.</PreviewNote>
+      {live}
+      <PreviewNote>
+        {live ? `The rest of ${title} is not built yet. What follows describes what's planned; nothing in it trades or holds funds.` : <>{title} is not built yet. This page describes what&apos;s planned; nothing here trades or holds funds.</>}
+      </PreviewNote>
       <Card>
         <div className="flex flex-col items-center gap-4 py-6 text-center">
           <Chest rarity="epic" size={80} />

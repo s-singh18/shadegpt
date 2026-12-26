@@ -8,14 +8,14 @@ export default function StakePage() {
     <Planned
       kicker="▶ Earn"
       title="Stake"
-      intro="Stake NEAR through existing validators and liquid staking tokens, and let agents use staked positions in their strategies."
+      intro="Stake SOL through existing validators and liquid staking tokens, and let agents use staked positions in their strategies."
       heading="Staking without custody"
-      body="Staking goes through existing NEAR validators and liquid staking contracts. We hold nothing for you: your wallet or your agent trading account holds the staked token."
-      privacy="Staking is public on chain. Funding through Confidential Intents keeps it unlinked from your main wallet."
+      body="Staking goes through existing Solana validators and liquid staking programs. We hold nothing for you: your wallet or your vault holds the staked token."
+      privacy="Staking is public on chain, and so is the vault that holds it."
       ideas={[
         ["Liquid staking", "Hold a liquid staking token that earns validator rewards and can still be traded."],
-        ["Agent-ready", "Agents can stake idle NEAR as one step of a strategy, within your levers."],
-        ["Looping", "Later, with Lend: borrow against staked NEAR to stake more, for boosted yield and more risk."],
+        ["Agent-ready", "Agents can stake idle SOL as one step of a strategy, within your levers."],
+        ["Looping", "Later, with Lend: borrow against staked SOL to stake more, for boosted yield and more risk."],
       ]}
     />
   );

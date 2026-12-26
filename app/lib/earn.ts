@@ -63,8 +63,8 @@ export const MARKETS: LendingMarket[] = [
     status: "preview",
   },
   {
-    asset: "NEAR",
-    label: "NEAR",
+    asset: "SOL",
+    label: "Solana",
     totalSuppliedUsd: 2_800_000,
     totalBorrowedUsd: 1_300_000,
     maxLtv: 0.7,
@@ -85,13 +85,13 @@ export interface LoanPair {
   debt: Asset;
 }
 export const LOANS: LoanPair[] = [
-  { collateral: "NEAR", debt: "USDC" },
-  { collateral: "USDC", debt: "NEAR" },
+  { collateral: "SOL", debt: "USDC" },
+  { collateral: "USDC", debt: "SOL" },
 ];
 
 export interface LoopListing {
   id: string;
-  /** Collateral symbol; may be an asset that isn't in the V1 universe yet (e.g. liquid-staked NEAR). */
+  /** Collateral symbol; may be an asset that isn't in the V1 universe yet (e.g. liquid-staked SOL). */
   collateral: string;
   debt: Asset;
   note: string;
@@ -105,9 +105,9 @@ export interface LoopListing {
 
 export const LOOPS: LoopListing[] = [
   {
-    id: "stnear-near",
-    collateral: "stNEAR",
-    debt: "NEAR",
+    id: "jitosol-sol",
+    collateral: "jitoSOL",
+    debt: "SOL",
     note: "Staking loop · correlated pair",
     collateralNativeApy: 0.07,
     collateralSupplyApy: 0,
@@ -115,13 +115,13 @@ export const LOOPS: LoopListing[] = [
     status: "planned",
   },
   {
-    id: "near-usdc",
-    collateral: "NEAR",
+    id: "sol-usdc",
+    collateral: "SOL",
     debt: "USDC",
-    note: "Leveraged long NEAR · price exposure",
+    note: "Leveraged long SOL · price exposure",
     collateralNativeApy: 0,
-    collateralSupplyApy: marketSupplyApy(marketBySymbol("NEAR")),
-    maxLtv: marketBySymbol("NEAR").maxLtv,
+    collateralSupplyApy: marketSupplyApy(marketBySymbol("SOL")),
+    maxLtv: marketBySymbol("SOL").maxLtv,
     status: "planned",
   },
 ];
@@ -156,12 +156,12 @@ export const BOOSTED: BoostedListing[] = [
     status: "planned",
   },
   {
-    id: "near-rotator",
-    name: "NEAR Stake + Lend",
-    asset: "NEAR",
+    id: "sol-rotator",
+    name: "SOL Stake + Lend",
+    asset: "SOL",
     side: "earn",
     agentId: "yield-rotator",
-    baseApy: marketSupplyApy(marketBySymbol("NEAR")),
+    baseApy: marketSupplyApy(marketBySymbol("SOL")),
     boost: "3x Shade points",
     status: "planned",
   },
@@ -177,8 +177,8 @@ export const BOOSTED: BoostedListing[] = [
   },
 ];
 
-/** Assets that join once pools take cross-chain deposits. */
-export const UPCOMING_ASSETS: Asset[] = ["ETH", "SOL"];
+/** Assets that join once pools take bridged deposits. */
+export const UPCOMING_ASSETS: Asset[] = ["ETH"];
 
 export function poolTotals(markets: LendingMarket[] = MARKETS) {
   const supplied = markets.reduce((s, m) => s + m.totalSuppliedUsd, 0);

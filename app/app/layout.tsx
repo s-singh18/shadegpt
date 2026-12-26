@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { JetBrains_Mono, Press_Start_2P, Space_Grotesk } from "next/font/google";
 import { AccountDrawerProvider } from "@/components/account/AccountDrawer";
+import { AgentChatDock, AgentChatFloating } from "@/components/chat/AgentChat";
+import { AgentChatProvider } from "@/components/chat/AgentChatProvider";
 import { Header } from "@/components/Header";
 import { Providers } from "@/components/Providers";
 import { Sidebar, SidebarProvider } from "@/components/Sidebar";
@@ -30,16 +33,28 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Providers>
           <AccountDrawerProvider>
             <SidebarProvider>
-              {/* Sidebar left (collapsible rail on desktop, drawer on mobile); header and page to its right. */}
-              <div className="flex min-h-dvh">
-                <Sidebar />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <Header />
-                  <main id="main" className="mx-auto w-full max-w-7xl px-4 pb-24 pt-6 sm:px-6">
-                    {children}
-                  </main>
+              <AgentChatProvider>
+                {/* Sidebar left (collapsible rail on desktop, drawer on mobile); header and page to its right,
+                    and Agent chat's column right of the page when it is docked. */}
+                <div className="flex min-h-dvh">
+                  <Sidebar />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <Header />
+                    <div className="flex min-w-0 flex-1">
+                      <main id="main" className="mx-auto w-full min-w-0 max-w-7xl px-4 pb-24 pt-6 sm:px-6">
+                        {children}
+                      </main>
+                      {/* Suspense: the chat reads the pathname, which only exists at request time. */}
+                      <Suspense fallback={null}>
+                        <AgentChatDock />
+                      </Suspense>
+                    </div>
+                  </div>
                 </div>
-              </div>
+                <Suspense fallback={null}>
+                  <AgentChatFloating />
+                </Suspense>
+              </AgentChatProvider>
             </SidebarProvider>
           </AccountDrawerProvider>
         </Providers>

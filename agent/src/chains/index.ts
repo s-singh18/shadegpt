@@ -7,5 +7,5 @@ import type { ChainBackend } from "./types";
 export type { ChainBackend } from "./types";
 
 export function createChainBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend {
-  return cfg.chain === "solana" ? solanaBackend(cfg) : nearBackend(cfg, keys);
+  return cfg.chain === "solana" ? solanaBackend(cfg, keys) : nearBackend(cfg, keys);
 }

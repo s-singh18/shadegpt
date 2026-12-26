@@ -7,7 +7,7 @@ import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { useAction } from "@/lib/client/action";
 import { pollKeys, useVault, useWalletHoldings } from "@/lib/client/hooks";
-import { SOLANA_ASSET_LIST, SOLANA_CLUSTER, SPL, VAULT_PROGRAM_ID, explorerUrl, sendInstructions, toBase } from "@/lib/client/solana";
+import { SOLANA_ASSET_LIST, SOLANA_CLUSTER, SPL, VAULT_PROGRAM_ID, explorerUrl, sendInstructions, shownAssets, toBase } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, Loading, Mono, fmtUnits } from "../ui";
@@ -85,7 +85,7 @@ export function VaultCard({ hidden }: { hidden: boolean }) {
   return (
     <div className="space-y-4 text-sm" data-testid="vault-card">
       <ul className="divide-y divide-line rounded-sm border border-line">
-        {SOLANA_ASSET_LIST.map((a) => (
+        {shownAssets(v.amounts).map((a) => (
           <li key={a} className="flex items-center justify-between px-3 py-2">
             <span>{a}</span>
             <span className="font-mono tabular-nums" data-testid={`vault-${a}`}>

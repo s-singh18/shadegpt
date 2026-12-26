@@ -1,0 +1,33 @@
+[package]
+name = "shade_pool"
+version = "0.1.0"
+description = "Confidential swaps against our own pool, on Arcium"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "shade_pool"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build", "arcium-anchor/idl-build"]
+anchor-debug = []
+custom-heap = []
+custom-panic = []
+# Circuits uploaded on chain instead of fetched from a release (free on localnet). Never for a real cluster.
+localnet = []
+
+[dependencies]
+anchor-lang = { version = "1.2.2", default-features = false, features = ["init-if-needed", "solana-v4"] }
+anchor-spl = { version = "1.2.2", default-features = false, features = ["token", "token_2022", "solana-v4"] }
+arcium-client = { default-features = false, version = "=0.20.0-rc.4" }
+arcium-macros = "=0.20.0-rc.4"
+arcium-anchor = "=0.20.0-rc.4"
+sha3 = { version = "0.10", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

@@ -18,6 +18,8 @@ export interface ChainBackend {
   hasAccessKey: ((accountId: string, publicKey: string) => Promise<boolean>) | null;
   /** NEAR testnet only: contracts needing a scoped agent key. */
   testnetReceivers: string[] | null;
+  /** shade_pool's epoch keeper (MARKET=shadepool with POOL_KEEPER=1), run once per tick. */
+  keeper?: { tick(): Promise<string> } | null;
   /** One line for the boot log. */
   describe: string;
 }

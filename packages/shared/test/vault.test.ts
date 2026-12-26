@@ -188,4 +188,15 @@ describe("AgentSolanaDelegateStatement", () => {
     expect(verifyAgentSolanaDelegateStatement({ ...s, delegate: A }, identityPub, OWNER)).toBe(false);
     expect(verifyAgentSolanaDelegateStatement(signAgentSolanaDelegateStatement(identity, OWNER, "short"), identityPub, OWNER)).toBe(false);
   });
+
+  it("binds the shade_pool ledger key into the signature (v2)", () => {
+    const ledger = "ab".repeat(32);
+    const s = signAgentSolanaDelegateStatement(identity, OWNER, delegate, ledger);
+    expect(s.ledgerX25519).toBe(ledger);
+    expect(verifyAgentSolanaDelegateStatement(s, identityPub, OWNER)).toBe(true);
+    // A server swapping in a ledger key of its own, or dropping it, breaks the signature.
+    expect(verifyAgentSolanaDelegateStatement({ ...s, ledgerX25519: "cd".repeat(32) }, identityPub, OWNER)).toBe(false);
+    const { ledgerX25519: _dropped, ...v1 } = s;
+    expect(verifyAgentSolanaDelegateStatement(v1, identityPub, OWNER)).toBe(false);
+  });
 });

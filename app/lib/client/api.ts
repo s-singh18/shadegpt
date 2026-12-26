@@ -49,6 +49,10 @@ export const api = {
   saveStrategyMemory: (id: string, envelope: SealedEnvelope) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "PUT", body: JSON.stringify({ envelope }) }),
   /** Forget: drops the long-term digest AND the enclave's short-term checkpoint. */
   forgetStrategyMemory: (id: string) => call<{ ok: true }>(`/api/strategies/${id}/memory`, { method: "DELETE" }),
+  /** Restart: Forget, plus every approval and server-side receipt for this agent. Brief and levers stay. */
+  restartStrategy: (id: string) => call<{ ok: true }>(`/api/strategies/${id}/restart`, { method: "POST" }),
+  /** Clears the agent's finished approvals. Proposals still awaiting you stay. */
+  clearApprovalHistory: (id: string) => call<{ ok: true; cleared: number }>(`/api/strategies/${id}/approvals`, { method: "DELETE" }),
   receipts: () => call<{ receipts: { id: string; strategyId: string; envelope: SealedEnvelope; attestationHash: string; createdAt: number }[] }>("/api/receipts"),
   snapshot: () => call<{ snapshot: { envelope: SealedEnvelope; updatedAt: number } | null }>("/api/snapshot"),
   approvals: () =>

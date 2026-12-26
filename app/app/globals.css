@@ -223,7 +223,7 @@ input[type="range"] {
   animation: tick-in 600ms ease-out both;
 }
 
-/* Alerts (Toaster): rise in from the bottom-right. */
+/* Alerts (Toaster): rise in from the bottom-left. */
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }
   to { opacity: 1; transform: none; }

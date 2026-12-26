@@ -21,7 +21,7 @@ export const TradeProposal = z.object({
 export type TradeProposal = z.infer<typeof TradeProposal>;
 
 export const QuoteSummary = z.object({
-  provider: z.enum(["1click", "mock", "rhea-testnet", "jupiter", "oracle"]),
+  provider: z.enum(["1click", "mock", "rhea-testnet", "jupiter", "oracle", "shade-pool"]),
   fromAsset: Asset,
   toAsset: Asset,
   /** Smallest units, as the solver quoted them. */
@@ -187,7 +187,7 @@ export const AccountSnapshot = z.object({
   prices: Amounts,
   valueUsd: z.number(),
   dayStartValueUsd: z.number().nullable(),
-  balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "vault-public", "mock"]),
+  balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "vault-public", "ledger-private", "mock"]),
   strategies: z.array(StrategyHealth),
 });
 export type AccountSnapshot = z.infer<typeof AccountSnapshot>;
