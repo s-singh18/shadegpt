@@ -17,6 +17,12 @@ export type PositionTab = "details" | "add" | "withdraw";
 
 const PCTS = [25, 50, 75, 100] as const;
 
+/** The withdraw share the user typed: above 0 and at most 100, to two decimals. Out of range is refused, never clamped. */
+function pctValue(text: string): number | null {
+  const n = text.trim() === "" ? NaN : Number(text);
+  return Number.isFinite(n) && n > 0 && n <= 100 ? n : null;
+}
+
 function SideSelect({ value, onChange, label }: { value: Side; onChange: (s: Side) => void; label: string }) {
   return (
     <select
@@ -78,7 +84,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
   const [side, setSide] = useState<Side>("USDC");
   const [text, setText] = useState("");
   const [outSide, setOutSide] = useState<Side>("USDC");
-  const [pct, setPct] = useState<number>(50);
+  const [pctText, setPctText] = useState("50");
   const [unlocking, setUnlocking] = useState(false);
 
   if (!SHADE_POOL) return null;
@@ -279,20 +285,37 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
   }
 
   // withdraw
-  const burn = shares !== null ? (shares * BigInt(pct)) / 100n : 0n;
+  const pctN = pctValue(pctText);
+  const bps = pctN === null ? 0n : BigInt(Math.round(pctN * 100));
+  const burn = shares !== null ? (shares * bps) / 10000n : 0n;
+  const pctLabel = pctN === null ? "" : `${Number(pctN.toFixed(2))}%`;
   const q = burn > 0n ? quote({ add: false, isBase: outSide === "SOL", amount: burn }) : null;
   return (
     <div className="space-y-3 text-sm">
       <p className="text-xs text-faint">Withdraw from the pool back to your private balance, as SOL (at the pool&apos;s ask) or USDC.</p>
-      <div className="rounded-md border border-line-bright bg-panel-2/60 p-3">
+      <div className="rounded-md border border-line-bright bg-panel-2/60 p-3 focus-within:border-accent/60">
         <p className="text-xs text-faint">Withdraw</p>
-        <p className="mt-1 font-mono text-2xl">{pct}%</p>
+        <div className="mt-1 flex items-baseline gap-1 font-mono text-2xl">
+          <input
+            aria-label="Withdraw percentage"
+            inputMode="decimal"
+            placeholder="0"
+            className="w-full min-w-0 bg-transparent placeholder:text-faint focus:outline-none"
+            value={pctText}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              if (/^\d{0,4}(\.\d{0,2})?$/.test(e.target.value)) setPctText(e.target.value);
+            }}
+          />
+          <span aria-hidden="true">%</span>
+        </div>
         <p className="font-mono text-xs text-faint">
           {shares !== null ? `${fmtUnits(Number(burn) / 1e6)}M of ${fmtUnits(Number(shares) / 1e6)}M shares` : "—"}
-          {mine && ` · ${usd((mine.usd * pct) / 100)}`}
+          {mine && pctN !== null && ` · ${usd((mine.usd * pctN) / 100)}`}
         </p>
       </div>
-      <PctChips label="Share of your position to withdraw" value={pct} onPick={setPct} />
+      <PctChips label="Share of your position to withdraw" value={pctN} onPick={(p) => setPctText(String(p))} />
+      {pctText !== "" && pctN === null && <p className="text-xs text-warn">Enter a share from 0.01% to 100%.</p>}
       <div className="space-y-1.5 rounded-md border border-line bg-panel-2/40 p-3">
         <div className="flex items-center justify-between">
           <p className="text-xs font-semibold text-dim">You receive</p>
@@ -313,7 +336,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
           void send(
             "remove",
             { add: false, isBase: outSide === "SOL", amount: burn },
-            `Withdrew ${pct}% of your pool position to your private balance`,
+            `Withdrew ${pctLabel} of your pool position to your private balance`,
             "Sealing your order for the Arcium cluster…",
           )
         }
