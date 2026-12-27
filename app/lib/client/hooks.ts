@@ -34,6 +34,7 @@ const EMPTY_STATE: PollState<never> = { data: null, error: null };
  */
 export const pollKeys = {
   walletHoldings: (accountId: string) => `wallet-holdings:${accountId}`,
+  addressHoldings: (address: string) => `address-holdings:${address}`,
   vault: (accountId: string) => `vault:${accountId}`,
   strategies: (accountId: string) => `strategies:${accountId}`,
   snapshot: (accountId: string) => `snapshot:${accountId}`,
@@ -68,6 +69,12 @@ export function useWalletHoldings() {
   const { accountId } = useApp();
   const load = useCallback(() => readWalletHoldings(accountId!), [accountId]);
   return usePolling(accountId ? pollKeys.walletHoldings(accountId) : null, accountId ? load : null, 15_000);
+}
+
+/** What any one address holds on chain (an agent's own wallet, say). A null address polls nothing. */
+export function useAddressHoldings(address: string | null) {
+  const load = useCallback(() => readWalletHoldings(address!), [address]);
+  return usePolling(address ? pollKeys.addressHoldings(address) : null, address ? load : null, 15_000);
 }
 
 /**

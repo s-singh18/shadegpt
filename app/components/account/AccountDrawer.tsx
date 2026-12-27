@@ -21,8 +21,9 @@ import { DayChange, Holdings, MASK, type Snapshot } from "./Holdings";
 import { MoveToPrivate } from "./MoveToPrivate";
 import { VaultCard } from "./VaultCard";
 import { VaultDelegateCard } from "./VaultDelegateCard";
+import { AgentWalletsBody, agentWalletsOf } from "./AgentWallets";
 
-type Section = "trading" | "access";
+type Section = "trading" | "access" | "agents";
 
 interface AccountDrawerState {
   /** Open the sidebar, optionally scrolled to a section. */
@@ -118,6 +119,17 @@ function AccountSection({ id, title, open, aside, children }: { id: Section; tit
       </summary>
       <div className="border-t border-dashed border-line px-4 py-4">{children}</div>
     </details>
+  );
+}
+
+/** The agents' own trading wallets (Leverage Trader, LP): their on-chain balances. Absent until an agent has reported one. */
+function AgentWalletsSection({ data, hidden, open }: { data: ReturnType<typeof useSnapshot>["data"]; hidden: boolean; open: boolean }) {
+  const wallets = agentWalletsOf(data?.snapshot);
+  if (wallets.length === 0) return null;
+  return (
+    <AccountSection id="agents" title="Agent trading wallets" open={open} aside={<span className="text-xs text-faint">{wallets.length}</span>}>
+      <AgentWalletsBody wallets={wallets} hidden={hidden} />
+    </AccountSection>
   );
 }
 
@@ -336,6 +348,7 @@ function AccountDrawer({
                 <AccountSection id="access" title="Agent access" open={section === "access"}>
                   <PrivateAgentAccess />
                 </AccountSection>
+                <AgentWalletsSection data={data} hidden={hidden} open={section === "agents"} />
               </>
             ) : (
               <>
@@ -345,6 +358,7 @@ function AccountDrawer({
                 <AccountSection id="access" title="Agent access" open={section === "access"}>
                   <VaultDelegateCard />
                 </AccountSection>
+                <AgentWalletsSection data={data} hidden={hidden} open={section === "agents"} />
               </>
             )}
           </>
