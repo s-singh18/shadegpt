@@ -17,6 +17,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Candle, MockCandles } from "../src/adapters/candles";
 import { MockPerpVenue, type PerpPositionState } from "../src/adapters/perpVenue";
+import { MockUsdOracle } from "../src/adapters/usdOracle";
 import { PERP_STAND_DOWN_AFTER_BLOCKED, type PerpEvalState, type PerpReceiptFields, evaluatePerp } from "../src/perp/evaluate";
 import { type PerpPolicyInput, perpEquityUsd, perpOpenRequest, perpWithQuote, proposePerpAction, readPerpSignal } from "../src/perp/policy";
 import { type PerpHeldPosition, PerpState, freshPerpState } from "../src/perp/state";
@@ -348,6 +349,8 @@ describe("proposePerpAction", () => {
                     equityUsd,
                     startEquityUsd: equityUsd,
                     signalAgeMs: plan.reading.ageMs,
+                    markPrice: price,
+                    oraclePrice: price,
                   });
                   expect({ usdc, a, mu, leverage, localWallet, maxPositionUsd, violations: g.violations }).toEqual({ usdc, a, mu, leverage, localWallet, maxPositionUsd, violations: [] });
                   expect(perpStopDistancePct(action.entryPrice!, action.side!, action.stopPrice)).toBeCloseTo(plan.stopPct!, 9);
@@ -367,6 +370,8 @@ let candles: MockCandles;
 let state: PerpEvalState;
 let receipts: PerpReceiptFields[];
 let standDowns: { reason: string; status: string; note: string }[];
+/** Pyth's SOL as a multiple of the venue's mark; null for no fresh Pyth price. */
+let pythSkew: number | null;
 
 const signer = { secretKey: new Uint8Array(64), publicKey: OWNER };
 const st = () => state.perp!;
@@ -387,7 +392,7 @@ async function run(over: { config?: Partial<PerpConfig>; intervalMs?: number; lo
       addReceipt: (r) => void receipts.push(r),
       standDown: (reason, status, note) => void standDowns.push({ reason, status, note }),
     },
-    { venue, candles, localWallet: over.localWallet ?? true },
+    { venue, candles, localWallet: over.localWallet ?? true, oracle: new MockUsdOracle(async () => (pythSkew === null ? {} : { SOL: (await venue.market("SOL-PERP")).price * pythSkew })) },
   );
   // The sealed state, each receipt's perp part and the dashboard summary must parse where they are opened.
   PerpState.parse(state.perp);
@@ -409,9 +414,45 @@ beforeEach(() => {
   state = { lastEvalAt: null, consecutiveFailed: 0, consecutiveBlocked: 0 };
   receipts = [];
   standDowns = [];
+  pythSkew = 1;
 });
 
 describe("evaluatePerp on the mock venue", () => {
+  it("no open while Pyth has no fresh price or disagrees with the mark: holds once, never stands down", async () => {
+    pythSkew = null;
+    const [r] = await run();
+    expect(r).toMatchObject({ status: "hold", perp: { action: "HOLD" } });
+    expect(r!.perpViolations).toBeUndefined();
+    expect(r!.note).toMatch(/^Pyth has no fresh SOL price to check the venue's price against\. Holding: no new position until the prices agree\.$/);
+    for (let k = 0; k < PERP_STAND_DOWN_AFTER_BLOCKED + 2; k++) {
+      clock += 60_000;
+      expect(await run()).toEqual([]); // said once
+    }
+    // Pyth 2% under the venue: the mark and the quoted entry are both refused, said once again.
+    pythSkew = 0.98;
+    clock += 60_000;
+    const [off] = await run();
+    expect(off!.note).toMatch(/mark price is 2\.04% from Pyth's .* quoted entry price is 2\.05% from Pyth's/);
+    expect(standDowns).toEqual([]);
+    expect(state.consecutiveBlocked).toBe(0);
+    expect(await onVenue()).toEqual([]);
+    // Back within 1%: it opens.
+    pythSkew = 1.005;
+    clock += 60_000;
+    expect((await run())[0]!.perp).toMatchObject({ action: "OPEN", side: "long" });
+  });
+
+  it("a position still closes when Pyth has no fresh price", async () => {
+    await run();
+    expect(await onVenue()).toHaveLength(1);
+    pythSkew = null;
+    clock = D0 + DAY + H + 5 * 60_000;
+    candles.setCloses(DOWN, D0 + DAY);
+    const [closed] = await run();
+    expect(closed).toMatchObject({ status: "submitted", perp: { action: "CLOSE", side: "long" } });
+    expect(await onVenue()).toEqual([]);
+  });
+
   it("opens with its stop resting on the venue, holds quietly, and closes when the signal flips", async () => {
     const [opened] = await run();
     expect(opened).toMatchObject({ status: "submitted", intentHash: expect.stringMatching(/^mock-sig/), perp: { action: "OPEN", side: "long", signal: 1, engine: "rules" } });

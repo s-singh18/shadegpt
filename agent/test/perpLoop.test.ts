@@ -24,6 +24,7 @@ import { MockCandles } from "../src/adapters/candles";
 import { MockExecutor } from "../src/adapters/execution";
 import { MockMarket } from "../src/adapters/market";
 import { MockPerpVenue } from "../src/adapters/perpVenue";
+import { MockUsdOracle } from "../src/adapters/usdOracle";
 import { MockSignals } from "../src/adapters/signals";
 import { MockActivator } from "../src/adapters/tradingAccount";
 import { MockWithdrawer } from "../src/adapters/withdraw";
@@ -104,7 +105,7 @@ function deps(over: Partial<Deps> = {}): Deps {
     evalOverrideMs: 0,
     hasAccessKey: null,
     log: () => {},
-    perp: { venue, candles, localWallet: true },
+    perp: { venue, candles, localWallet: true, oracle: new MockUsdOracle(async () => ({ SOL: (await venue.market("SOL-PERP")).price })) },
     ...over,
   };
 }

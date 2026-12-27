@@ -31,6 +31,7 @@ import {
   PERP_MAX_STOP_PCT,
   type PerpAction,
   type PerpConfig,
+  PERP_MAX_ORACLE_DEVIATION_PCT,
   perpLiqDistancePct,
   perpLossAtStopUsd,
   perpMarket,
@@ -89,6 +90,7 @@ export const GuardrailRule = z.enum([
   "perp_loss_limit",
   "perp_stale_signal",
   "perp_fee_reserve",
+  "perp_oracle_divergence",
 ]);
 export type GuardrailRule = z.infer<typeof GuardrailRule>;
 
@@ -440,6 +442,16 @@ export interface PerpGuardrailContext {
   startEquityUsd: number | null;
   /** Age of the newest closed candle behind the signal, ms; null when there were no candles. */
   signalAgeMs: number | null;
+  /** The venue's mark price for the market, USD. */
+  markPrice: number;
+  /** Pyth's fresh price for the market's asset, USD; null when Pyth gave none (stale or unreachable). */
+  oraclePrice: number | null;
+}
+
+/** How far a venue price is from Pyth's, percent (positive above); null without both prices. */
+export function perpOracleDeviationPct(price: number | null, oraclePrice: number | null): number | null {
+  if (!(price !== null && price > 0) || !(oraclePrice !== null && oraclePrice > 0)) return null;
+  return (price / oraclePrice - 1) * 100;
 }
 
 export interface PerpGuardrailResult {
@@ -538,6 +550,18 @@ export function validatePerpAction(action: PerpAction, ctx: PerpGuardrailContext
   }
   if (ctx.signalAgeMs === null || ctx.signalAgeMs > PERP_MAX_SIGNAL_AGE_MS) {
     v.push({ rule: "perp_stale_signal", message: ctx.signalAgeMs === null ? "No candles: the signal could not be read." : `The newest candle is ${(ctx.signalAgeMs / 3_600_000).toFixed(1)} h old.` });
+  }
+  // Every number above is sized from the venue's price: refuse one Pyth can't vouch for.
+  if (ctx.oraclePrice === null || !(ctx.oraclePrice > 0)) {
+    v.push({ rule: "perp_oracle_divergence", message: "Pyth has no fresh SOL price to check the venue's price against." });
+  } else {
+    for (const [what, price] of [["mark", ctx.markPrice], ["quoted entry", ref]] as const) {
+      const dev = perpOracleDeviationPct(price, ctx.oraclePrice);
+      if (dev === null || !(Math.abs(dev) <= PERP_MAX_ORACLE_DEVIATION_PCT + EPS)) {
+        const how = dev === null ? "is missing" : `is ${dev.toFixed(2)}% from Pyth's ${ctx.oraclePrice.toFixed(3)}`;
+        v.push({ rule: "perp_oracle_divergence", message: `The venue's ${what} price ${how}, over the ${PERP_MAX_ORACLE_DEVIATION_PCT}% limit.` });
+      }
+    }
   }
   if (action.solLeftAfter < PERP_FEE_RESERVE_SOL - EPS) {
     v.push({ rule: "perp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${PERP_FEE_RESERVE_SOL} SOL kept for fees and rent.` });

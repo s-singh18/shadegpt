@@ -56,6 +56,8 @@ import {
 } from "@solana/kit";
 import { BinanceCandles, PERP_CANDLES_NEEDED } from "../src/adapters/candles";
 import { JupiterPerpsVenue } from "../src/adapters/jupiterPerps";
+import { rpcOwnedAccountReader } from "../src/adapters/priceSource";
+import { PythUsdOracle, type UsdOracle } from "../src/adapters/usdOracle";
 import { readConfig } from "../src/config";
 import { loadKeys } from "../src/enclave/keys";
 
@@ -97,7 +99,7 @@ async function main() {
     return { m, bal, positions };
   };
   const before = await show();
-  if (day0) return dayZero(venue, k, before, day0Config);
+  if (day0) return dayZero(venue, k, before, day0Config, new PythUsdOracle({ read: rpcOwnedAccountReader(cfg.solana.rpcUrl), hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey }));
   if (!sweep) return;
 
   for (const p of before.positions) {
@@ -133,7 +135,7 @@ async function main() {
   console.log("\nswept to", owner);
 }
 
-async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; publicKey: string }, now: Awaited<ReturnType<typeof readState>>, config: PerpConfig) {
+async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; publicKey: string }, now: Awaited<ReturnType<typeof readState>>, config: PerpConfig, oracle: UsdOracle) {
   if (now.positions.length) throw new Error("a position is already open: day 0 runs on an empty wallet");
   const t = Date.now();
   const candles = await new BinanceCandles().hourly(PERP_CANDLES_NEEDED, t);
@@ -161,10 +163,13 @@ async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; pub
     // Rent for the position and its stop (measured: 0.0070 SOL long, 0.0055 short, refunded on close) plus fees.
     borrowPctPerHour: quote.borrowPctPerHour, impactBps: quote.impactBps, solLeftAfter: now.bal.sol - 0.0075, reason: "day 0",
   };
+  const pyth = (await oracle.usd(["SOL"]).catch(() => ({}) as Awaited<ReturnType<UsdOracle["usd"]>>)).SOL?.price ?? null;
   const g = validatePerpAction(action, {
     config, paused: false, localWallet: true, now: t, opensToday: 0, pendingTx: false, equityUsd: equity, startEquityUsd: equity,
     signalAgeMs: candles.length ? t - (candles.at(-1)!.t + 3_600_000) : null,
+    markPrice: now.m.price, oraclePrice: pyth,
   });
+  console.log(`pyth: SOL ${pyth ?? "no fresh price"} against Jupiter's mark ${now.m.price}`);
   console.log(`quote: ${usd(quote.sizeUsd)} at ${quote.entryPrice}, collateral after fees ${usd(quote.collateralUsd)}, fees ${usd(quote.feesUsd)}, liquidation ${quote.liquidationPrice}, borrow ${quote.borrowPctPerHour}%/h`);
   if (!g.ok) throw new Error(`the limits refuse it: ${g.violations.map((v) => v.message).join(" ")}`);
 

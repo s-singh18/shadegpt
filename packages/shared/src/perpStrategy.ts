@@ -32,6 +32,14 @@ export const PERP_SIGMA_WINDOW_H = 168;
 /** The widest stop the limits accept, percent: twice it must stay inside a 2x position's ~50% liquidation distance. */
 export const PERP_MAX_STOP_PCT = 20;
 /**
+ * An open is refused when Jupiter's mark, or the entry it quotes, is further than this from Pyth's
+ * SOL/USD, or when Pyth has no fresh price: the stop, the liquidation buffer and the risk budget are
+ * all set from that price, so a moved or stale one must not size a position. Jupiter Perps marks
+ * at an oracle price, so the two normally agree to a few basis points. Never refuses a close or a
+ * stop (perp_oracle_divergence in guardrails.ts).
+ */
+export const PERP_MAX_ORACLE_DEVIATION_PCT = 1;
+/**
  * Jupiter's costs as measured on 2026-12-27 (docs/jupiter-perps-spike.md): 0.06% of size at open
  * and close, 1 bp of price impact at these sizes, and a 0.10% swap on a long's collateral each way
  * (USDC in, SOL held, USDC out). Used for sizing and previews; the venue's quote is what is checked.
@@ -48,6 +56,8 @@ export interface PerpMarket {
   mint: string;
   /** What a long holds as collateral (the asset); a short holds USDC. */
   longCollateral: "SOL";
+  /** The traded asset's key in PYTH_USD_FEEDS: the price the venue's mark is checked against. */
+  pythSymbol: "SOL";
   minCollateralUsd: number;
   maxLeverage: number;
 }
@@ -60,6 +70,7 @@ export const PERP_MARKETS: readonly PerpMarket[] = [
     name: "SOL-PERP (Jupiter)",
     mint: "So11111111111111111111111111111111111111112",
     longCollateral: "SOL",
+    pythSymbol: "SOL",
     minCollateralUsd: PERP_MIN_COLLATERAL_USD,
     maxLeverage: 250,
   },

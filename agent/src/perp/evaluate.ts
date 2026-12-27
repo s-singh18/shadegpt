@@ -12,6 +12,7 @@ import {
   type PerpReceipt,
   type ReceiptStatus,
   type Violation,
+  perpMarket,
   validatePerpAction,
 } from "@shade/shared";
 import { type Candle, type CandleSource, PERP_CANDLES_NEEDED } from "../adapters/candles";
@@ -26,6 +27,7 @@ import type {
   PerpTxStatus,
   PerpVenue,
 } from "../adapters/perpVenue";
+import type { UsdOracle } from "../adapters/usdOracle";
 import { utcDay } from "../state";
 import { perpBrief, perpEventBrief, usd } from "./brief";
 import {
@@ -46,6 +48,11 @@ export interface PerpDeps {
   candles: CandleSource;
   /** The position is on a local wallet (dev custody): the $100 collateral cap applies. */
   localWallet: boolean;
+  /**
+   * Pyth (or, with the mock venue, a price that follows it): an open is refused when the venue's
+   * mark or quoted entry strays from it, or when it has no fresh price (perp_oracle_divergence).
+   */
+  oracle: UsdOracle;
 }
 
 export interface PerpReceiptFields {
@@ -152,12 +159,14 @@ export async function evaluatePerp(c: PerpEvalContext, deps: PerpDeps): Promise<
     deps.candles.hourly(PERP_CANDLES_NEEDED, now).catch((): Candle[] => []),
     // BTC only when the strategy filters shorts on it. Unread, the filter opens no short.
     config.shortNeedsBtcDownH !== null ? deps.candles.hourly(PERP_CANDLES_NEEDED, now, "BTCUSDT").catch((): Candle[] => []) : Promise.resolve<Candle[]>([]),
+    // Unread, Pyth gives no price and the limits refuse any open; closes and stops go ahead.
+    oraclePrice(deps.oracle, config.market),
   ]).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))));
   if (reads instanceof Error) {
     if (refused(st.summary?.equityUsd ?? 0)) return true;
     throw reads;
   }
-  const [market, positions, balances, candles, btcCandles] = reads;
+  const [market, positions, balances, candles, btcCandles, pyth] = reads;
   const P = market.price;
   const equity = perpEquityUsd(balances, positions, P);
 
@@ -213,6 +222,8 @@ export async function evaluatePerp(c: PerpEvalContext, deps: PerpDeps): Promise<
     equityUsd: equity,
     startEquityUsd: st.startEquityUsd,
     signalAgeMs: reading.ageMs,
+    markPrice: P,
+    oraclePrice: pyth,
   });
   // An open refused only because the quoted liquidation price sits too close to the stop (high
   // leverage with a wide stop) holds with that reason: nothing changes until the leverage or the stop
@@ -220,6 +231,15 @@ export async function evaluatePerp(c: PerpEvalContext, deps: PerpDeps): Promise<
   if (action.kind === "OPEN" && !g.ok && g.violations.every((v) => v.rule === "perp_liq_buffer")) {
     const reason = `${g.violations[0]!.message} Holding: lower the leverage or the stop bounds to open.`.slice(0, 400);
     done = { ...plan, action: HOLD_PERP(config.market, reason, balances.sol), code: "liq_buffer" };
+    action = done.action;
+    g = { ...g, ok: true, violations: [] };
+  }
+  // An open refused only because Pyth can't vouch for the venue's price holds with that reason too:
+  // it is the market, not the strategy, so it says so once and never stands the strategy down.
+  if (action.kind === "OPEN" && !g.ok && g.violations.every((v) => v.rule === "perp_oracle_divergence")) {
+    const reason = `${g.violations.map((v) => v.message).join(" ")} Holding: no new position until the prices agree.`.slice(0, 400);
+    // Two codes, so a change from "no price" to "prices disagree" is said too.
+    done = { ...plan, action: HOLD_PERP(config.market, reason, balances.sol), code: pyth === null ? "pyth_unread" : "pyth_divergence" };
     action = done.action;
     g = { ...g, ok: true, violations: [] };
   }
@@ -525,3 +545,10 @@ export function summarizePerp(
   };
 }
 
+/** Pyth's fresh price for the market's asset, or null (unknown market, stale, or unreachable). */
+async function oraclePrice(oracle: UsdOracle, market: string): Promise<number | null> {
+  const symbol = perpMarket(market)?.pythSymbol;
+  if (!symbol) return null;
+  const q = await oracle.usd([symbol]).catch(() => ({}) as Awaited<ReturnType<UsdOracle["usd"]>>);
+  return q[symbol]?.price ?? null;
+}

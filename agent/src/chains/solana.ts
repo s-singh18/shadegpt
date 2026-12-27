@@ -33,7 +33,7 @@ import type { PerpDeps } from "../perp/evaluate";
 
 /**
  * Pyth on mainnet: the push accounts over RPC, then Hermes for whatever they couldn't give fresh.
- * solanaBackend builds one per process, so the vault and the LP path share its cache.
+ * solanaBackend builds one per process, so the vault, LP and perp paths share its cache.
  */
 export function lpOracle(cfg: AgentConfig, rpcUrl: string): PythUsdOracle {
   return new PythUsdOracle({ read: rpcOwnedAccountReader(rpcUrl), hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey });
@@ -84,13 +84,17 @@ export function lpDeps(cfg: AgentConfig, pyth?: PythUsdOracle): LpDeps {
   };
 }
 
-/** Perp strategies: Jupiter Perps on mainnet from a local wallet, or an in-memory market (the default). */
-export function perpDeps(cfg: AgentConfig): PerpDeps {
+/**
+ * Perp strategies: Jupiter Perps on mainnet from a local wallet, or an in-memory market (the
+ * default). Jupiter's mark is checked against Pyth before any open (perp_oracle_divergence).
+ */
+export function perpDeps(cfg: AgentConfig, pyth?: PythUsdOracle): PerpDeps {
   if (cfg.perp.venue === "jupiter") {
     return {
       venue: new JupiterPerpsVenue({ rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.perp.simulateAs }),
       candles: new BinanceCandles(),
       localWallet: true,
+      oracle: pyth ?? lpOracle(cfg, cfg.solana.rpcUrl),
     };
   }
   // Sample data: SOL rises about 0.4% a day into the agent's start, so the 7, 14 and 30-day trends
@@ -99,10 +103,13 @@ export function perpDeps(cfg: AgentConfig): PerpDeps {
   // The app labels it with a PreviewNote.
   const t0 = Date.now();
   const trend = (t: number) => 60 * Math.exp((0.004 * (t - t0)) / 86_400_000) * (1 + 0.006 * Math.sin((2 * Math.PI * t) / 21_600_000));
+  const pricePath = (t: number) => trend(t) * (1 + 0.08 * Math.sin((2 * Math.PI * t) / 10_800_000));
   return {
-    venue: new MockPerpVenue({ defaultBalances: { usdc: 100, sol: 0.1 }, pricePath: (t) => trend(t) * (1 + 0.08 * Math.sin((2 * Math.PI * t) / 10_800_000)) }),
+    venue: new MockPerpVenue({ defaultBalances: { usdc: 100, sol: 0.1 }, pricePath }),
     candles: new MockCandles(trend),
     localWallet: true,
+    // The sample oracle follows the sample venue, so the cross-check passes.
+    oracle: new MockUsdOracle(() => ({ SOL: pricePath(Date.now()) })),
   };
 }
 
@@ -116,7 +123,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
   // Mainnet reads go through SOLANA_RPC_URL; elsewhere the push accounts are read on mainnet
   // through LP_RPC_URL (the LP path's paper reads). Built only when something here reads it.
   const mainnet = cfg.solana.cluster === "mainnet-beta";
-  const pyth = cfg.lp.venue !== "mock" || (cfg.market === "solana" && mainnet) ? lpOracle(cfg, mainnet ? cfg.solana.rpcUrl : cfg.lp.rpcUrl) : undefined;
+  const pyth = cfg.lp.venue !== "mock" || cfg.perp.venue === "jupiter" || (cfg.market === "solana" && mainnet) ? lpOracle(cfg, mainnet ? cfg.solana.rpcUrl : cfg.lp.rpcUrl) : undefined;
   const common = {
     chain: "solana" as const,
     withdrawer: new MockWithdrawer(),
@@ -124,7 +131,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
     hasAccessKey: null,
     testnetReceivers: null,
     lp: lpDeps(cfg, pyth),
-    perp: perpDeps(cfg),
+    perp: perpDeps(cfg, pyth),
   };
   if (cfg.market === "solana") {
     const market = new SolanaVaultMarket(cfg, mainnet ? { oracle: pyth } : {});
@@ -168,7 +175,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
 
 function perpDescribe(cfg: AgentConfig): string {
   if (cfg.perp.venue === "mock") return "; perps: mock market (sample data)";
-  return `; perps: Jupiter SOL-PERP on mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.perp.simulateAs ? `simulated as ${cfg.perp.simulateAs.slice(0, 6)}…` : "simulated"}`;
+  return `; perps: Jupiter SOL-PERP on mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.perp.simulateAs ? `simulated as ${cfg.perp.simulateAs.slice(0, 6)}…` : "simulated"}, mark checked against Pyth`;
 }
 
 function lpDescribe(cfg: AgentConfig): string {

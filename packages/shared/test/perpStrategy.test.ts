@@ -217,6 +217,8 @@ describe("validatePerpAction", () => {
     equityUsd: 100,
     startEquityUsd: 100,
     signalAgeMs: 30 * 60_000,
+    markPrice: entry,
+    oraclePrice: entry,
   };
   const rules = (a: PerpAction, c: Partial<PerpGuardrailContext> = {}) => validatePerpAction(a, { ...ctx, ...c }).violations.map((v) => v.rule);
 
@@ -250,6 +252,9 @@ describe("validatePerpAction", () => {
     ["no candles", {}, { signalAgeMs: null }, "perp_stale_signal"],
     ["too little SOL left for fees", { solLeftAfter: PERP_FEE_RESERVE_SOL - 0.001 }, {}, "perp_fee_reserve"],
     ["paused", {}, { paused: true }, "paused"],
+    ["no fresh Pyth price", {}, { oraclePrice: null }, "perp_oracle_divergence"],
+    ["a mark over 1% from Pyth", {}, { markPrice: entry * 1.011 }, "perp_oracle_divergence"],
+    ["a quoted entry over 1% from Pyth", {}, { oraclePrice: entry * 0.989, markPrice: entry * 0.989 }, "perp_oracle_divergence"],
   ])("refuses an open with %s, never shrinking it", (_name, patch, c, rule) => {
     const a = { ...open, ...patch };
     const before = JSON.stringify(a);
@@ -259,6 +264,12 @@ describe("validatePerpAction", () => {
     expect(JSON.stringify(a)).toBe(before); // rejected as proposed, never reduced
   });
 
+  it("a mark and entry within 1% of Pyth pass, on either side", () => {
+    expect(rules(open, { markPrice: entry * 1.0099, oraclePrice: entry * 1.005 })).toEqual([]);
+    expect(rules(open, { markPrice: entry * 0.995, oraclePrice: entry * 0.9905 })).toEqual([]);
+    expect(validatePerpAction(open, { ...ctx, markPrice: entry * 1.02 }).violations[0]!.message).toMatch(/mark price is 2\.00% from Pyth's 59\.500/);
+  });
+
   it("a non-local wallet has no $100 collateral cap (the position cap still applies)", () => {
     expect(rules({ ...open, collateralUsd: 150, sizeUsd: 300, leverage: 2, equityUsd: 1000 }, { localWallet: false, config: { ...DEFAULT_PERP_CONFIG, maxPositionUsd: 1000 } })).not.toContain("perp_local_hard_cap");
   });
@@ -266,12 +277,15 @@ describe("validatePerpAction", () => {
   it("CLOSE passes when paused, in exit mode and past the loss limit; only a pending transaction refuses it", () => {
     const close: PerpAction = { ...HOLD_PERP("SOL-PERP", "close"), kind: "CLOSE", side: "long" };
     expect(validatePerpAction(close, { ...ctx, paused: true, equityUsd: 10, config: { ...DEFAULT_PERP_CONFIG, mode: "exit" } }).ok).toBe(true);
+    // Nor is a close or a stop ever refused for Pyth: they only reduce risk.
+    expect(validatePerpAction(close, { ...ctx, oraclePrice: null, markPrice: entry * 1.5 }).ok).toBe(true);
     expect(rules(close, { pendingTx: true })).toEqual(["perp_pending_tx"]);
   });
 
   it("SET_STOP passes when paused, and needs a stop on the losing side", () => {
     const set: PerpAction = { ...HOLD_PERP("SOL-PERP", "stop"), kind: "SET_STOP", side: "long", entryPrice: entry, stopPrice: entry * 0.9 };
     expect(validatePerpAction(set, { ...ctx, paused: true }).ok).toBe(true);
+    expect(validatePerpAction(set, { ...ctx, oraclePrice: null, markPrice: entry * 1.5 }).ok).toBe(true);
     expect(rules({ ...set, stopPrice: null })).toEqual(["perp_stop_missing"]);
     expect(rules({ ...set, stopPrice: entry * 1.1 })).toEqual(["perp_stop_missing"]);
   });
