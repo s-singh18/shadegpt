@@ -76,6 +76,8 @@ export interface BenchOptions {
   /** Sleeps run at latency × scale. 0 = no sleeping (CPU only). */
   scale: number;
   seed?: number;
+  /** Accounts evaluated at once (TICK_CONCURRENCY). Each bench strategy has its own account. Default 1. */
+  concurrency?: number;
   /** Called after each tick, for progress output. */
   onTick?: (t: TickMeasure) => void;
 }
@@ -305,7 +307,7 @@ export async function runLoadBench(o: BenchOptions): Promise<BenchResult> {
     keys, report: () => report, app, market,
     executor: new LatentExecutor(new MockExecutor(mock), clock, o.execMs, calls),
     model: new StandInModel(clock, o.llmMs, o.swapRate, rand, calls),
-    signals, now: () => now, evalOverrideMs: null, hasAccessKey: null, testnetReceivers: null,
+    signals, now: () => now, evalOverrideMs: null, hasAccessKey: null, testnetReceivers: null, concurrency: o.concurrency ?? 1,
     activator: new MockActivator(), withdrawer: new MockWithdrawer(), log: () => {},
   };
 

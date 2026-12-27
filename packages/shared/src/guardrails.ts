@@ -8,6 +8,15 @@ import { z } from "zod";
 import { ASSETS, Asset, type Amounts, portfolioValueUsd } from "./assets";
 import type { AgentDecision } from "./decision";
 import { AUTOPILOT_HARD_CAP_USD, type Levers, effectiveMaxTradesPerDay, effectiveMinTradeGapMin } from "./levers";
+import { rangeHalfWidthPct } from "./clmm";
+import {
+  LP_FEE_RESERVE_SOL,
+  LP_LOCAL_WALLET_CAP_USD,
+  LP_UNREFUNDED_RENT_ALLOWANCE_SOL,
+  type LpAction,
+  type LpConfig,
+  lpPool,
+} from "./lp";
 
 export const GuardrailRule = z.enum([
   "paused",
@@ -28,6 +37,19 @@ export const GuardrailRule = z.enum([
   "daily_trade_limit",
   "trade_spacing",
   "autopilot_no_limit",
+  // LP strategies (validateLpAction)
+  "lp_pool_not_allowed",
+  "lp_exit_mode",
+  "lp_pending_tx",
+  "lp_position_cap",
+  "lp_local_hard_cap",
+  "lp_range_too_narrow",
+  "lp_gate_closed",
+  "lp_recentre_wait",
+  "lp_daily_rebalance_limit",
+  "lp_slippage",
+  "lp_fee_reserve",
+  "lp_unrefunded_rent",
 ]);
 export type GuardrailRule = z.infer<typeof GuardrailRule>;
 
@@ -214,6 +236,98 @@ export function validateDecision(decision: AgentDecision, ctx: GuardrailContext)
 
   if (v.length) return fail(v);
   return { ok: true, violations: [], trade: { fromAsset: from, toAsset: to, amountUsd, amountIn } };
+}
+
+// ---- LP strategies ------------------------------------------------------------------------------
+
+export interface LpGuardrailContext {
+  config: LpConfig;
+  paused: boolean;
+  /** The position is owned by a local wallet (dev custody): LP_LOCAL_WALLET_CAP_USD applies. */
+  localWallet: boolean;
+  now: number;
+  /** Trailing fees/LVR over config.gateLookbackH; null when the stats could not be read. */
+  gateRatio: number | null;
+  /** Opens and rebalances this UTC day. */
+  rebalancesToday: number;
+  /** When the price left the current position's range; null when in range or out of the market. */
+  outOfRangeSince: number | null;
+  /** A transaction the agent sent is not yet confirmed or failed. */
+  pendingTx: boolean;
+}
+
+export interface LpGuardrailResult {
+  ok: boolean;
+  violations: Violation[];
+}
+
+/**
+ * The LP limits, checked before anything is signed. Over-limit actions are REJECTED, never shrunk;
+ * every violation is reported together. HOLD is always allowed. A CLOSE is allowed whenever the
+ * strategy is in exit mode (the user asked to leave), even when paused or with the gate closed.
+ */
+export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpGuardrailResult {
+  const { config } = ctx;
+  const exitClose = action.kind === "CLOSE" && config.mode === "exit";
+  if (ctx.paused && !exitClose) return { ok: false, violations: [{ rule: "paused", message: "Agent is paused." }] };
+  if (action.kind === "HOLD") return { ok: true, violations: [] };
+
+  const v: Violation[] = [];
+  if (action.pool !== config.pool || !lpPool(action.pool)) {
+    v.push({ rule: "lp_pool_not_allowed", message: `Pool ${action.pool.slice(0, 8)}… is not this strategy's allowed pool.` });
+  }
+  if (ctx.pendingTx) v.push({ rule: "lp_pending_tx", message: "An earlier transaction is not yet confirmed." });
+
+  if (action.kind === "OPEN" || action.kind === "REBALANCE") {
+    if (config.mode === "exit") v.push({ rule: "lp_exit_mode", message: "The strategy is set to exit: no new position." });
+    if (action.valueUsd > config.maxPositionUsd + EPS) {
+      v.push({ rule: "lp_position_cap", message: `${usd(action.valueUsd)} is over the ${usd(config.maxPositionUsd)} position cap.` });
+    }
+    if (ctx.localWallet && action.valueUsd > LP_LOCAL_WALLET_CAP_USD + EPS) {
+      v.push({ rule: "lp_local_hard_cap", message: `A local-wallet position is capped at ${usd(LP_LOCAL_WALLET_CAP_USD)}.` });
+    }
+    const lo = action.lowerPrice;
+    const hi = action.upperPrice;
+    if (lo === null || hi === null || !(hi > lo)) {
+      v.push({ rule: "lp_range_too_narrow", message: "The range is missing or empty." });
+    } else {
+      const half = rangeHalfWidthPct(lo, hi);
+      if (half < config.minRangeWidthPct - EPS) {
+        v.push({ rule: "lp_range_too_narrow", message: `±${half.toFixed(2)}% is narrower than the ±${config.minRangeWidthPct}% minimum.` });
+      }
+    }
+    // Opening needs the gate open; recentring while in the market needs it above the leave level.
+    const need = action.kind === "OPEN" ? config.gateEnter : config.gateLeave;
+    if (ctx.gateRatio === null) {
+      v.push({ rule: "lp_gate_closed", message: "No fees/LVR reading: the pool's stats could not be read." });
+    } else if (ctx.gateRatio < need - EPS) {
+      v.push({ rule: "lp_gate_closed", message: `Fees/LVR ${ctx.gateRatio.toFixed(2)} is under ${need}.` });
+    }
+    if (action.kind === "REBALANCE") {
+      const waitMs = config.recentreWaitMin * 60_000;
+      if (ctx.outOfRangeSince === null || ctx.now - ctx.outOfRangeSince < waitMs) {
+        v.push({ rule: "lp_recentre_wait", message: `Recentring needs the price out of range for ${config.recentreWaitMin} min.` });
+      }
+    }
+    if (ctx.rebalancesToday >= config.maxRebalancesPerDay) {
+      v.push({ rule: "lp_daily_rebalance_limit", message: `${ctx.rebalancesToday} of ${config.maxRebalancesPerDay} opens and rebalances today already done.` });
+    }
+    if (action.unrefundedRentSol > LP_UNREFUNDED_RENT_ALLOWANCE_SOL + EPS) {
+      v.push({ rule: "lp_unrefunded_rent", message: `The range needs ${action.unrefundedRentSol.toFixed(4)} SOL of rent that is never refunded.` });
+    }
+  }
+  // Any swap the action carries (an open's or a rebalance's, or a close's swap back to the deposit
+  // mix) must stay inside the impact limit and leave the fee reserve. A plain close swaps nothing
+  // and is never refused for the reserve: closing only adds tokens to the wallet.
+  if (action.kind !== "CLOSE" || action.swapUsd > 0) {
+    if (action.swapUsd > 0 && action.swapImpactBps > config.maxSwapSlippageBps + EPS) {
+      v.push({ rule: "lp_slippage", message: `Swap impact ${action.swapImpactBps.toFixed(0)} bps is over the ${config.maxSwapSlippageBps} bps limit.` });
+    }
+    if (action.solLeftAfter < LP_FEE_RESERVE_SOL - EPS) {
+      v.push({ rule: "lp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${LP_FEE_RESERVE_SOL} SOL kept for fees.` });
+    }
+  }
+  return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };
 }
 
 function fail(violations: Violation[]): GuardrailResult {

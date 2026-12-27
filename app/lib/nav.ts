@@ -2,7 +2,7 @@
 // by test/nav.test.ts (which checks every href has a page). Every section is browsable signed
 // out; pages that need a wallet gate themselves.
 
-export type NavIcon = "swap" | "perps" | "pool" | "market" | "agent" | "plus" | "lend" | "vault" | "stake";
+export type NavIcon = "swap" | "perps" | "pool" | "market" | "agent" | "plus" | "lend" | "vault" | "stake" | "model";
 
 export interface NavItem {
   href: string;
@@ -34,6 +34,7 @@ export const NAV: NavGroup[] = [
       { href: "/agents", label: "Marketplace", icon: "market", exact: true },
       { href: "/agents/mine", label: "My agents", icon: "agent" },
       { href: "/agents/new", label: "Create agent", icon: "plus" },
+      { href: "/models", label: "Models", icon: "model" },
     ],
   },
   {

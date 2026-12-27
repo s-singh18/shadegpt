@@ -156,6 +156,65 @@ To run the tuned model in the agent, start `mlx_lm.server` as above and set the 
   but wasted.
 - **unseen phrasing**: if this is far below seen phrasings, the model memorised the templates.
 
+## LP track (separate adapter)
+
+A second adapter, `adapters/qwen3-4b-lp-v1`, on the same base model, for `LP_ENGINE=model` (dev-only:
+`ENGINE=local` on loopback, `ATTESTATION=dev`, and never with `LP_VENUE=orca` plus
+`EXECUTION_ENABLED=1`). It teaches **following an LP thesis**, not forecasting: with 180 days of one
+falling market and a weak gate signal, a model trained to predict LP returns would only overfit.
+The swap adapter (v6-1000) and the swap prompt are untouched. The live $50 run uses the rules.
+
+**Data** (`lp/`, public candles only, cached by `agent/research/lp-backtest/fetch_all.py`):
+
+- `lpStates.ts`: market states from 5-minute candles of SOL pools. fees/LVR over 6, 24 and 72 h,
+  daily σ and 24 h volume come from the agent's own `statsFromCandles` (so `clmm.ts`), with
+  liquidity scaled by DefiLlama TVL as in `harness.py`. The split is fixed in time: training states
+  before 2026-11-27 (the backtests' held-out 30 days), eval states from it on. `SOL-whETH` is held
+  out of training entirely.
+- `lpTrace.ts`: a thesis spec and one tracer, in the swap tracer's style (`Rules: (1) ...`, one check
+  line per rule on the numbers as `lpContext` shows them, `Range: 2 × daily σ 3.1% = 6.2% ...`,
+  `Limits: ...`, `Decision:`). The limits line runs `planFromDecision` and `validateLpAction`, so a
+  gold OPEN or REBALANCE always passes the guardrails.
+- `scenarios-lp-v1.ts`: ten families. Thesis settings are drawn around the findings (gates 0.8–2,
+  ranges ±1–10%, waits 0–24 h), losing settings included. The model learns to follow the thesis it
+  is given; which settings pay is in `docs/lp-strategy-research.md`, not in the weights.
+
+| family | thesis | the skill |
+|---|---|---|
+| `gate_enter` | provide when fees/LVR over L h is at least X | compare the ratio, open with the stated range |
+| `gate_leave` | close below Y; between Y and X keep the current state | hysteresis: the band in between is a HOLD |
+| `recentre` | out of range for at least H → rebalance | minutes out of range against the wait |
+| `sigma_width` | range = k × daily σ, with a floor | the product written out, then the floor |
+| `rebalance_cap` | at most N opens or rebalances a day | count, with the limit reached as a HOLD |
+| `il_exit` | close when estimated arbitrage loss beats fees earned | a sum and one comparison |
+| `exit_mode` / `pending` / `no_stats` | exit set; a transaction in flight; no stats | CLOSE or HOLD; HOLD; HOLD |
+| `tight` | met, but the gate, range minimum, daily cap or wait in the limits refuses | the guardrail's message, then HOLD |
+
+Four phrasings per family; the fourth is eval-only. `pnpm ft:lp:build` writes
+`data/scenarios-lp-v1-{train,valid}.jsonl`, the frozen `data/scenarios-lp-eval-v1.jsonl` (300 rows,
+written once, sha256 pinned in `test/lpFinetune.test.ts`) and `data/mlx-lp/{train,valid}.jsonl`.
+
+**Scoring:** `pnpm ft:lp:eval --name <run>` (accuracy: the right action, and for OPEN and REBALANCE
+each side of the range within 10% of the gold; **false actions**, an OPEN or REBALANCE where the gold
+is not one; missed actions; guardrail rejects; unseen phrasing; the held-out pool).
+`pnpm ft:lptick --name <run>` runs the real `tick()` on `MockLpVenue`, replaying held-out SOL/USDC
+candles an hour a tick, with the gold computed from the prompt the loop actually built. Three
+control scenarios use training shapes in new wording; three use shapes no training row has (an
+"unless volatility is above X" exception, a range skewed to one side, a 72 h gate with a 6 h stop).
+`--oracle` runs the gold itself and must score 100% with 0 false actions.
+
+**Bars:** LP eval ≥ 95%, unseen phrasing ≥ 90%, the LP tick test with 0 false actions, and the
+held-out shapes ≥ 80%. Pick the checkpoint by the tick test, not by validation loss.
+
+```sh
+pnpm --filter @shade/agent ft:lp:build
+cd agent/finetune
+nohup caffeinate -ims zsh runs/train-score-lp.sh > runs/train-score-lp.log 2>&1 < /dev/null &
+```
+
+The script scores the baselines first (the base model, and v6-1000 on the LP prompt), trains
+`lora-lp.yaml`, then scores checkpoints 600–1600 on both.
+
 ## Later
 
 - An indicators signal computed in code (RSI, moving averages, 7-day change) so theses can use them.

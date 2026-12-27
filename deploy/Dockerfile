@@ -59,6 +59,8 @@ FROM ${NODE_IMAGE} AS agent
 ENV NODE_ENV=production AGENT_PORT=8080 AGENT_DATA_DIR=/tmp/agent
 WORKDIR /agent
 COPY --from=build-agent /repo/agent/dist/main.mjs ./main.mjs
+# Orca's math core is WASM, read from next to the bundle (agent/scripts/copy-wasm.mjs).
+COPY --from=build-agent /repo/agent/dist/*.wasm ./
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \

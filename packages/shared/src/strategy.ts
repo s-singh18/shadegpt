@@ -2,6 +2,8 @@
 // the enclave. Everywhere in between it is a SealedEnvelope (aad = strategy:<id>:<account>).
 import { z } from "zod";
 import { Levers } from "./levers";
+import { LpConfig } from "./lp";
+import { ModelId } from "./models";
 import { isSolanaAddress } from "./solanaSign";
 
 /** Named NEAR account (alice.near, bob.tg) or a 64-hex implicit account. */
@@ -39,6 +41,14 @@ export const StrategyPayload = z.object({
   /** The marketplace listing this agent was hired from, if any. */
   templateId: z.string().regex(/^[a-z0-9-]{1,64}$/).optional(),
   levers: Levers,
+  /** An LP strategy: manage a concentrated-liquidity position by rules. Absent for swap strategies. */
+  lp: LpConfig.optional(),
+  /**
+   * The decision model this agent runs on: a MODEL_CATALOG id. Missing means the agent's default.
+   * A plain id here, not the catalog check, so the enclave still opens a strategy whose model was
+   * later dropped from the catalog; the agent holds that strategy instead.
+   */
+  model: ModelId.optional(),
   /** The user's X25519 public key (base64). Receipts, approvals and snapshots are sealed to it. */
   receiptPubKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "32-byte base64 key"),
   createdAt: z.number().int().positive(),

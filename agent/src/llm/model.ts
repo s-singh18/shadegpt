@@ -45,6 +45,7 @@ export function blankAttestation(provider: LlmAttestation["provider"], modelId: 
 export async function requestDecision(
   completions: Pick<OpenAI.Chat.Completions, "create">,
   base: DecisionRequest,
+  jsonSchema: { name: string; strict: boolean; schema: Record<string, unknown> } = DECISION_JSON_SCHEMA,
 ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
   const opts = { timeout: REQUEST_TIMEOUT_MS };
   try {
@@ -52,7 +53,7 @@ export async function requestDecision(
       {
         ...base,
         stream: false,
-        response_format: { type: "json_schema", json_schema: { ...DECISION_JSON_SCHEMA, schema: { ...DECISION_JSON_SCHEMA.schema } } },
+        response_format: { type: "json_schema", json_schema: { ...jsonSchema, schema: { ...jsonSchema.schema } } },
       },
       opts,
     );

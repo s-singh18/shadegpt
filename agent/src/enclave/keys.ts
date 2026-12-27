@@ -62,6 +62,13 @@ export interface EnclaveKeys {
    * SOL it needs for fees and computation rent, and has no authority over any user's funds.
    */
   solanaKeeper(): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account ed25519 key for an LP strategy's own wallet (dev custody only: config refuses
+   * LP_VENUE=orca outside ATTESTATION=dev). It owns the LP position and holds the small balance the
+   * user sends it. Never the vault delegate: the delegate's token accounts carry vault swaps in
+   * transit, and LP funds there could be spent by one.
+   */
+  solanaLpWalletFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -117,6 +124,17 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
         const secretKey = derive(root, "agent-solana-keeper-ed25519");
         k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
         solanaCache.set("\u0000keeper", k);
+      }
+      return k;
+    },
+    solanaLpWalletFor(accountId) {
+      // Its own label namespace and cache key: never the same key as the vault delegate.
+      const id = `\u0000lp:${accountId}`;
+      let k = solanaCache.get(id);
+      if (!k) {
+        const secretKey = derive(root, `agent-solana-lp-wallet-ed25519:${accountId}`);
+        k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
+        solanaCache.set(id, k);
       }
       return k;
     },

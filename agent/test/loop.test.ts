@@ -1027,3 +1027,73 @@ describe("shade_pool (MARKET=shadepool) through the tick loop", () => {
     expect(s.keeper).toBe("not-due");
   });
 });
+
+describe("tick: bounded concurrency", () => {
+  const BOB = "bob.near";
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  /** A HOLD model that records how many calls overlap, overall and per account. */
+  class Overlap implements DecisionModel {
+    inFlight = 0;
+    maxInFlight = 0;
+    perAccount = new Map<number, number>();
+    maxPerAccount = 0;
+    async decide(input: Parameters<DecisionModel["decide"]>[0]) {
+      // Balances tell the accounts apart: each test funds them differently.
+      const k = input.balances.USDC;
+      this.inFlight++;
+      this.perAccount.set(k, (this.perAccount.get(k) ?? 0) + 1);
+      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+      this.maxPerAccount = Math.max(this.maxPerAccount, this.perAccount.get(k)!);
+      await sleep(20);
+      this.inFlight--;
+      this.perAccount.set(k, this.perAccount.get(k)! - 1);
+      return { decision: { action: "HOLD" as const, fromAsset: null, toAsset: null, amountUsd: null, confidence: 0.5, thesisConditionsMet: [], reasoning: "hold" }, attestation: blankAttestation("mock", "overlap") };
+    }
+  }
+
+  it("evaluates different accounts at once, but one account's strategies one at a time", async () => {
+    const q = await market.quote({ accountId: BOB, fromAsset: "USDC", toAsset: "SOL", amountIn: 1000, slippageBps: 50, execution: "best_price", dry: false });
+    market.settle(BOB, q); // bob's USDC now differs from alice's
+    for (let i = 0; i < 3; i++) addStrategy({ autonomy: "autopilot" });
+    for (let i = 0; i < 3; i++) addStrategy({ autonomy: "autopilot" }, BOB, BOB);
+    const model = new Overlap();
+    const summary = await tick({ ...deps(model), concurrency: 8 });
+    expect(summary.evaluated).toBe(6);
+    expect(model.maxInFlight).toBe(2); // two accounts
+    expect(model.maxPerAccount).toBe(1); // never two strategies of one account
+  });
+
+  it("concurrency 1 (the default) is the sequential loop", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    addStrategy({ autonomy: "autopilot" }, BOB, BOB);
+    const model = new Overlap();
+    await tick(deps(model));
+    expect(model.maxInFlight).toBe(1);
+  });
+
+  it("two strategies on one account can't both spend the same balance", async () => {
+    // 5000 USDC with a 4200 floor: $800 spendable, room for one $500 buy, not two.
+    addStrategy({ autonomy: "autopilot", reserveFloorUsdc: 4200 });
+    addStrategy({ autonomy: "autopilot", reserveFloorUsdc: 4200 });
+    await tick({ ...deps(fixed({ amountUsd: 500 })), concurrency: 8 });
+    const statuses = receipts(app.last).map((r) => r.status).sort();
+    expect(statuses).toEqual(["blocked", "simulated"]);
+    expect((await market.balances(ACCOUNT)).USDC).toBeCloseTo(4500);
+  });
+
+  it("strategies evaluated at once share one price read", async () => {
+    let reads = 0;
+    const inner = market;
+    const counted = Object.assign(Object.create(Object.getPrototypeOf(inner)), inner, {
+      prices: async () => {
+        reads++;
+        await sleep(5);
+        return inner.prices();
+      },
+    }) as MockMarket;
+    for (const acct of [ACCOUNT, BOB, "carol.near"]) addStrategy({ autonomy: "autopilot" }, acct, acct);
+    await tick({ ...deps(new Overlap()), market: counted, concurrency: 8 });
+    expect(reads).toBe(1);
+  });
+});

@@ -1,0 +1,33 @@
+# LoRA fine-tune of Qwen3-4B-Instruct (4-bit, MLX) on the LP decision dataset (LP v1): a SEPARATE
+# adapter from the swap track's (v6-1000 stays the swap pick). It teaches following an LP thesis
+# (gate, range, wait, caps, exits) on the agent's exact LP prompt, never forecasting.
+# Run from agent/finetune:   .venv/bin/mlx_lm.lora --config lora-lp.yaml
+# Data comes from `pnpm --filter @shade/agent ft:lp:build` (public candles only).
+model: mlx-community/Qwen3-4B-Instruct-2507-4bit
+train: true
+data: data/mlx-lp
+adapter_path: adapters/qwen3-4b-lp-v1
+fine_tune_type: lora
+seed: 7
+
+# 7,000 examples / batch 4 = 1,750 steps per epoch. A fresh run from the base model with v6's
+# settings (v6 was best at 1,000 of 1,600). Checkpoints every 100; pick by the LP tick test
+# (0 false actions), not by validation loss.
+iters: 1600
+batch_size: 4
+learning_rate: 1.0e-4
+num_layers: 16
+lora_parameters:
+  rank: 16
+  scale: 20.0
+  dropout: 0.05
+
+# Train only on the assistant's decision, not on the (long, repeated) system prompt.
+mask_prompt: true
+max_seq_length: 1280  # LP v1 mix: median 934 tokens, p99 1,079, max 1,112
+grad_checkpoint: true
+
+steps_per_report: 10
+steps_per_eval: 200
+val_batches: 20
+save_every: 100

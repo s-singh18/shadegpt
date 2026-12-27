@@ -4,7 +4,8 @@ import { z } from "zod";
 import { Asset } from "./assets";
 import { AgentDecision } from "./decision";
 import { canonicalJson, sha256Hex } from "./envelope";
-import { GuardrailResult } from "./guardrails";
+import { GuardrailResult, Violation } from "./guardrails";
+import { LpPositionSummary, LpReceipt } from "./lp";
 
 const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
 
@@ -144,6 +145,10 @@ export const ExecutionReceipt = z.object({
   stateEpoch: z.string().max(36).optional(),
   /** True when this receipt's trade moved balances and entered the agent's trade memory. */
   tradeRecorded: z.boolean().optional(),
+  /** LP strategies: the action and its numbers. Swap receipts leave it out. */
+  lp: LpReceipt.optional(),
+  /** LP strategies: what validateLpAction refused (swap receipts use `guardrail`). */
+  lpViolations: z.array(Violation).optional(),
 });
 export type ExecutionReceipt = z.infer<typeof ExecutionReceipt>;
 
@@ -176,6 +181,14 @@ export const StrategyHealth = z.object({
   paused: z.boolean(),
   pausedReason: z.string().nullable(),
   lastEvalAt: z.number().nullable(),
+  /** LP strategies: the position, the wallet that owns it, and which venue (mock is sample data). */
+  lp: z
+    .object({
+      summary: LpPositionSummary,
+      wallet: z.string().max(44),
+      venue: z.enum(["orca", "mock"]),
+    })
+    .optional(),
 });
 
 /** Per-account dashboard data, sealed to the user each tick. */

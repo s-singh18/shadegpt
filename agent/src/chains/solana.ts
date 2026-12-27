@@ -6,6 +6,7 @@
 //
 // There is no activation or withdrawal step for the agent here: the owner creates, funds and
 // withdraws from the vault with their own wallet, and names the delegate themselves.
+import { createLpModel } from "../llm/lpModel";
 import path from "node:path";
 import { SdkPythPoster } from "@shade/shared/pythPost";
 import { type AgentConfig, hermesNeedsKey } from "../config";
@@ -18,6 +19,32 @@ import { PythPullPriceSource, rpcOwnedAccountReader } from "../adapters/priceSou
 import { ConfidentialSwapExecutor, PoolKeeper, RpcShadePoolVenue, ShadePoolMarket } from "../adapters/shadePool";
 import type { EnclaveKeys } from "../enclave/keys";
 import type { ChainBackend } from "./types";
+import { MockLpVenue } from "../adapters/lpVenue";
+import { OrcaLpVenue } from "../adapters/orca";
+import { GeckoPoolStats, MockPoolStats } from "../adapters/poolStats";
+import type { LpDeps } from "../lp/evaluate";
+
+/** LP strategies: Orca on mainnet from a local wallet, or an in-memory pool (the default). */
+export function lpDeps(cfg: AgentConfig): LpDeps {
+  if (cfg.lp.venue === "orca") {
+    return {
+      venue: new OrcaLpVenue({ rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.lp.simulateAs, priorityFeeMicroLamports: cfg.lp.priorityFeeMicroLamports }),
+      stats: new GeckoPoolStats(),
+      localWallet: true,
+      model: createLpModel(cfg),
+    };
+  }
+  // Sample data: a pool whose price swings ±6% over two hours, and whose fees/LVR cycles between
+  // 0.70 and 1.60 over five hours (out of step with the price, so the gate opens and closes at
+  // different prices), so a dev run shows opens, recentres, and gate closes with the swap back to
+  // the deposit mix. The app labels it with a PreviewNote.
+  return {
+    venue: new MockLpVenue({ defaultBalances: { a: 0.5, b: 30, sol: 0.5 }, pricePath: (t) => 60 * (1 + 0.06 * Math.sin((2 * Math.PI * t) / 7_200_000)), volumePerDayB: 30_000_000, activeLiquidity: 14_000_000 }),
+    stats: new MockPoolStats({ gateRatio: 1.5, dailySigma: 0.04 }, { gateRatioPath: (t) => 1.15 + 0.45 * Math.sin((2 * Math.PI * t) / 18_000_000) }),
+    localWallet: true,
+    model: createLpModel(cfg),
+  };
+}
 
 /** How old a Pyth price may be for a shade_pool quote (an estimate; execution re-prices). */
 const QUOTE_PRICE_MAX_AGE_SECS = 120;
@@ -32,6 +59,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
     // A Solana address is its own key, so a verified signature needs no on-chain key lookup.
     hasAccessKey: null,
     testnetReceivers: null,
+    lp: lpDeps(cfg),
   };
   if (cfg.market === "solana") {
     const market = new SolanaVaultMarket(cfg);
@@ -40,7 +68,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
       market,
       executor: new VaultSwapExecutor(cfg, market),
       activator: noActivation,
-      describe: `solana ${cfg.solana.cluster}: vault ${cfg.solana.vaultProgramId}, ${cfg.solana.cluster === "mainnet-beta" ? `Jupiter${cfg.executionEnabled ? "" : " (execution off)"}` : "simulated swaps"}`,
+      describe: `solana ${cfg.solana.cluster}: vault ${cfg.solana.vaultProgramId}, ${cfg.solana.cluster === "mainnet-beta" ? `Jupiter${cfg.executionEnabled ? "" : " (execution off)"}` : "simulated swaps"}${lpDescribe(cfg)}`,
     };
   }
   if (cfg.market === "shadepool") {
@@ -70,5 +98,10 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
   if (cfg.market !== "mock") throw new Error(`CHAIN=solana takes MARKET=solana, MARKET=shadepool or MARKET=mock (got ${cfg.market})`);
   // Its own ledger file: Solana addresses and NEAR account ids must never share balances.
   const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger-solana.json"));
-  return { ...common, market: m, executor: new MockExecutor(m), activator: new MockActivator(), describe: `solana ${cfg.solana.cluster}: mock ledger` };
+  return { ...common, market: m, executor: new MockExecutor(m), activator: new MockActivator(), describe: `solana ${cfg.solana.cluster}: mock ledger${lpDescribe(cfg)}` };
+}
+
+function lpDescribe(cfg: AgentConfig): string {
+  if (cfg.lp.venue === "mock") return "; LP: mock pool (sample data)";
+  return `; LP: Orca mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.lp.simulateAs ? `simulated as ${cfg.lp.simulateAs.slice(0, 6)}…` : "simulated"}`;
 }
