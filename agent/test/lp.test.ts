@@ -15,6 +15,7 @@ import {
   aad,
   defaultLevers,
   generateX25519,
+  lpPositionRentSol,
   open,
   openSym,
   parseLpDecision,
@@ -629,6 +630,19 @@ describe("LP model engine (LP_ENGINE=model)", () => {
     const later = lpContext({ ...input({ now, state: { ...state, feesCollectedUsd: 3, lvrEstimateUsd: 5, feesAtEntryUsd: 2.5, lvrAtEntryUsd: 4.2 }, price: 66, position: { mint: "m", lowerPrice: 60 / 1.05, upperPrice: 63, liquidity: 100, amountA: 0, amountB: 40, feesA: 0, feesB: 0.4 } }), thesis: "t", ratios: { 6: 1, 24: 1, 72: 1 }, sigma24: 0.02 }) as any;
     expect(later.position).toMatchObject({ fees_collected_usd: 0.5, est_arbitrage_loss_usd: 0.8 });
     expect(later.pool.daily_sigma_pct).toBe(2);
+  });
+
+  it("a Meteora open keeps the position's rent back on top of the fee reserve", () => {
+    const meteora = LP_POOLS.find((p) => p.venue === "meteora")!;
+    const config = cfg({ venue: "meteora", pool: meteora.address, rangeWidthPct: 3 });
+    // A wallet under the cap, so sizing spends everything it may.
+    const plan = planFromDecision(input({ pool: meteora, config, balances: { a: 0.5, b: 10, sol: 0.5 } }), decision("OPEN", 3, 3));
+    expect(plan.action.kind).toBe("OPEN");
+    expect(plan.action.solLeftAfter).toBeGreaterThanOrEqual(LP_FEE_RESERVE_SOL + lpPositionRentSol(meteora));
+    // The same wallet on Orca keeps only the fee reserve back.
+    const orca = planFromDecision(input({ balances: { a: 0.5, b: 10, sol: 0.5 } }), decision("OPEN", 3, 3));
+    expect(orca.action.solLeftAfter).toBeCloseTo(LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL, 6);
+    expect(plan.action.solLeftAfter).toBeCloseTo(LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL + lpPositionRentSol(meteora), 6);
   });
 
   it("maps decisions onto plans with the rules' sizing, and never turns a mismatch into another action", () => {

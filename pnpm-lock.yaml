@@ -190,6 +190,9 @@ importers:
 
   agent:
     dependencies:
+      '@meteora-ag/dlmm':
+        specifier: 2.0.1
+        version: 2.0.1(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(@solana/sysvars@8.7.0(typescript@5.9.3))
       '@nearai/inference-sdk':
         specifier: ^0.4.0
         version: 0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(undici@7.30.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
@@ -889,6 +892,11 @@ packages:
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
 
+  '@meteora-ag/dlmm@2.0.1':
+    resolution: {integrity: sha512-z7xqXGK0mhNZO8uLXLN2OFSHK2Roe+3Hm+B6hFqTUaaiu7elnVcrgozrffvstx711Aj3SqzRXqlYKMDZUAM1Sg==}
+    peerDependencies:
+      '@solana/kit': ^8.6.0
+
   '@nearai/inference-sdk@0.4.0':
     resolution: {integrity: sha512-TPWzHCTeJW2FYZ0a/+N4iURugNATdljHuF5i4DEw2uwM1992UgBfOUk9xo/3X9PzbBvNycSeyc61aYRj/lUIgA==}
     engines: {node: '>=24.22.1'}
@@ -1224,6 +1232,11 @@ packages:
     peerDependencies:
       '@solana/kit': ^5.0
 
+  '@solana-program/record@0.6.0':
+    resolution: {integrity: sha512-8NeDjYA8OVWiL7sZqURsYFPXoT/i1c2A1Wt4k5MOMEItehX8fUOj7uCspU85lC+so+tsEmJ09qO0t8vN8kk/ZQ==}
+    peerDependencies:
+      '@solana/kit': ^8.5.0
+
   '@solana-program/system@0.10.0':
     resolution: {integrity: sha512-Go+LOEZmqmNlfr+Gjy5ZWAdY5HbYzk2RBewD9QinEU/bBSzpFfzqDRT55JjFRBGJUvMgf3C2vfXEGT4i8DSI4g==}
     peerDependencies:
@@ -1233,6 +1246,16 @@ packages:
     resolution: {integrity: sha512-/RG6q2E2vG/XpdOt8Jj/kbQktPlL5JyJuNGAeN9wDcxKDKQtrGTJpDrJgQUxiEy23fsPNXQbLN8XeCtYoMof3Q==}
     peerDependencies:
       '@solana/kit': ^8.5.0
+
+  '@solana-program/token-2022@0.20.2':
+    resolution: {integrity: sha512-IjKcf7VB0b9F8Zpc6vyJpgL84X67bDr83ruJFEOtoDq+CdZk7enaMdF9jx8bX98mo6WiGyQaIQ4CymL+gmWKtg==}
+    peerDependencies:
+      '@solana/kit': ^8.5.0
+      '@solana/sysvars': ^8.0.0
+      '@solana/zk-sdk': ^0.5.4
+    peerDependenciesMeta:
+      '@solana/zk-sdk':
+        optional: true
 
   '@solana-program/token-2022@0.6.1':
     resolution: {integrity: sha512-Ex02cruDMGfBMvZZCrggVR45vdQQSI/unHVpt/7HPt/IwFYB4eTlXtO8otYZyqV/ce5GqZ8S6uwyRf0zy6fdbA==}
@@ -1249,6 +1272,11 @@ packages:
     resolution: {integrity: sha512-vnZxndd4ED4Fc56sw93cWZ2djEeeOFxtaPS8SPf5+a+JZjKA/EnKqzbE1y04FuMhIVrLERQ8uR8H2h72eZzlsA==}
     peerDependencies:
       '@solana/kit': ^5.0
+
+  '@solana-program/zk-elgamal-proof@0.5.0':
+    resolution: {integrity: sha512-2shlu/0a/WFjERyFyhZevXG7WXRUz0kmy5DPEse3TOjH0s4fTU+Uk9kE5ijPhF85Fh662m4xT1ZZm+KBGq5y1g==}
+    peerDependencies:
+      '@solana/kit': ^8.5.0
 
   '@solana/accounts@5.5.1':
     resolution: {integrity: sha512-TfOY9xixg5rizABuLVuZ9XI2x2tmWUC/OoN556xwfDlhBHBjKfszicYYOyD6nbFmwTGYarCmyGIdteXxTXIdhQ==}
@@ -2409,6 +2437,9 @@ packages:
       supports-color:
         optional: true
 
+  decimal.js@10.6.0:
+    resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
+
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
 
@@ -2727,6 +2758,10 @@ packages:
 
   functions-have-names@1.2.3:
     resolution: {integrity: sha512-xckBUXyTIqT97tq2x2AMb+g163b5JFysYk0x4qxNFwbfQkmNZoiRHb6sPzI9/QV33WeuvVYBUIiD4NzNIyqaRQ==}
+
+  gaussian@1.3.0:
+    resolution: {integrity: sha512-rYQ0ESfB+z0t7G95nHH80Zh7Pgg9A0FUYoZqV0yPec5WJZWKIHV2MPYpiJNy8oZAeVqyKwC10WXKSCnUQ5iDVg==}
+    engines: {node: '>= 0.6.0'}
 
   generator-function@2.0.1:
     resolution: {integrity: sha512-SFdFmIJi+ybC0vjlHN0ZGVGHc3lgE0DxPAT0djjVg+kjOnSqclqmj0KQ7ykTOLP6YxoqOvuAODGdcHJn+43q3g==}
@@ -4490,6 +4525,17 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
+  '@meteora-ag/dlmm@2.0.1(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(@solana/sysvars@8.7.0(typescript@5.9.3))':
+    dependencies:
+      '@solana-program/system': 0.16.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
+      '@solana-program/token-2022': 0.20.2(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(@solana/sysvars@8.7.0(typescript@5.9.3))
+      '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
+      decimal.js: 10.6.0
+      gaussian: 1.3.0
+    transitivePeerDependencies:
+      - '@solana/sysvars'
+      - '@solana/zk-sdk'
+
   '@nearai/inference-sdk@0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(undici@7.30.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 1.14.0(zod@4.6.7)
@@ -4783,6 +4829,11 @@ snapshots:
     dependencies:
       '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
 
+  '@solana-program/record@0.6.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))':
+    dependencies:
+      '@solana-program/system': 0.16.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
+      '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
+
   '@solana-program/system@0.10.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))':
     dependencies:
       '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
@@ -4790,6 +4841,14 @@ snapshots:
   '@solana-program/system@0.16.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))':
     dependencies:
       '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
+
+  '@solana-program/token-2022@0.20.2(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(@solana/sysvars@8.7.0(typescript@5.9.3))':
+    dependencies:
+      '@solana-program/record': 0.6.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
+      '@solana-program/system': 0.16.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
+      '@solana-program/zk-elgamal-proof': 0.5.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
+      '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
+      '@solana/sysvars': 8.7.0(typescript@5.9.3)
 
   '@solana-program/token-2022@0.6.1(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(@solana/sysvars@5.5.1(typescript@5.9.3))':
     dependencies:
@@ -4803,6 +4862,11 @@ snapshots:
 
   '@solana-program/token@0.9.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))':
     dependencies:
+      '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
+
+  '@solana-program/zk-elgamal-proof@0.5.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))':
+    dependencies:
+      '@solana-program/system': 0.16.0(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))
       '@solana/kit': 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
 
   '@solana/accounts@5.5.1(typescript@5.9.3)':
@@ -6052,6 +6116,8 @@ snapshots:
     optionalDependencies:
       supports-color: 7.2.0
 
+  decimal.js@10.6.0: {}
+
   deep-is@0.1.4: {}
 
   define-data-property@1.1.4:
@@ -6561,6 +6627,8 @@ snapshots:
       is-document.all: 1.0.0
 
   functions-have-names@1.2.3: {}
+
+  gaussian@1.3.0: {}
 
   generator-function@2.0.1: {}
 

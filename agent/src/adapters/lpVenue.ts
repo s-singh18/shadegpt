@@ -1,9 +1,9 @@
-// Where an LP strategy's position lives. The Orca adapter (orca.ts) is the only file that imports
-// the Orca SDK; MockLpVenue is an in-memory pool on the same concentrated-liquidity math, for tests
+// Where an LP strategy's position lives. Each chain venue's adapter is the only file that imports
+// its SDK (orca.ts, meteora.ts); MainnetLpVenue sends each pool to its own venue. MockLpVenue is an in-memory pool on the same concentrated-liquidity math, for tests
 // and for running the whole LP path with no chain (LP_VENUE=mock, the default).
 //
 // Amounts are human units (whole tokens). Prices are token B per token A.
-import { type LpPool, amountsForLiquidity, positionValue } from "@shade/shared";
+import { type LpPool, type LpVenueName, amountsForLiquidity, positionValue } from "@shade/shared";
 
 export interface LpSigner {
   secretKey: Uint8Array;
@@ -20,7 +20,7 @@ export interface LpPoolState {
 }
 
 export interface LpPositionState {
-  /** Position mint (Orca positions are NFTs). */
+  /** The position's id: its NFT mint on Orca, its position account on Meteora. */
   mint: string;
   lowerPrice: number;
   upperPrice: number;
@@ -56,7 +56,7 @@ export interface LpTxResult {
 export type LpSignatureStatus = "pending" | "confirmed" | "failed" | "unknown";
 
 export interface LpVenue {
-  readonly kind: "orca" | "mock";
+  readonly kind: "orca" | "meteora" | "mainnet" | "mock" | "paper";
   pool(pool: LpPool): Promise<LpPoolState>;
   /** The owner's position in this pool, if any (the first, if somehow there are several). */
   position(owner: string, pool: LpPool, price: number): Promise<LpPositionState | null>;
@@ -71,6 +71,48 @@ export interface LpVenue {
   close(signer: LpSigner, pool: LpPool, positionMint: string, slippageBps: number): Promise<LpTxResult>;
   swap(signer: LpSigner, pool: LpPool, aToB: boolean, amountIn: number, slippageBps: number): Promise<LpTxResult>;
   signatureStatus(signature: string): Promise<LpSignatureStatus>;
+}
+
+/**
+ * The mainnet venues behind one LpVenue: each call goes to the venue the pool names (LP_VENUE=orca
+ * serves Orca and Meteora pools alike). A signature is a Solana signature whichever venue sent it.
+ */
+export class MainnetLpVenue implements LpVenue {
+  readonly kind = "mainnet" as const;
+
+  constructor(private readonly venues: Record<LpVenueName, LpVenue>) {}
+
+  private of(pool: LpPool): LpVenue {
+    return this.venues[pool.venue];
+  }
+
+  pool(pool: LpPool) {
+    return this.of(pool).pool(pool);
+  }
+  position(owner: string, pool: LpPool, price: number) {
+    return this.of(pool).position(owner, pool, price);
+  }
+  balances(owner: string, pool: LpPool) {
+    return this.of(pool).balances(owner, pool);
+  }
+  quoteOpenRent(owner: string, pool: LpPool, lower: number, upper: number, budget: { a: number; b: number }) {
+    return this.of(pool).quoteOpenRent(owner, pool, lower, upper, budget);
+  }
+  quoteSwap(owner: string, pool: LpPool, aToB: boolean, amountIn: number) {
+    return this.of(pool).quoteSwap(owner, pool, aToB, amountIn);
+  }
+  open(signer: LpSigner, pool: LpPool, lower: number, upper: number, budget: { a: number; b: number }, slippageBps: number) {
+    return this.of(pool).open(signer, pool, lower, upper, budget, slippageBps);
+  }
+  close(signer: LpSigner, pool: LpPool, positionMint: string, slippageBps: number) {
+    return this.of(pool).close(signer, pool, positionMint, slippageBps);
+  }
+  swap(signer: LpSigner, pool: LpPool, aToB: boolean, amountIn: number, slippageBps: number) {
+    return this.of(pool).swap(signer, pool, aToB, amountIn, slippageBps);
+  }
+  signatureStatus(signature: string) {
+    return this.venues.orca.signatureStatus(signature);
+  }
 }
 
 interface MockPosition {

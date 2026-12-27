@@ -122,11 +122,20 @@ export interface AgentConfig {
   signals: "mock" | "live";
   executionEnabled: boolean;
   /**
-   * LP strategies. venue mock: an in-memory pool (sample data). orca: Orca Whirlpools on mainnet, the
-   * position owned by a per-account local wallet (dev custody: ATTESTATION=dev only).
+   * LP strategies. venue mock: an in-memory pool (sample data). orca: the mainnet venues (Orca
+   * Whirlpools and Meteora DLMM, each pool on its own), the position owned by a per-account local
+   * wallet (dev custody: ATTESTATION=dev only). paper: virtual positions on live Orca mainnet reads,
+   * nothing ever sent (adapters/paperLp.ts).
    */
   lp: {
-    venue: "mock" | "orca";
+    venue: "mock" | "orca" | "paper";
+    /**
+     * Mainnet RPC for the LP path's reads when SOLANA_RPC_URL serves another cluster (paper runs
+     * on a devnet agent) and for the Pyth push accounts. LP_VENUE=orca uses SOLANA_RPC_URL.
+     */
+    rpcUrl: string;
+    /** LP_VENUE=paper: USD a fresh paper wallet starts with, split 50/50 at the live price. */
+    paperFundUsd: number;
     /** Execution off only: read and simulate as this funded address, for a dry run before funding. */
     simulateAs: string | null;
     priorityFeeMicroLamports: number;
@@ -311,7 +320,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     signals: oneOf(env, "SIGNALS", ["mock", "live"] as const, "mock"),
     executionEnabled: env.EXECUTION_ENABLED === "1",
     lp: {
-      venue: oneOf(env, "LP_VENUE", ["mock", "orca"] as const, "mock"),
+      venue: oneOf(env, "LP_VENUE", ["mock", "orca", "paper"] as const, "mock"),
+      rpcUrl: env.LP_RPC_URL || "https://api.mainnet-beta.solana.com",
+      paperFundUsd: num(env, "LP_PAPER_FUND_USD", 50),
       simulateAs: env.LP_SIMULATE_AS || null,
       priorityFeeMicroLamports: num(env, "LP_PRIORITY_FEE_MICROLAMPORTS", 50_000),
       engine: oneOf(env, "LP_ENGINE", ["rules", "model"] as const, "rules"),
@@ -354,6 +365,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.chain !== "solana") throw new Error("LP_VENUE=orca needs CHAIN=solana");
     if (cfg.solana.cluster !== "mainnet-beta") throw new Error("LP_VENUE=orca needs SOLANA_CLUSTER=mainnet-beta: the Orca pools it allows are on mainnet");
   }
+  if (cfg.lp.venue === "paper") {
+    // Paper never signs or sends: any cluster, since it reads mainnet through LP_RPC_URL. It is a
+    // dev tool all the same: positions are virtual and the card says so.
+    if (cfg.attestation !== "dev") throw new Error("LP_VENUE=paper is a dev run: it needs ATTESTATION=dev");
+    if (cfg.chain !== "solana") throw new Error("LP_VENUE=paper needs CHAIN=solana");
+    if (!(cfg.lp.paperFundUsd > 0)) throw new Error("LP_PAPER_FUND_USD must be positive");
+  }
   if (cfg.lp.engine === "model") {
     // The model only follows LP theses in development until an LP adapter clears its bars; it
     // never drives real funds. ENGINE=local already requires a loopback server.
@@ -362,6 +380,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.lp.venue === "orca" && cfg.executionEnabled) throw new Error("LP_ENGINE=model never drives real funds: use LP_ENGINE=rules with LP_VENUE=orca and EXECUTION_ENABLED=1");
   }
   if (cfg.lp.simulateAs) {
+    if (cfg.lp.venue !== "orca") throw new Error("LP_SIMULATE_AS is for the Orca dry run: it needs LP_VENUE=orca");
     if (!isSolanaAddress(cfg.lp.simulateAs)) throw new Error("LP_SIMULATE_AS is not a Solana address");
     if (cfg.executionEnabled) throw new Error("LP_SIMULATE_AS is for a dry run: it needs EXECUTION_ENABLED=0");
   }

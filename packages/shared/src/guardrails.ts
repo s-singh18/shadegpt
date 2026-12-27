@@ -12,11 +12,14 @@ import { rangeHalfWidthPct } from "./clmm";
 import {
   LP_FEE_RESERVE_SOL,
   LP_LOCAL_WALLET_CAP_USD,
+  LP_MAX_DLMM_BINS,
   LP_MAX_ORACLE_DEVIATION_PCT,
   LP_UNREFUNDED_RENT_ALLOWANCE_SOL,
   type LpAction,
   type LpConfig,
+  dlmmBinRange,
   lpPool,
+  lpPositionRentSol,
 } from "./lp";
 import {
   PERP_FEE_RESERVE_SOL,
@@ -59,6 +62,7 @@ export const GuardrailRule = z.enum([
   "lp_position_cap",
   "lp_local_hard_cap",
   "lp_range_too_narrow",
+  "lp_range_too_wide",
   "lp_gate_closed",
   "lp_recentre_wait",
   "lp_daily_rebalance_limit",
@@ -328,8 +332,11 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
   if (action.kind === "HOLD") return { ok: true, violations: [] };
 
   const v: Violation[] = [];
-  if (action.pool !== config.pool || !lpPool(action.pool)) {
+  const pool = lpPool(action.pool);
+  if (action.pool !== config.pool || !pool) {
     v.push({ rule: "lp_pool_not_allowed", message: `Pool ${action.pool.slice(0, 8)}… is not this strategy's allowed pool.` });
+  } else if (pool.venue !== config.venue) {
+    v.push({ rule: "lp_pool_not_allowed", message: `${pool.name} is a ${pool.venue} pool, but the strategy is set for ${config.venue}.` });
   }
   if (ctx.pendingTx) v.push({ rule: "lp_pending_tx", message: "An earlier transaction is not yet confirmed." });
 
@@ -349,6 +356,13 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
       const half = rangeHalfWidthPct(lo, hi);
       if (half < config.minRangeWidthPct - EPS) {
         v.push({ rule: "lp_range_too_narrow", message: `±${half.toFixed(2)}% is narrower than the ±${config.minRangeWidthPct}% minimum.` });
+      }
+      // A Meteora position the agent opens holds at most LP_MAX_DLMM_BINS bins (one transaction).
+      if (pool?.venue === "meteora") {
+        const { bins } = dlmmBinRange(pool, lo, hi);
+        if (bins > LP_MAX_DLMM_BINS) {
+          v.push({ rule: "lp_range_too_wide", message: `±${half.toFixed(2)}% spans ${bins} bins of ${pool.binStep} bp; a position holds at most ${LP_MAX_DLMM_BINS}.` });
+        }
       }
     }
     // Opening needs the gate open; recentring while in the market needs it above the leave level.
@@ -384,8 +398,12 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
     if (action.swapUsd > 0 && action.swapImpactBps > config.maxSwapSlippageBps + EPS) {
       v.push({ rule: "lp_slippage", message: `Swap impact ${action.swapImpactBps.toFixed(0)} bps is over the ${config.maxSwapSlippageBps} bps limit.` });
     }
-    if (action.solLeftAfter < LP_FEE_RESERVE_SOL - EPS) {
-      v.push({ rule: "lp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${LP_FEE_RESERVE_SOL} SOL kept for fees.` });
+    // An open also pays the position's refundable rent out of what is left (Meteora: about 0.042 SOL).
+    const opening = action.kind === "OPEN" || action.kind === "REBALANCE";
+    const rent = opening && pool ? lpPositionRentSol(pool) : 0;
+    if (action.solLeftAfter < LP_FEE_RESERVE_SOL + rent - EPS) {
+      const kept = rent ? `${LP_FEE_RESERVE_SOL} SOL kept for fees plus ${rent} SOL of position rent` : `${LP_FEE_RESERVE_SOL} SOL kept for fees`;
+      v.push({ rule: "lp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${kept}.` });
     }
   }
   return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };

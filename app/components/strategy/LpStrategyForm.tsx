@@ -1,11 +1,12 @@
 "use client";
-// An LP strategy: provide liquidity to one allowed Orca pool, by rules, inside hard limits. The
-// strategy is sealed in this browser exactly like a trading strategy; our server gets ciphertext.
-// The position itself is public on chain (anyone can see a wallet's Orca positions).
+// An LP strategy: provide liquidity to one allowed Orca or Meteora pool, by rules, inside hard
+// limits. The strategy is sealed in this browser exactly like a trading strategy; our server gets
+// ciphertext. The position itself is public on chain (anyone can see a wallet's positions).
 import {
   LP_LOCAL_WALLET_CAP_USD,
   LP_POOLS,
   LpConfig,
+  dlmmMaxRangePct,
   StrategyPayload,
   aad,
   defaultLevers,
@@ -72,6 +73,10 @@ export function LpStrategyForm({ existing, template }: { existing: OpenedStrateg
     ...(lp.maxPositionUsd > LP_LOCAL_WALLET_CAP_USD ? [`A local-wallet position is capped at $${LP_LOCAL_WALLET_CAP_USD}; the agent refuses anything larger.`] : []),
   ];
   const pool = LP_POOLS.find((p) => p.address === lp.pool) ?? LP_POOLS[0]!;
+  // One Meteora position holds 70 bins: a wider range would be refused on every check.
+  if (pool.venue === "meteora" && lp.rangeWidthPct > dlmmMaxRangePct(pool)) {
+    problems.push(`On ${pool.name} the range can be at most ±${dlmmMaxRangePct(pool).toFixed(1)}% (70 bins of ${pool.binStep} bp).`);
+  }
   const templateId = existing?.payload?.templateId ?? template?.id;
 
   async function save(next: LpConfig, label: string) {
@@ -122,10 +127,15 @@ export function LpStrategyForm({ existing, template }: { existing: OpenedStrateg
         <BriefCard type="financial" name={name} setName={setName} brief={thesis} setBrief={setThesis} examples={[LP_EXAMPLE]} />
         <Card title="Pool and range">
           <Row label="Pool" hint="Only allowed pools; anything else is refused in code.">
-            <select aria-label="Pool" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 text-sm" value={lp.pool} onChange={(e) => set("pool", e.target.value)}>
+            <select aria-label="Pool" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 text-sm" value={lp.pool}
+              onChange={(e) => {
+                const next = LP_POOLS.find((p) => p.address === e.target.value);
+                if (next) setLp((c) => ({ ...c, pool: next.address, venue: next.venue }));
+              }}
+            >
               {LP_POOLS.map((p) => (
                 <option key={p.address} value={p.address}>
-                  Orca {p.name}
+                  {p.venue === "orca" ? `Orca ${p.name}` : p.name}
                 </option>
               ))}
             </select>
