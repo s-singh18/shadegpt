@@ -5,6 +5,7 @@
 //   pnpm bench:load --interval 1 --llm-ms 8000        # 1-minute evaluations, a slower model
 //   pnpm bench:load --scale 0.02 --progress           # finer timing, per-tick output
 //   pnpm bench:load --concurrency 1,8,32              # compare TICK_CONCURRENCY settings
+//   pnpm bench:load --legacy                          # per-account balance reads, full work fetches
 //
 // Writes the full per-tick record to agent/bench/runs/load-<timestamp>.json (gitignored).
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -27,6 +28,7 @@ const { values: a } = parseArgs({
     concurrency: { type: "string", default: "1" },
     scale: { type: "string", default: "0.05" },
     seed: { type: "string", default: "1" },
+    legacy: { type: "boolean", default: false },
     progress: { type: "boolean", default: false },
   },
 });
@@ -42,7 +44,7 @@ for (const m of modes)
 const s = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const results: BenchResult[] = [];
 console.log(
-  `tick ${a["tick-seconds"]}s · interval ${a.interval} min · LLM ${a["llm-ms"]} ms · RPC ${a["rpc-ms"]} ms · signals ${a["signals-ms"]} ms · exec ${a["exec-ms"]} ms · swap rate ${a["swap-rate"]} · scale ${a.scale}\n`,
+  `tick ${a["tick-seconds"]}s · interval ${a.interval} min · LLM ${a["llm-ms"]} ms · RPC ${a["rpc-ms"]} ms · signals ${a["signals-ms"]} ms · exec ${a["exec-ms"]} ms · swap rate ${a["swap-rate"]} · scale ${a.scale}${a.legacy ? " · LEGACY (unbatched balances, full work)" : ""}\n`,
 );
 console.log(
   "mode   conc  strategies  LLM/tick  RPC/tick  CPU/tick  avg tick  p95 tick  max tick  work KB  results KB  RSS MB  fits",
@@ -65,6 +67,7 @@ for (const mode of modes) {
         scale: num("scale"),
         seed: num("seed"),
         concurrency: conc,
+        legacy: a.legacy,
         onTick: a.progress
           ? (t) =>
               console.error(

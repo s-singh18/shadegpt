@@ -270,7 +270,11 @@ export async function tick(d: Deps): Promise<TickSummary> {
       throw e;
     }));
   const balanceCache = new Map<string, Amounts>();
+  /** Reads the batch found unreadable (shade_pool: agent copy not re-sealed yet). Thrown as is. */
+  const unreadable = new Map<string, BalanceUnreadableError>();
   const getBalances = async (accountId: string) => {
+    const u = unreadable.get(accountId);
+    if (u) throw u;
     let b = balanceCache.get(accountId);
     if (!b) {
       b = await d.market.balances(accountId);
@@ -278,6 +282,20 @@ export async function tick(d: Deps): Promise<TickSummary> {
     }
     return b;
   };
+  // Every account is read this tick (the snapshot pass alone reads each one), so read them all now
+  // in as few RPC calls as the market allows. An account the batch failed is read alone later,
+  // and a failed batch just leaves every account to its own read.
+  const accountIds = [...new Set([...opened.values()].map((o) => o.work.accountId))];
+  if (d.market.balancesMany && accountIds.length) {
+    try {
+      for (const [id, b] of await d.market.balancesMany(accountIds)) {
+        if (b instanceof BalanceUnreadableError) unreadable.set(id, b);
+        else if (!(b instanceof Error)) balanceCache.set(id, b);
+      }
+    } catch {
+      // fall back to one read per account
+    }
+  }
 
   const attestation = (llm: LlmAttestation | null): AttestationRef => ({
     mode: report.mode,

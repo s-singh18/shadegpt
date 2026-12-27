@@ -39,7 +39,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppClient } from "../src/appClient";
 import { type Executor, MockExecutor } from "../src/adapters/execution";
-import { MockMarket } from "../src/adapters/market";
+import { BalanceUnreadableError, MockMarket } from "../src/adapters/market";
 import { MockSignals } from "../src/adapters/signals";
 import { type ActivationOutcome, type Activator, MockActivator } from "../src/adapters/tradingAccount";
 import { MockWithdrawer } from "../src/adapters/withdraw";
@@ -1095,5 +1095,59 @@ describe("tick: bounded concurrency", () => {
     for (const acct of [ACCOUNT, BOB, "carol.near"]) addStrategy({ autonomy: "autopilot" }, acct, acct);
     await tick({ ...deps(new Overlap()), market: counted, concurrency: 8 });
     expect(reads).toBe(1);
+  });
+});
+
+describe("tick: batched balance reads", () => {
+  const ACCOUNTS = [ACCOUNT, "bob.near", "carol.near"];
+
+  /** The mock market, counting single and batched reads; `batch` can replace the batched read. */
+  function counting(batch?: (ids: string[]) => Promise<Map<string, Awaited<ReturnType<MockMarket["balances"]>> | Error>>) {
+    const n = { single: [] as string[], batches: 0 };
+    const inner = market;
+    const m = Object.assign(Object.create(Object.getPrototypeOf(inner)), inner, {
+      balances: async (id: string) => {
+        n.single.push(id);
+        return inner.balances(id);
+      },
+      balancesMany: async (ids: string[]) => {
+        n.batches++;
+        return batch ? batch(ids) : inner.balancesMany(ids);
+      },
+    }) as MockMarket;
+    return { m, n };
+  }
+
+  it("reads every account in one batched call and no single reads", async () => {
+    for (const a of ACCOUNTS) addStrategy({ autonomy: "autopilot" }, a, a);
+    const { m, n } = counting();
+    const summary = await tick({ ...deps(new MockModel("hold")), market: m });
+    expect(summary.evaluated).toBe(3);
+    expect(n.batches).toBe(1);
+    expect(n.single).toEqual([]);
+    expect(app.last!.snapshots).toHaveLength(3);
+  });
+
+  it("reads an account the batch failed on its own, and every account when the whole batch fails", async () => {
+    for (const a of ACCOUNTS) addStrategy({ autonomy: "autopilot" }, a, a);
+    const partly = counting(async (ids) => new Map(ids.map((id) => [id, id === "bob.near" ? new Error("429") : { USDC: 5000, NEAR: 0, ETH: 0, SOL: 0 }])));
+    expect((await tick({ ...deps(new MockModel("hold")), market: partly.m })).evaluated).toBe(3);
+    expect(partly.n.single).toEqual(["bob.near"]);
+
+    const down = counting(async () => {
+      throw new Error("rpc down");
+    });
+    expect((await tick({ ...deps(new MockModel("hold")), market: down.m, evalOverrideMs: 0 })).evaluated).toBe(3);
+    expect(new Set(down.n.single)).toEqual(new Set(ACCOUNTS));
+  });
+
+  it("an account the batch found unreadable holds with the reason, without reading it again", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    const { m, n } = counting(async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError("agent copy not re-sealed yet")])));
+    await tick({ ...deps(new MockModel("hold")), market: m });
+    expect(n.single).toEqual([]);
+    const r = receipts(app.last);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ status: "error", note: "agent copy not re-sealed yet" });
   });
 });

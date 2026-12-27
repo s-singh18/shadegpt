@@ -51,6 +51,33 @@ describe("SolanaVaultMarket.balances", () => {
     await expect(down.balances(OWNER)).rejects.toThrow(/429/);
   });
 
+  it("batches many owners into getMultipleAccounts calls of at most 100 addresses, each owner whole in one call", async () => {
+    const owners = await Promise.all(
+      Array.from({ length: 70 }, async (_, i) => (await createKeyPairSignerFromPrivateKeyBytes(new Uint8Array(32).fill(i + 1))).address as string),
+    );
+    // Each owner's USDC is i+1, keyed by its vault's USDC token account.
+    const usdcAta = new Map<string, number>();
+    for (const [i, o] of owners.entries()) usdcAta.set(await ataAddress(await vaultAddress(PROGRAM, o), USDC_DEV), i + 1);
+    const calls: string[][] = [];
+    const m = new SolanaVaultMarket(cfg(), {
+      readAccounts: async (a) => {
+        calls.push(a);
+        if (calls.length === 2) throw new Error("429");
+        return a.map((addr) => tokenAccount(BigInt((usdcAta.get(addr) ?? 0) * 1e6)));
+      },
+    });
+    const got = await m.balancesMany(owners);
+    // Devnet trades USDC and SOL: 3 addresses an owner, 33 owners a call.
+    expect(calls.map((c) => c.length)).toEqual([99, 99, 12]);
+    expect(got.size).toBe(70);
+    const failed = owners.filter((o) => got.get(o) instanceof Error);
+    expect(failed).toHaveLength(33); // the failed call fails only its own owners...
+    for (const [i, o] of owners.entries()) {
+      const b = got.get(o)!;
+      if (!(b instanceof Error)) expect(b.USDC).toBe(i + 1); // ...and the others decode as one read would
+    }
+  });
+
   it("parses an SPL token account's amount", () => {
     expect(tokenAmount(tokenAccount(42n))).toBe(42n);
     expect(() => tokenAmount(new Uint8Array(10))).toThrow();
