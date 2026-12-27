@@ -193,6 +193,15 @@ Web (`app/.env.example`, `deploy/env.example`):
 2. **Agent:** push the `agent` image, pin its digest in `deploy/agent.dstack.yaml`, and deploy it on Phala Cloud / dstack with the secrets as encrypted env vars.
 3. **Allowlist:** read the agent's `measurementHash` from the enclave badge, set `ENCLAVE_MEASUREMENTS`, and rebuild `web`. Until then the UI refuses to seal anything.
 
+**Reference deployment (decided 2026-12-26):**
+
+| Part | Where | ~Cost/month |
+|---|---|---|
+| App host | a DigitalOcean droplet. It holds only ciphertext, so it needs no TEE | $12–24 |
+| Agent | Phala Cloud, tdx.small (1 vCPU / 2 GB); move to tdx.medium (2 vCPU / 4 GB, ~$85) if load needs it | ~$42 |
+
+The agent must run in a TEE that users can attest, so it does not go on ICP canisters (node providers can read canister state), Akash (TEE attestation not ready) or AWS (no Intel TDX). With GCP credits, dstack-cloud on GCP TDX VMs is the self-hosting path. See ROADMAP › Hosting and agent payments.
+
 ## MVP status: what is real and what is a stand-in
 
 Working and tested on mocks: the full loop, from sealing through guardrails and approvals to execution, receipts, the dashboard and attestation checks.
