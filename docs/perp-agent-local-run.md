@@ -146,4 +146,7 @@ Restart the app, connect your wallet, and open **Agents → Leverage Trader**. T
 
 | Date (UTC) | Step | What happened | Fees + swap | Borrow | SOL spent / refunded | P&L | Notes |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 2026-12-27 19:34 | Fund (test) | 5 USDC + 0.05 SOL from 2H89…aB4 to 2SHq…iYSR, one transaction (`fMCB5qCv…`) | — | — | 0.05 SOL in | — | A small test first. The dry run then refused day 0 correctly: $11.98 is over 1× the $6.83 equity (USDC plus SOL above the 0.02 reserve), and its $1.26 stop-out risk is over 5%. |
+| 2026-12-27 20:00 | Fund (top-up) | +25 USDC, 0 SOL (`FfHP1r2v…`), wallet at 30 USDC + 0.05 SOL | — | — | — | — | The loss baseline wasn't set yet (equity was under $10), so the top-up counts as the first funding. |
+| 2026-12-27 ~20:10 | Dry run | Long at 1.2x quoted at $11.98 on $9.98 collateral after fees, entry 60.92, stop 10.25% away, liquidation 10.32; checked, signed and simulated (335,754 CU) | — | — | — | — | All limits passed. |
+| 2026-12-27 ~20:10 | Day 0 live | Open `5dkykjgt…` (slot 486725019), position read back as long $11.98 on $9.98, entry 60.91, liquidation 10.32, stop 54.67 resting on Jupiter; close `4YAsdzyD…` (slot 486725060, 41 slots later). Both finalized | −0.039925 USDC, 0.33% of size (model: about 0.31% for a long, swap both ways included) | ≈0 (held about 16 s) | −0.002809 at close, +0.001887 refunded when the keeper closed two request accounts; net −0.000922 | −$0.04 USDC, −0.00092 SOL | Jupiter accepted $9.98 of collateral after fees, so its $10 minimum applies before the open fee. 0.000886 SOL stays as rent in the wallet's Jupiter position account (`FRW1bYxX…`, 216 bytes), which stays open and is reused by later opens. Network fees were 0.000036 SOL. |

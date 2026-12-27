@@ -7,6 +7,7 @@ import { SHADE_POOL } from "@/lib/client/shadePool";
 import { shownAssets } from "@/lib/client/solana";
 import { type useSnapshot, useVault, useWalletHoldings } from "@/lib/client/hooks";
 import { useApp } from "../Providers";
+import { PreviewNote } from "../game";
 import { ErrorNote, Pill, ago, fmtUnits, usd } from "../ui";
 
 export const MASK = "****";
@@ -89,10 +90,11 @@ function SnapshotStatus({ data }: { data: SnapshotData }) {
 
 /**
  * The connected wallet's own balances, read from the chain. Prices come from the agent's last
- * snapshot when there is one; otherwise they show "—". Shares of the account are the vault's, so
- * they don't apply here.
+ * snapshot when there is one; otherwise they show "—". On a mock market those prices are sample
+ * data, so a PreviewNote says so (rule 4). Shares of the account are the vault's, so they don't
+ * apply here.
  */
-function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot["prices"] }) {
+function WalletHoldings({ hidden, prices, samplePrices }: { hidden: boolean; prices?: Snapshot["prices"]; samplePrices: boolean }) {
   const { data, error } = useWalletHoldings();
   const { data: vault } = useVault();
   if (!data) return error ? <ErrorNote error={`Couldn't read your wallet: ${error}`} /> : <p className="text-sm text-dim">Reading your wallet…</p>;
@@ -103,6 +105,11 @@ function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot
         <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
         <Pill tone="warn">wallet balance (on chain)</Pill>
       </div>
+      {prices && samplePrices && (
+        <div className="mt-3">
+          <PreviewNote>Sample prices: the agent runs on a mock market, so these prices and values aren&apos;t live. The balances are real.</PreviewNote>
+        </div>
+      )}
       <ul className="mt-3 divide-y divide-line">
         {shownAssets(data.amounts).map((a) => (
           <HoldingRow key={a} asset={a} amount={data.amounts[a]} price={prices?.[a] ?? null} pct={null} hidden={hidden} />
@@ -114,7 +121,7 @@ function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot
           : noVault
             ? "No vault yet: create one below and fund it; your agents trade from it."
             : "Your agents trade from the vault below, not from this balance."}
-        {prices && " Prices from the agent's last snapshot."}
+        {prices && (samplePrices ? " Sample prices from the agent's mock market." : " Prices from the agent's last snapshot.")}
       </p>
     </div>
   );
@@ -123,7 +130,7 @@ function WalletHoldings({ hidden, prices }: { hidden: boolean; prices?: Snapshot
 export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean }) {
   const { deposits } = useApp();
   const s = data?.snapshot;
-  if (deposits === "live") return <WalletHoldings hidden={hidden} prices={s?.prices} />;
+  if (deposits === "live") return <WalletHoldings hidden={hidden} prices={s?.prices} samplePrices={s?.balanceSource === "mock"} />;
   if (!s || s.error) return <SnapshotStatus data={data} />;
   const alloc = allocationPct(s.balances, s.prices);
   const shown = shownAssets(s.balances);

@@ -32,3 +32,7 @@ pnpm lint
 4. **Label sample data as sample data.** Any UI backed by mock or sample data must show a `PreviewNote` saying so until it is live.
 5. **Keep integrations behind their adapters.** Every external service has a mock adapter. Real chain calls stay behind `EXECUTION_ENABLED`.
 6. Run `pnpm typecheck` and `pnpm test` before calling a change done.
+7. **This folder runs a live trading agent: never change its branch.** The Leverage Trader trades real money from `pnpm dev` in this checkout, on `main`. A checkout, switch, stash, reset or rebase here swaps the code out from under it and crashes it (this happened twice on 2026-12-27).
+   - For work on another branch, use a separate worktree: `git worktree add ../shadegpt-<topic> -b <branch>`.
+   - Never stash, reset or discard uncommitted changes you didn't make in this folder.
+   - If you find this folder on another branch, stop and tell Sohil. Don't switch it back yourself.
