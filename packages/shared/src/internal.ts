@@ -14,8 +14,14 @@ export const WorkStrategy = z.object({
   stateEnvelope: SymEnvelope.nullable(),
   /** The browser's long-term memory digest, sealed to the enclave (aad.memory). */
   memoryEnvelope: SealedEnvelope.nullable().default(null),
+  /** The row's revision: bumped on every change to it. Lets the app send only what changed. */
+  rev: z.number().int().nonnegative().optional(),
 });
 export type WorkStrategy = z.infer<typeof WorkStrategy>;
+
+/** A strategy unchanged since the agent's cursor: the agent uses its cached copy at this rev. */
+export const WorkStrategyRef = z.object({ id: z.uuid(), rev: z.number().int().nonnegative() });
+export type WorkStrategyRef = z.infer<typeof WorkStrategyRef>;
 
 export const ApprovalSignature = z.object({
   publicKey: z.string(),
@@ -38,7 +44,15 @@ export const WorkApproval = z.object({
 export type WorkApproval = z.infer<typeof WorkApproval>;
 
 export const WorkResponse = z.object({
+  /**
+   * Every strategy in full, or, when the agent asked with ?since=<cursor>, only those changed
+   * since then; the rest are in `unchanged`. Every strategy is in one list or the other, so one
+   * in neither was deleted.
+   */
   strategies: z.array(WorkStrategy),
+  unchanged: z.array(WorkStrategyRef).optional(),
+  /** Pass back as ?since= next time. Absent from an app that doesn't serve deltas. */
+  cursor: z.number().int().nonnegative().optional(),
   approvals: z.array(WorkApproval),
   /** Strategy ids that already have an undecided approval (don't stack another). */
   pendingApprovalStrategyIds: z.array(z.uuid()),

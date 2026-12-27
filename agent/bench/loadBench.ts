@@ -51,6 +51,7 @@ import { buildReport } from "../src/enclave/attestation";
 import { keysFromRoot } from "../src/enclave/keys";
 import { type DecisionModel, type LlmResult, blankAttestation } from "../src/llm/model";
 import { type Deps, tick } from "../src/loop";
+import { WorkCache } from "../src/workCache";
 
 export type BenchMode = "worst" | "calm";
 
@@ -78,6 +79,11 @@ export interface BenchOptions {
   seed?: number;
   /** Accounts evaluated at once (TICK_CONCURRENCY). Each bench strategy has its own account. Default 1. */
   concurrency?: number;
+  /**
+   * The loop as it was before 2026-12-26: one balance read per account and every sealed strategy
+   * in every work fetch. For comparison with the batched reads and delta fetches. Default false.
+   */
+  legacy?: boolean;
   /** Called after each tick, for progress output. */
   onTick?: (t: TickMeasure) => void;
 }
@@ -116,6 +122,7 @@ export interface BenchResult {
     maxProjectedMs: number;
     avgCpuMs: number;
     avgLlmCalls: number;
+    /** Balance RPC calls per tick. */
     avgBalanceReads: number;
     avgWorkKb: number;
     avgResultsKb: number;
@@ -156,14 +163,30 @@ class Clock {
   }
 }
 
+/**
+ * Accounts per batched balance call: a Solana vault is 5 addresses (the vault and four token
+ * accounts) and getMultipleAccounts takes 100.
+ */
+export const BENCH_ACCOUNTS_PER_CALL = 20;
+
 class LatentMarket implements Market {
   readonly balanceSource = "mock" as const;
+  balancesMany?: Market["balancesMany"];
   constructor(
     private readonly inner: MockMarket,
     private readonly clock: Clock,
     private readonly rpcMs: number,
     private readonly calls: Counts,
-  ) {}
+    batch: boolean,
+  ) {
+    // The calls go out in parallel, as SolanaVaultMarket sends them: one RPC latency in all.
+    if (batch)
+      this.balancesMany = async (ids) => {
+        this.calls.balances += Math.ceil(ids.length / BENCH_ACCOUNTS_PER_CALL);
+        await this.clock.wait(this.rpcMs);
+        return this.inner.balancesMany(ids);
+      };
+  }
   async balances(accountId: string) {
     this.calls.balances++;
     await this.clock.wait(this.rpcMs);
@@ -239,31 +262,49 @@ class StandInModel implements DecisionModel {
   }
 }
 
+/** The app's side of /api/internal: a revision per strategy, served in full or as a delta like agentWork. */
 class BenchApp implements AppClient {
   strategies: WorkStrategy[] = [];
   private byId = new Map<string, WorkStrategy>();
+  private pos = new Map<string, number>();
+  private rev = 0;
+  private readonly cache = new WorkCache();
   lastWorkBytes = 0;
   lastResultsBytes = 0;
+  constructor(private readonly legacy: boolean) {}
   add(ws: WorkStrategy) {
+    ws.rev = ++this.rev;
+    this.pos.set(ws.id, this.strategies.length);
     this.strategies.push(ws);
     this.byId.set(ws.id, ws);
   }
-  async getWork(): Promise<WorkResponse> {
-    const w: WorkResponse = { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [] };
-    // What /api/internal would carry over the wire each tick.
+  private serve = async (since: number | null): Promise<WorkResponse> => {
+    const delta = since !== null && since <= this.rev;
+    const w: WorkResponse = {
+      strategies: delta ? this.strategies.filter((s) => s.rev! > since) : this.strategies,
+      unchanged: delta ? this.strategies.filter((s) => s.rev! <= since).map((s) => ({ id: s.id, rev: s.rev! })) : [],
+      cursor: this.rev,
+      approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [],
+    };
+    // What /api/internal would carry over the wire this tick.
     this.lastWorkBytes = JSON.stringify(w).length;
     return w;
+  };
+  async getWork(): Promise<WorkResponse> {
+    return this.legacy ? this.serve(null) : this.cache.get(this.serve);
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.lastResultsBytes = JSON.stringify(b).length;
-    for (const s of b.states) {
-      const ws = this.byId.get(s.strategyId);
-      if (ws) ws.stateEnvelope = s.envelope;
-    }
-    for (const s of b.strategyStatus) {
-      const ws = this.byId.get(s.id);
-      if (ws) ws.status = s.status;
-    }
+    // A copy with a new revision, as the app's row would be: the agent's cache keeps the old one.
+    const update = (id: string, change: Partial<WorkStrategy>) => {
+      const ws = this.byId.get(id);
+      if (!ws) return;
+      const next = { ...ws, ...change, rev: ++this.rev };
+      this.byId.set(id, next);
+      this.strategies[this.pos.get(id)!] = next;
+    };
+    for (const s of b.states) update(s.strategyId, { stateEnvelope: s.envelope });
+    for (const s of b.strategyStatus) update(s.id, { status: s.status });
   }
 }
 
@@ -283,9 +324,9 @@ export async function runLoadBench(o: BenchOptions): Promise<BenchResult> {
   const keys = keysFromRoot(new Uint8Array(32).map((_, i) => (i * 7 + (o.seed ?? 1)) & 0xff));
   const report = await buildReport(cfg, keys);
   const user = generateX25519();
-  const app = new BenchApp();
+  const app = new BenchApp(o.legacy ?? false);
   const mock = new MockMarket(null, { walk: false, startingUsdc: 2000, feeBps: 15 });
-  const market = new LatentMarket(mock, clock, o.rpcMs, calls);
+  const market = new LatentMarket(mock, clock, o.rpcMs, calls, !o.legacy);
   const signals = new LatentSignals(o.mode, clock, o.signalsMs, calls);
   let now = START;
 

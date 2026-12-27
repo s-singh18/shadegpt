@@ -332,3 +332,91 @@ describe("store", () => {
     expect(listApprovals(ACCOUNT)).toHaveLength(1);
   });
 });
+
+describe("agentWork: only what changed since the agent's cursor", () => {
+  const ids = (xs: { id: string }[] | undefined) => (xs ?? []).map((x) => x.id).sort();
+  const stateBatch = (strategyId: string, seq: number) => ({
+    ...emptyResults(),
+    enclave: null,
+    states: [{ strategyId, envelope: sealSym(keys.stateKey, aad.state(strategyId), { v: 1, seq }) }],
+  });
+
+  it("sends strategies changed since the cursor in full, the rest as {id, rev}, and a deleted one in neither", () => {
+    const [a, b, c] = [sealStrategy(), sealStrategy(), sealStrategy()];
+    for (const s of [a, b, c]) saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    const full = agentWork();
+    expect(ids(full.strategies)).toEqual(ids([a, b, c]));
+    expect(full.unchanged).toEqual([]);
+    const cursor = full.cursor!;
+
+    // Nothing changed: no sealed blob goes over the wire.
+    const quiet = agentWork(cursor);
+    expect(quiet.strategies).toEqual([]);
+    expect(ids(quiet.unchanged)).toEqual(ids([a, b, c]));
+    expect(quiet.cursor).toBe(cursor);
+
+    applyResults(stateBatch(a.id, 1)); // the agent's checkpoint
+    saveStrategyMemory(ACCOUNT, b.id, seal(keys.encPublic, aad.memory(b.id, ACCOUNT), buildDigest(b.id, [], Date.now())));
+    deleteStrategy(ACCOUNT, c.id);
+    const delta = agentWork(cursor);
+    expect(ids(delta.strategies)).toEqual(ids([a, b]));
+    expect(delta.unchanged).toEqual([]);
+    expect(delta.cursor).toBeGreaterThan(cursor);
+
+    // Setting a status it already has changes nothing, so it moves nothing.
+    setStrategyStatus(ACCOUNT, a.id, "active");
+    expect(agentWork(delta.cursor).strategies).toEqual([]);
+    setStrategyStatus(ACCOUNT, a.id, "paused");
+    expect(ids(agentWork(delta.cursor).strategies)).toEqual([a.id]);
+  });
+
+  it("a cursor ahead of the app's (restored or reset database) gets everything in full", () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    const w = agentWork(agentWork().cursor! + 50);
+    expect(ids(w.strategies)).toEqual([s.id]);
+    expect(w.unchanged).toEqual([]);
+  });
+
+  it("never hands a deleted strategy's revision to the next change", () => {
+    const [a, b] = [sealStrategy(), sealStrategy()];
+    saveStrategy(ACCOUNT, a.id, a.envelope, a.userEnvelope);
+    saveStrategy(ACCOUNT, b.id, b.envelope, b.userEnvelope); // b holds the newest revision
+    const cursor = agentWork().cursor!;
+    deleteStrategy(ACCOUNT, b.id);
+    applyResults(stateBatch(a.id, 1));
+    expect(ids(agentWork(cursor).strategies)).toEqual([a.id]);
+  });
+
+  it("the agent's cache over deltas: same ticks, and Forget still beats the tick in flight", async () => {
+    const { WorkCache } = await import("../../agent/src/workCache");
+    const cache = new WorkCache();
+    const served: number[] = [];
+    deps.app = {
+      getWork: () =>
+        cache.get(async (since) => {
+          const w = agentWork(since ?? undefined);
+          served.push(w.strategies.length);
+          return w;
+        }),
+      postResults: async (b) => void applyResults(b),
+    };
+    deps.model = new MockModel("hold");
+    const [a, b] = [sealStrategy(), sealStrategy()];
+    saveStrategy(ACCOUNT, a.id, a.envelope, a.userEnvelope);
+    saveStrategy(ACCOUNT, b.id, b.envelope, b.userEnvelope);
+    expect((await tick(deps)).evaluated).toBe(2); // full fetch
+    expect((await tick(deps)).evaluated).toBe(2); // both checkpoints came back in full
+    deps.evalOverrideMs = 60 * 60_000; // not due from here: no new checkpoints
+    expect((await tick(deps)).strategies).toBe(2); // carries the second tick's two checkpoints
+    expect((await tick(deps)).strategies).toBe(2); // nothing changed: only references are sent
+    expect(served).toEqual([2, 2, 2, 0]);
+
+    // Forget: the cleared row is sent in full, which is what lifts the barrier.
+    forgetStrategyMemory(ACCOUNT, a.id);
+    const s = await tick(deps);
+    expect(s.strategies).toBe(2);
+    expect(served.at(-1)).toBe(1);
+    expect(agentWork().strategies.find((x) => x.id === a.id)!.stateEnvelope).toBeNull();
+  });
+});

@@ -141,6 +141,26 @@ function migrate(db: DatabaseSync): void {
   addColumn("strategies", "memory", "TEXT");
   addColumn("receipts", "acked_at", "INTEGER");
   addColumn("strategies", "state_cleared_at", "INTEGER");
+  addColumn("strategies", "rev", "INTEGER NOT NULL DEFAULT 0");
+  // Every change to what the agent is served moves the strategy to a new revision, so the agent's
+  // work fetch carries only the strategies changed since its last one (agentWork). The counter
+  // only goes up: MAX(rev) would hand a deleted row's number to the next change, and an agent
+  // whose cursor was that number would never see it.
+  const bump = `
+    UPDATE counters SET value = value + 1 WHERE name = 'strategy_rev';
+    UPDATE strategies SET rev = (SELECT value FROM counters WHERE name = 'strategy_rev') WHERE id = NEW.id;`;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS counters (
+      name  TEXT PRIMARY KEY,
+      value INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    INSERT OR IGNORE INTO counters (name, value) VALUES ('strategy_rev', 0);
+    CREATE TRIGGER IF NOT EXISTS strategies_rev_insert AFTER INSERT ON strategies BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS strategies_rev_update AFTER UPDATE OF account_id, envelope, state, memory, status ON strategies
+      WHEN OLD.account_id IS NOT NEW.account_id OR OLD.envelope IS NOT NEW.envelope OR OLD.state IS NOT NEW.state
+        OR OLD.memory IS NOT NEW.memory OR OLD.status IS NOT NEW.status
+    BEGIN ${bump} END;
+  `);
 }
 
 /** Run fn in one write transaction. node:sqlite is synchronous, so no other request interleaves. */

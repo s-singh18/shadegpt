@@ -5,5 +5,7 @@ import { agentWork } from "@/lib/server/store";
 
 export const GET = handle(async (req: Request) => {
   requireInternal(req);
-  return json(agentWork());
+  // ?since=<cursor> from the agent's last fetch: only strategies changed since are sent in full.
+  const since = new URL(req.url).searchParams.get("since");
+  return json(agentWork(since !== null && /^\d+$/.test(since) ? Number(since) : undefined));
 });

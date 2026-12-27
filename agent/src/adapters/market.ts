@@ -44,6 +44,12 @@ export interface Quote extends QuoteSummary {
 export interface Market {
   balanceSource: "confidential" | "intents-public" | "testnet-public" | "vault-public" | "ledger-private" | "mock";
   balances(accountId: string): Promise<Amounts>;
+  /**
+   * Many accounts' balances in as few RPC calls as the venue allows (the loop reads every account
+   * each tick). An account whose read failed maps to its Error; the caller reads it again alone.
+   * Optional: a market without it is read one account at a time.
+   */
+  balancesMany?(accountIds: string[]): Promise<Map<string, Amounts | Error>>;
   prices(): Promise<Amounts>;
   quote(req: QuoteRequest): Promise<Quote>;
 }
@@ -58,6 +64,16 @@ export class BalanceUnreadableError extends Error {
     super(message);
     this.name = "BalanceUnreadableError";
   }
+}
+
+/** The most addresses one Solana getMultipleAccounts call takes. */
+export const MAX_ACCOUNTS_PER_RPC = 100;
+
+/** Splits xs into runs of at most n. */
+export function chunks<T>(xs: T[], n: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
+  return out;
 }
 
 /** How long a dry quote counts as fresh for the guardrails. */
@@ -97,6 +113,12 @@ export class MockMarket implements Market {
     const a = { ...this.account(accountId) };
     this.save();
     return a;
+  }
+
+  async balancesMany(accountIds: string[]): Promise<Map<string, Amounts | Error>> {
+    const out = new Map<string, Amounts | Error>(accountIds.map((id) => [id, { ...this.account(id) }]));
+    this.save();
+    return out;
   }
 
   /** Each read drifts prices a little (±0.6%), so take-profit and drawdown can happen in dev. */

@@ -74,7 +74,7 @@ import {
 } from "@solana/kit";
 import type { PythPoster } from "@shade/shared/pythPost";
 import type { ExecutionResult, Executor } from "./execution";
-import { BalanceUnreadableError, type Market, type Quote, QUOTE_TTL_MS, type QuoteRequest } from "./market";
+import { BalanceUnreadableError, chunks, MAX_ACCOUNTS_PER_RPC, type Market, type Quote, QUOTE_TTL_MS, type QuoteRequest } from "./market";
 import type { PoolPriceSource } from "./priceSource";
 
 const SECONDS_PER_DAY = 86_400;
@@ -95,6 +95,8 @@ export interface ShadePoolVenue {
   /** The pool and its reserves, or null if the pool doesn't exist. */
   pool(): Promise<PoolView | null>;
   ledger(owner: string): Promise<LedgerState | null>;
+  /** Many owners' ledgers, in order, in as few RPC calls as fit. Optional: else one ledger() each. */
+  ledgerMany?(owners: string[]): Promise<(LedgerState | null)[]>;
   /** The MXE's x25519 key. Throws while keygen hasn't finished. */
   mxeKey(): Promise<Uint8Array>;
   slot(): Promise<bigint>;
@@ -152,6 +154,17 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
   async ledger(owner: string): Promise<LedgerState | null> {
     const data = await this.account(await ledgerAddress(this.cfg.programId, await this.address(), owner));
     return data ? decodeLedger(data) : null;
+  }
+
+  async ledgerMany(owners: string[]): Promise<(LedgerState | null)[]> {
+    const pool = await this.address();
+    const addrs = await Promise.all(owners.map((o) => ledgerAddress(this.cfg.programId, pool, o)));
+    const out: (LedgerState | null)[] = [];
+    for (const group of chunks(addrs, MAX_ACCOUNTS_PER_RPC)) {
+      const { value } = await this.rpc.getMultipleAccounts(group.map((a) => address(a)), { encoding: "base64", commitment: "confirmed" }).send();
+      for (const v of value) out.push(v ? decodeLedger(Buffer.from(v.data[0], "base64")) : null);
+    }
+    return out;
   }
 
   async mxeKey(): Promise<Uint8Array> {
@@ -281,8 +294,26 @@ export class ShadePoolMarket implements Market {
   ) {}
 
   async balances(accountId: string): Promise<Amounts> {
+    return this.balanceOf(accountId, await this.venue.ledger(accountId));
+  }
+
+  /** Every owner's ledger in one batched read (when the venue has one); each decrypted here. */
+  async balancesMany(accountIds: string[]): Promise<Map<string, Amounts | Error>> {
+    const ids = [...new Set(accountIds)];
+    const ledgers = this.venue.ledgerMany ? await this.venue.ledgerMany(ids) : await Promise.all(ids.map((id) => this.venue.ledger(id)));
+    const out = new Map<string, Amounts | Error>();
+    for (const [i, id] of ids.entries()) {
+      try {
+        out.set(id, await this.balanceOf(id, ledgers[i] ?? null));
+      } catch (e) {
+        out.set(id, e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+    return out;
+  }
+
+  private async balanceOf(accountId: string, ledger: LedgerState | null): Promise<Amounts> {
     const out = zeroAmounts();
-    const ledger = await this.venue.ledger(accountId);
     if (!ledger || ledger.exited) return out;
     const secret = this.ledgerKeyFor(accountId);
     const bal = readAgentBalance(ledger, secret, await this.venue.mxeKey());

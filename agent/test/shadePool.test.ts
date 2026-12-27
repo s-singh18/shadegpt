@@ -68,6 +68,26 @@ describe("ShadePoolMarket", () => {
     expect(await market().balances(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
   });
 
+  it("balancesMany: one batched ledger read when the venue has one, each owner as balances() reads it", async () => {
+    const STRANGER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    venue.setDelegate(OWNER, delegate().publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
+    let batched: string[] | null = null;
+    const batching = Object.assign(Object.create(Object.getPrototypeOf(venue)), venue, {
+      ledgerMany: async (owners: string[]) => {
+        batched = owners;
+        return Promise.all(owners.map((o) => venue.ledger(o)));
+      },
+    }) as MockShadePoolVenue;
+    const m = new ShadePoolMarket(batching, price, (a) => keys.solanaLedgerX25519For(a).secretKey);
+    let got = await m.balancesMany([OWNER, STRANGER, OWNER]);
+    expect(batched).toEqual([OWNER, STRANGER]);
+    expect(got.get(OWNER)).toBeInstanceOf(BalanceUnreadableError); // named, not re-sealed yet
+    expect(got.get(STRANGER)).toMatchObject({ USDC: 0, SOL: 0 }); // no ledger
+    venue.deposit(OWNER, x25519.getPublicKey(ownerX), {});
+    got = await market().balancesMany([OWNER]); // the mock venue has no batch: one ledger() each
+    expect(got.get(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
+  });
+
   it("another key named: sees nothing, without the re-seal message", async () => {
     venue.setDelegate(OWNER, delegate().publicKey, x25519.getPublicKey(x25519.utils.randomSecretKey()), { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
     venue.deposit(OWNER, x25519.getPublicKey(ownerX), {});

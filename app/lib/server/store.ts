@@ -306,17 +306,31 @@ function expireApprovals(): void {
 
 // ---- agent side ------------------------------------------------------------------------------
 
-export function agentWork(): WorkResponse {
+/**
+ * Everything the agent needs this tick. With `since` (the cursor it was last served), strategies
+ * unchanged since then go as {id, rev} only: the agent opens every strategy every tick, but most
+ * don't change between ticks, and their sealed blobs are most of the payload. A cursor ahead of
+ * ours (a restored or reset database) gets everything in full.
+ */
+export function agentWork(since?: number): WorkResponse {
   expireApprovals();
   const db = getDb();
-  const strategies = (db.prepare("SELECT id, account_id, status, envelope, state, memory FROM strategies").all() as Row[]).map((r) => ({
+  const cursor = (db.prepare("SELECT value FROM counters WHERE name = 'strategy_rev'").get() as Row).value as number;
+  const delta = since !== undefined && Number.isSafeInteger(since) && since >= 0 && since <= cursor;
+  const cols = "id, account_id, status, envelope, state, memory, rev FROM strategies";
+  const rows = (delta ? db.prepare(`SELECT ${cols} WHERE rev > ?`).all(since) : db.prepare(`SELECT ${cols}`).all()) as Row[];
+  const strategies = rows.map((r) => ({
     id: r.id as string,
     accountId: r.account_id as string,
     status: r.status as StrategyStatus,
     envelope: SealedEnvelope.parse(p(r.envelope)),
     stateEnvelope: r.state ? SymEnvelope.parse(p(r.state)) : null,
     memoryEnvelope: r.memory ? SealedEnvelope.parse(p(r.memory)) : null,
+    rev: r.rev as number,
   }));
+  const unchanged = delta
+    ? (db.prepare("SELECT id, rev FROM strategies WHERE rev <= ?").all(since) as Row[]).map((r) => ({ id: r.id as string, rev: r.rev as number }))
+    : [];
   // The agent has now been served the cleared state, so a checkpoint it sends back is built on
   // that and may be stored. See forgetStrategyMemory.
   db.prepare("UPDATE strategies SET state_cleared_at = NULL WHERE state_cleared_at IS NOT NULL").run();
@@ -343,7 +357,7 @@ export function agentWork(): WorkResponse {
     requestId: r.request_id as string,
     envelope: SealedEnvelope.parse(p(r.envelope)),
   }));
-  return { strategies, approvals, pendingApprovalStrategyIds: pending, recoveryAuths, withdrawRequests };
+  return { strategies, unchanged, cursor, approvals, pendingApprovalStrategyIds: pending, recoveryAuths, withdrawRequests };
 }
 
 /** Applies one agent batch. Returns how many archived receipts were pruned (a count, for logs). */
