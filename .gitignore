@@ -16,3 +16,5 @@ node_modules/
 
 # Strategy research findings — kept local, never pushed (per decision 2026-12-27)
 /findings/
+# Live research jobs (screener) still write here; keep local, never push
+/agent/research/
