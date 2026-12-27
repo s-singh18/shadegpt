@@ -1,6 +1,7 @@
 // Shade Agent entry point. Boot: config → keys (from the TEE) → attestation report → loop.
 // The only listening port is a health check. All other traffic is outbound.
 import http from "node:http";
+import { watchDevParent } from "./devParent";
 import type { AttestationReport } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
 import { LiveSignals, MockSignals } from "./adapters/signals";
@@ -105,6 +106,10 @@ async function main(): Promise<void> {
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
+  watchDevParent(log, () => {
+    shutdown();
+    process.exit(0);
+  });
 
   void run();
 }

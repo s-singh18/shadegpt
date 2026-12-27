@@ -53,6 +53,22 @@ export const SignalToggles = z.object({
 });
 export type SignalToggles = z.infer<typeof SignalToggles>;
 
+/** Words in a brief that mean it depends on a signal, and what the signal is called in the UI. */
+const SIGNAL_MENTIONS: { source: keyof SignalToggles; label: string; pattern: RegExp }[] = [
+  { source: "fearGreed", label: "Fear & Greed", pattern: /\bfear|\bgreed|\bsentiment/i },
+  { source: "funding", label: "Perp funding", pattern: /\bfunding\b/i },
+  { source: "webhook", label: "Custom webhook", pattern: /\bwebhook|\bcustom signal|\bmy (?:own )?signal/i },
+];
+
+/**
+ * Signals a brief refers to but the levers don't subscribe to. The agent gathers exactly the
+ * subscribed signals, so a condition on an unsubscribed one can never be met and the agent holds
+ * forever. A keyword match, so it is a warning shown before sealing, never a block.
+ */
+export function thesisSignalGaps(thesis: string, signals: SignalToggles): { source: keyof SignalToggles; label: string }[] {
+  return SIGNAL_MENTIONS.filter((m) => m.pattern.test(thesis) && !signals[m.source]).map(({ source, label }) => ({ source, label }));
+}
+
 const LeversShape = z.object({
   autonomy: z.enum(["copilot", "autopilot"]),
   riskPreset: RiskPreset,

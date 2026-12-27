@@ -3,7 +3,7 @@
 // Financial strategies are encrypted twice in this browser: once to the attested enclave key (so the
 // agent can run them) and once to your own receipt key (so you can read and edit them later). Our
 // server only ever receives the two ciphertexts.
-import { type Levers, Levers as LeversSchema, type SealedEnvelope, StrategyPayload, aad, defaultLevers, fromB64, seal, sealViolations, withFrequencyLimits } from "@shade/shared";
+import { type Levers, Levers as LeversSchema, type SealedEnvelope, StrategyPayload, aad, defaultLevers, fromB64, seal, sealViolations, thesisSignalGaps, withFrequencyLimits } from "@shade/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
@@ -112,6 +112,8 @@ export function FinancialStrategyForm({
     ...sealViolations(levers).map((v) => `${v}.`),
     ...pickViolations(model).map((v) => `${v}.`),
   ];
+  // A brief that names a signal the agent won't fetch can never be met: warn, but let it seal.
+  const signalGaps = thesisSignalGaps(thesis, levers.signals);
   const templateId = existing?.payload?.templateId ?? (linkTemplate ? template?.id : undefined);
   const examples = template ? [template.examplePrompt, ...FINANCIAL_EXAMPLES] : FINANCIAL_EXAMPLES;
 
@@ -194,6 +196,22 @@ export function FinancialStrategyForm({
               <ul className="space-y-1 text-xs text-warn">
                 {problems.map((p) => (
                   <li key={p}>• {p}</li>
+                ))}
+              </ul>
+            )}
+            {signalGaps.length > 0 && (
+              <ul className="space-y-1 text-xs text-warn" aria-label="Signal warnings">
+                {signalGaps.map((g) => (
+                  <li key={g.source}>
+                    • Your brief mentions {g.label}, but that signal is off, so the agent never sees it and a condition on it can never be met.{" "}
+                    {g.source === "webhook" ? (
+                      "Add the webhook under Off-chain signals."
+                    ) : (
+                      <button type="button" className="underline" onClick={() => setLevers({ ...levers, signals: { ...levers.signals, [g.source]: true } })}>
+                        Turn on {g.label}
+                      </button>
+                    )}
+                  </li>
                 ))}
               </ul>
             )}

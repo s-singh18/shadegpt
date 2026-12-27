@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   Levers,
   RISK_PRESETS,
+  thesisSignalGaps,
   applyPreset,
   defaultLevers,
   effectiveMaxTradeUsd,
@@ -90,5 +91,22 @@ describe("levers", () => {
     expect(sealViolations({ ...auto, maxLifetimeTrades: 5 })).toEqual([]);
     expect(sealViolations(defaultLevers("balanced"))).toEqual([]); // Copilot: you sign every trade
     expect(Levers.safeParse(auto).success).toBe(true); // the enclave must still open it (and stands it down)
+  });
+});
+
+describe("thesisSignalGaps: a brief that names a signal the levers don't subscribe to", () => {
+  const off = { fearGreed: false, funding: false };
+  it("flags each unsubscribed signal the brief mentions", () => {
+    const t = "Buy SOL when Fear & Greed is under 30 and perp funding turns negative; sell on my webhook.";
+    expect(thesisSignalGaps(t, off).map((g) => g.source)).toEqual(["fearGreed", "funding", "webhook"]);
+    expect(thesisSignalGaps("Accumulate when sentiment turns fearful.", off).map((g) => g.source)).toEqual(["fearGreed"]);
+  });
+  it("is quiet once the signal is subscribed, or when the brief names none", () => {
+    expect(thesisSignalGaps("Buy when the crowd is greedy and funding is high.", { fearGreed: true, funding: true })).toEqual([]);
+    expect(thesisSignalGaps("Rotate into SOL with a 15% take profit.", off)).toEqual([]);
+    expect(thesisSignalGaps("Follow my own signal.", { ...off, webhook: { url: "https://x.example/s" } })).toEqual([]);
+  });
+  it("matches words, not fragments inside other words", () => {
+    expect(thesisSignalGaps("Refunding fees is fine; hold USDC.", off)).toEqual([]);
   });
 });

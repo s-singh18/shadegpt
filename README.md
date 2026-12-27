@@ -27,6 +27,8 @@ cp agent/.env.example agent/.env
 pnpm dev            # web on :3000, agent ticking every 20s
 ```
 
+`pnpm dev` runs both together and stops both together (Ctrl-C, or either one exiting). The agent's output also goes to `agent/.dev.log`. It refuses to start while the agent port (8080) is still held, and names the process holding it.
+
 Open http://localhost:3000 and click **Connect wallet**. The dev wallet makes a throwaway `dev-xxxx.testnet` account. The badge shows **Dev enclave**: the agent isn't in a TEE, and the UI says so everywhere. Build a strategy, and within a tick or two a Copilot proposal appears on that agent's page. Approve it, and the mock market fills it. The agent's activity log then shows a decrypted receipt, and the account sidebar (click your account name, top right) shows the new balance.
 
 ## Tests

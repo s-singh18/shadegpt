@@ -1,7 +1,7 @@
 // Provider-neutral pieces of the decision model: the interface every engine implements, the shared
 // structured-output request, and the dev stand-in. The engines live in nearai.ts, phala.ts and local.ts.
 import type OpenAI from "openai";
-import { type AgentDecision, DECISION_JSON_SCHEMA, HOLD_ON_INVALID, type LlmAttestation } from "@shade/shared";
+import { ASSETS, type AgentDecision, type Asset, DECISION_JSON_SCHEMA, HOLD_ON_INVALID, type LlmAttestation, effectiveMaxTradeUsd } from "@shade/shared";
 import type { AgentConfig } from "../config";
 import type { PromptInput } from "./prompt";
 
@@ -63,6 +63,25 @@ export async function requestDecision(
   }
 }
 
+/** The smallest starter position the mock opens; below it, it holds. */
+export const MOCK_MIN_TRADE_USD = 1;
+
+/**
+ * The mock's starter size: at most $100, and inside every limit the guardrails check, as the real
+ * engine sizes (it chose $3.50 against a 25% cap): the max trade (with the Autopilot cap), the
+ * USDC above the reserve floor, and the room left under the target's allocation cap. The room
+ * keeps a 3% margin, because the quote's input may sit up to 2% off the proposal and the cap is
+ * checked on the quote's numbers. Rounded down to the cent. The guardrails still decide.
+ */
+export function mockTradeSizeUsd(input: Pick<PromptInput, "levers" | "balances" | "prices">, target: Asset): number {
+  const { levers, balances, prices } = input;
+  const value = ASSETS.reduce((s, a) => s + balances[a] * (prices[a] > 0 ? prices[a] : 0), 0);
+  const held = balances[target] * (prices[target] > 0 ? prices[target] : 0);
+  const room = (value * levers.maxAllocationPct[target]) / 100 - held;
+  const size = Math.min(100, effectiveMaxTradeUsd(levers), balances.USDC - levers.reserveFloorUsdc, room * 0.97);
+  return size > 0 ? Math.floor(size * 100) / 100 : 0;
+}
+
 /**
  * Dev stand-in. "rule": buy the first allowed non-USDC asset you hold none of, once fear is high,
  * then hold. Fear here means index < 50, or no fear signal at all. hold/swap/garbage force an outcome (tests).
@@ -79,9 +98,8 @@ export class MockModel implements DecisionModel {
     const fg = input.signals.find((s) => s.source === "fearGreed" && s.ok)?.values.index;
     const fearful = typeof fg !== "number" || fg < 50;
     const target = (["SOL", "ETH", "NEAR"] as const).find((a) => input.levers.allowedAssets.includes(a) && input.balances[a] === 0);
-    const spendable = input.balances.USDC - input.levers.reserveFloorUsdc;
-    if ((this.mode === "swap" || fearful) && target && spendable >= 10) {
-      const amountUsd = Math.min(100, spendable);
+    const amountUsd = target ? mockTradeSizeUsd(input, target) : 0;
+    if ((this.mode === "swap" || fearful) && target && amountUsd >= MOCK_MIN_TRADE_USD) {
       return {
         decision: {
           action: "SWAP",

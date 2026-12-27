@@ -18,3 +18,6 @@ node_modules/
 /findings/
 # Live research jobs (screener) still write here; keep local, never push
 /agent/research/
+
+# pnpm dev: the agent's log (scripts/dev.mjs)
+/agent/.dev.log
