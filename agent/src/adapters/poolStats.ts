@@ -1,7 +1,7 @@
 // Trailing pool statistics for the LP gate: volume and realized variance from the pool's own
 // 5-minute candles (GeckoTerminal, public market data), with the active liquidity and price read
 // from the venue. The gate ratio is fees/LVR (packages/shared/src/clmm.ts), computed the same way
-// as the backtests (agent/research/lp-backtest/harness.py).
+// as the backtests (findings/research/lp-backtest/harness.py).
 //
 // No user data leaves: the request names only a public pool address.
 import { type LpPool, dailySigma, feesOverLvr } from "@shade/shared";

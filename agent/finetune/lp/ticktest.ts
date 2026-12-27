@@ -1,5 +1,5 @@
 // LP tick test: the agent's real `tick()` on an LP strategy, with MockLpVenue replaying held-out
-// SOL/USDC candles (the last 30 days, from agent/research/lp-backtest/data/), one tick an hour, and
+// SOL/USDC candles (the last 30 days, from findings/research/lp-backtest/data/), one tick an hour, and
 // LP_ENGINE=model's path driven by a local model. Each tick's correct action is computed in code by
 // the tracer (lpTrace.ts) from the exact prompt input the loop built, so it follows the state the
 // agent actually reached: the position it opened, the time out of range, the rebalances today.
@@ -334,7 +334,7 @@ async function main() {
   const { values: args } = parseArgs({ options: { name: { type: "string" }, only: { type: "string" }, oracle: { type: "boolean", default: false } } });
   if (!args.name) throw new Error("--name is required (labels the run file)");
   const series = loadPool("SOL-USDC");
-  if (!series) throw new Error("no SOL-USDC candles cached: run agent/research/lp-backtest/fetch_all.py first");
+  if (!series) throw new Error("no SOL-USDC candles cached: run findings/research/lp-backtest/fetch_all.py first");
   let inner: LpDecisionModel;
   if (args.oracle) {
     // The gold itself, from the same input: proves the replay, the loop and the scoring agree.

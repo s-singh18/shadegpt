@@ -125,7 +125,7 @@ export type PerpConfig = z.infer<typeof PerpConfig>;
  * The researched default (docs/perp-strategy-research.md) with Sohil's settings of 2026-12-26: 2x
  * leverage (at 3x, Jupiter's $10 minimum collateral refuses the widest stops on a small wallet),
  * 5% risk per trade, stand down at a 25% loss. The BTC short filter is the study's decision
- * (agent/research/perp-backtest/results/decision.json): it passed on few events, so treat it as
+ * (findings/research/perp-backtest/results/decision.json): it passed on few events, so treat it as
  * thin evidence.
  */
 export const DEFAULT_PERP_CONFIG: PerpConfig = {
@@ -278,7 +278,7 @@ export const PerpReceipt = z.object({
 });
 export type PerpReceipt = z.infer<typeof PerpReceipt>;
 
-// ---- the rules' arithmetic (pure; golden-tested against agent/research/perp-backtest) -----------
+// ---- the rules' arithmetic (pure; golden-tested against findings/research/perp-backtest) -----------
 
 /**
  * The trend readings at bar i: each close against the close k hourly bars earlier, as fractions.

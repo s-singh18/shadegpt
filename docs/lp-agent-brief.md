@@ -1,6 +1,6 @@
 # LP agent: operator brief
 
-_For Sohil, before and during the autopilot run. Written 2026-12-26 from the code on `private-defi-solana` and the backtests in [lp-strategy-research.md](lp-strategy-research.md). How to run it: [lp-agent-local-run.md](lp-agent-local-run.md)._
+_For Sohil, before and during the autopilot run. Written 2026-12-26 from the code on `private-defi-solana` and the LP strategy backtests (write-up kept local, out of the repo: `findings/lp-strategy-research.md`). How to run it: [lp-agent-local-run.md](lp-agent-local-run.md)._
 
 ## What the agent does
 

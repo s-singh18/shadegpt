@@ -2,7 +2,7 @@
 
 How to run the Leverage Trader from your own machine. It goes in four steps: a mock run, a mainnet dry run, funding from the app, then a live week with at most $100, starting with a scripted $10 trade on day 0. The experiment log is at the end.
 
-The strategy and why it is the default are in [perp-strategy-research.md](perp-strategy-research.md). What Jupiter's API does, and what the agent checks before it signs, is in [jupiter-perps-spike.md](jupiter-perps-spike.md).
+The strategy and why it is the default are in the perp strategy research write-up, kept local (out of the repo: `findings/perp-strategy-research.md`). What Jupiter's API does, and what the agent checks before it signs, is in [jupiter-perps-spike.md](jupiter-perps-spike.md).
 
 **Custody:** this is a dev-only mode.
 - **Its own wallet.** The agent derives a separate **perp wallet** for your account from `agent/data/dev-root.key` (`solanaPerpWalletFor`, under its own label, never the LP wallet or the vault delegate). The wallet owns the Jupiter position, and only this machine can sign for it.

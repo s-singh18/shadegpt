@@ -13,3 +13,6 @@ node_modules/
 /agent/data/
 /agent/dist/
 /deploy/.env
+
+# Strategy research findings — kept local, never pushed (per decision 2026-12-27)
+/findings/

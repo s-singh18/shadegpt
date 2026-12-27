@@ -1,5 +1,5 @@
 // Market states for the LP fine-tune track, from the pools' own 5-minute candles (public market
-// data, cached by agent/research/lp-backtest/fetch_all.py). Each state is one pool at one bar: the
+// data, cached by findings/research/lp-backtest/fetch_all.py). Each state is one pool at one bar: the
 // price, USD prices for both tokens, the active liquidity, and PoolStats over 6, 24 and 72 h,
 // computed by the agent's own statsFromCandles (so feesOverLvr and dailySigma from clmm.ts, the
 // same numbers the live agent reads). Liquidity follows harness.py: today's snapshot scaled by
@@ -17,7 +17,7 @@ import type { LpPoolState } from "../../src/adapters/lpVenue";
 import { type PoolStats, statsFromCandles } from "../../src/adapters/poolStats";
 import { LP_LOOKBACKS_H } from "../../src/llm/lpPrompt";
 
-export const LP_DATA_DIR = path.join(import.meta.dirname, "../../research/lp-backtest/data");
+export const LP_DATA_DIR = path.join(import.meta.dirname, "../../../findings/research/lp-backtest/data");
 /** The backtests' held-out 30 days start here (SOL/USDC's last cached bar was 2026-12-26T23:30Z). */
 export const HOLDOUT_FROM = Date.parse("2026-11-27T00:00:00Z") / 1000;
 export const WARMUP_S = 3 * 86_400;

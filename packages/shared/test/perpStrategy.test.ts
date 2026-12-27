@@ -24,7 +24,7 @@ import {
   validatePerpAction,
 } from "../src";
 
-// Written by agent/research/perp-backtest/harness.py export_fixture(n_tail=2000): the study's last
+// Written by findings/research/perp-backtest/harness.py export_fixture(n_tail=2000): the study's last
 // 2,000 hourly SOLUSDT closes and, at each 00:00 UTC bar, what the backtest computed.
 interface Fixture {
   lookbacks_h: number[];
@@ -115,7 +115,7 @@ describe("perp sizing, stops and costs", () => {
   });
 });
 
-// Written by agent/research/perp-backtest/export_btc_fixture.py: October 2026 of the hold-out, with
+// Written by findings/research/perp-backtest/export_btc_fixture.py: October 2026 of the hold-out, with
 // the 720 bars before it; at each 00:00 UTC bar, SOL's signal and BTC's 720 h trend as the backtest
 // computed them for the winning filter (no new short while BTC is up).
 interface BtcFixture {

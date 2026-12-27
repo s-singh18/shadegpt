@@ -1,6 +1,6 @@
 // The leverage agent's rules: pure, deterministic, no I/O. They choose the action; validatePerpAction
 // (packages/shared/src/guardrails.ts) decides whether it may be signed. They reproduce the backtest
-// engine (agent/research/perp-backtest/harness.py, s_ens and simulate): the signal is read on the
+// engine (findings/research/perp-backtest/harness.py, s_ens and simulate): the signal is read on the
 // close of the day's decision bar and held until the next; a position leaves when the held signal no
 // longer matches its side, or at its stop, which is fixed at entry and never moved; after a stop-out
 // the same side waits until the held signal has been something else. The short filter is family 3's

@@ -12,8 +12,8 @@ The short answer is that it is the right shape for the privacy goal, that it bre
 risk into a theft primitive. It should be staged, not attempted in one step, and step 1 needs no contract
 at all.
 
-Read alongside [lp-meteora-strategies.md](lp-meteora-strategies.md) (the strategy evidence, and the
-screener) and the custody rules in `funded-subaccount-custody-decision` and `shlp-pool-noncustodial`.
+Read alongside the Meteora LP strategies write-up (the strategy evidence and the screener), kept
+local (out of the repo: `findings/lp-meteora-strategies.md`), and the custody rules in `funded-subaccount-custody-decision` and `shlp-pool-noncustodial`.
 
 ---
 
@@ -176,13 +176,13 @@ Launch farming means *fresh* pools, so this is paid on nearly every open rather 
 **Decided 2026-12-27 (Sohil): allow the higher rent, keep the $50 cap.**
 `LP_UNREFUNDED_RENT_ALLOWANCE_SOL` is gone, replaced by `LP_MAX_UNREFUNDED_RENT_SOL = 0.12` per action plus
 a strategy lever `maxUnrefundedRentPct` (default 15 %, ceiling 25 %) priced at Pyth SOL; no SOL price
-refuses any rent. Details and the breakeven table: [lp-meteora-strategies.md](lp-meteora-strategies.md).
+refuses any rent. Details and the breakeven table are in the Meteora LP strategies write-up, kept local (out of the repo: `findings/lp-meteora-strategies.md`).
 
 This went the other way from what §8 below recommends, which was to raise the position rather than the
 allowance. The residual concern is stated once and not re-argued: at the $50 cap a position must stay in
 range and earning for roughly **5 days** to clear a 15 % rent at a 3 %/day pool-wide fee rate, and launch
 pools are precisely where fee rates decay fastest. That is now a **measurement rather than an argument** —
-`agent/research/lp-screener/followup.py` already tracks `fee_tvl_ratio` and price per pool over time, so if
+`findings/research/lp-screener/followup.py` already tracks `fee_tvl_ratio` and price per pool over time, so if
 the median accepted pool decays past breakeven inside about two days, the position-size question returns on
 its own. Until then the decision stands and nothing here blocks it.
 
@@ -247,9 +247,9 @@ It is not evidence that the strategy works. As of 2026-12-27:
 - Meridian publishes no backtest and no results.
 - dlmm-quant's README states there is "no profitability model or validated backtest in this release", and
   its one quantitative claim was tuned on the buckets later cited as its evidence.
-- `agent/research/lp-backtest/family6_dynfee.py` swept 168 dynamic-fee variants and **1 passed** the
+- `findings/research/lp-backtest/family6_dynfee.py` swept 168 dynamic-fee variants and **1 passed** the
   pre-registered rule — below the ~4 expected from chance at a 95 % one-sided interval. A clean null.
-- The forward screener (`agent/research/lp-screener/`) has hours of data, not weeks.
+- The forward screener (`findings/research/lp-screener/`) has hours of data, not weeks.
 
 Building custody-grade infrastructure around an unvalidated edge is the main risk this plan carries, and
 stage 0 is how that gets answered before stages 1 and 2 cost anything.

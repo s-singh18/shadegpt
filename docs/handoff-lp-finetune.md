@@ -28,7 +28,7 @@ Everything below is built, and `pnpm typecheck` and `pnpm test` pass (201 shared
 - `LpDecision`, `LP_DECISION_JSON_SCHEMA` and `parseLpDecision`.
 
 **The pipeline (`agent/finetune/lp/`)**
-- `lpStates.ts`: market states from the backtest cache in `agent/research/lp-backtest/data/`.
+- `lpStates.ts`: market states from the backtest cache in `findings/research/lp-backtest/data/`.
 - `lpTrace.ts`: traces in the swap tracer's style, where every comparison is computed in code.
 - `scenarios-lp-v1.ts`: 10 families.
 - `build.ts`, `eval.ts`, `ticktest.ts`.

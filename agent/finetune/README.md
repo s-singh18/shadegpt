@@ -183,7 +183,7 @@ A second adapter, `adapters/qwen3-4b-lp-v1`, on the same base model, for `LP_ENG
 falling market and a weak gate signal, a model trained to predict LP returns would only overfit.
 The swap adapter (v6-1000) and the swap prompt are untouched. The live $50 run uses the rules.
 
-**Data** (`lp/`, public candles only, cached by `agent/research/lp-backtest/fetch_all.py`):
+**Data** (`lp/`, public candles only, cached by `findings/research/lp-backtest/fetch_all.py`):
 
 - `lpStates.ts`: market states from 5-minute candles of SOL pools. fees/LVR over 6, 24 and 72 h,
   daily σ and 24 h volume come from the agent's own `statsFromCandles` (so `clmm.ts`), with
