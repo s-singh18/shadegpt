@@ -12,11 +12,26 @@ import { rangeHalfWidthPct } from "./clmm";
 import {
   LP_FEE_RESERVE_SOL,
   LP_LOCAL_WALLET_CAP_USD,
+  LP_MAX_ORACLE_DEVIATION_PCT,
   LP_UNREFUNDED_RENT_ALLOWANCE_SOL,
   type LpAction,
   type LpConfig,
   lpPool,
 } from "./lp";
+import {
+  PERP_FEE_RESERVE_SOL,
+  PERP_HARD_MAX_LEVERAGE,
+  PERP_LOCAL_WALLET_CAP_USD,
+  PERP_MAX_RISK_PER_TRADE_PCT,
+  PERP_MAX_SIGNAL_AGE_MS,
+  PERP_MAX_STOP_PCT,
+  type PerpAction,
+  type PerpConfig,
+  perpLiqDistancePct,
+  perpLossAtStopUsd,
+  perpMarket,
+  perpStopDistancePct,
+} from "./perpStrategy";
 
 export const GuardrailRule = z.enum([
   "paused",
@@ -50,6 +65,25 @@ export const GuardrailRule = z.enum([
   "lp_slippage",
   "lp_fee_reserve",
   "lp_unrefunded_rent",
+  "lp_oracle_divergence",
+  // Perp strategies (validatePerpAction)
+  "perp_market_not_allowed",
+  "perp_side_not_allowed",
+  "perp_exit_mode",
+  "perp_pending_tx",
+  "perp_max_leverage",
+  "perp_local_hard_cap",
+  "perp_position_cap",
+  "perp_exposure",
+  "perp_risk_budget",
+  "perp_stop_missing",
+  "perp_liq_buffer",
+  "perp_borrow_rate",
+  "perp_slippage",
+  "perp_daily_open_limit",
+  "perp_loss_limit",
+  "perp_stale_signal",
+  "perp_fee_reserve",
 ]);
 export type GuardrailRule = z.infer<typeof GuardrailRule>;
 
@@ -116,6 +150,25 @@ export function drawdownPct(dayStartValueUsd: number | null, valueUsd: number): 
 
 export function drawdownBreached(levers: Pick<Levers, "maxDailyDrawdownPct">, dayStartValueUsd: number | null, valueUsd: number): boolean {
   return drawdownPct(dayStartValueUsd, valueUsd) >= levers.maxDailyDrawdownPct;
+}
+
+/**
+ * The USD value an external deposit or withdrawal added to (or removed from) the account between
+ * two balance readings, priced at current prices. A swap moves value between assets, so it nets to
+ * about zero here (bar fees) and does not register as a flow; only tokens entering or leaving the
+ * account do. The drawdown baseline is moved by this amount (`moveBaselineForFlow`) so funding the
+ * account never reads as a loss and defunding it never reads as one either, while a real price move
+ * — which changes value without changing balances — still counts in full.
+ */
+export function externalFlowUsd(before: Amounts, after: Amounts, prices: Amounts): number {
+  let flow = 0;
+  for (const a of ASSETS) flow += (after[a] - before[a]) * prices[a];
+  return flow;
+}
+
+/** The drawdown baseline after an external flow, never below zero. */
+export function moveBaselineForFlow(dayStartValueUsd: number, flowUsd: number): number {
+  return Math.max(0, dayStartValueUsd + flowUsd);
 }
 
 /** Price impact of a quote in basis points (what you lose between USD in and USD out). */
@@ -254,6 +307,8 @@ export interface LpGuardrailContext {
   outOfRangeSince: number | null;
   /** A transaction the agent sent is not yet confirmed or failed. */
   pendingTx: boolean;
+  /** Pool price against the price Pyth implies, percent; null when Pyth has no fresh price. */
+  oracleDeviationPct: number | null;
 }
 
 export interface LpGuardrailResult {
@@ -315,6 +370,12 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
     if (action.unrefundedRentSol > LP_UNREFUNDED_RENT_ALLOWANCE_SOL + EPS) {
       v.push({ rule: "lp_unrefunded_rent", message: `The range needs ${action.unrefundedRentSol.toFixed(4)} SOL of rent that is never refunded.` });
     }
+    // A range is set from the pool price: refuse one the oracle can't vouch for. Never a close.
+    if (ctx.oracleDeviationPct === null) {
+      v.push({ rule: "lp_oracle_divergence", message: "Pyth has no fresh price to check the pool price against." });
+    } else if (!(Math.abs(ctx.oracleDeviationPct) <= LP_MAX_ORACLE_DEVIATION_PCT + EPS)) {
+      v.push({ rule: "lp_oracle_divergence", message: `The pool price is ${ctx.oracleDeviationPct.toFixed(2)}% from Pyth's, over the ${LP_MAX_ORACLE_DEVIATION_PCT}% limit.` });
+    }
   }
   // Any swap the action carries (an open's or a rebalance's, or a close's swap back to the deposit
   // mix) must stay inside the impact limit and leave the fee reserve. A plain close swaps nothing
@@ -326,6 +387,128 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
     if (action.solLeftAfter < LP_FEE_RESERVE_SOL - EPS) {
       v.push({ rule: "lp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${LP_FEE_RESERVE_SOL} SOL kept for fees.` });
     }
+  }
+  return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };
+}
+
+// ---- Perp strategies ----------------------------------------------------------------------------
+
+export interface PerpGuardrailContext {
+  config: PerpConfig;
+  paused: boolean;
+  /** The position is on a local wallet (dev custody): PERP_LOCAL_WALLET_CAP_USD applies. */
+  localWallet: boolean;
+  now: number;
+  /** Opens this UTC day. */
+  opensToday: number;
+  /** A transaction the agent sent is not yet confirmed or failed. */
+  pendingTx: boolean;
+  /** Account equity now, and when the wallet was first funded (null before that), USD. */
+  equityUsd: number;
+  startEquityUsd: number | null;
+  /** Age of the newest closed candle behind the signal, ms; null when there were no candles. */
+  signalAgeMs: number | null;
+}
+
+export interface PerpGuardrailResult {
+  ok: boolean;
+  violations: Violation[];
+}
+
+/** Equity at or under the loss limit: maxLossPct under the first funded value. */
+export function perpLossLimitHit(config: Pick<PerpConfig, "maxLossPct">, equityUsd: number, startEquityUsd: number | null): boolean {
+  return startEquityUsd !== null && startEquityUsd > 0 && equityUsd <= startEquityUsd * (1 - config.maxLossPct / 100) + EPS;
+}
+
+/**
+ * The perp limits, checked before anything is signed. Over-limit actions are REJECTED, never
+ * shrunk; every violation is reported together. HOLD is always allowed. A CLOSE is always allowed,
+ * even when paused, in exit mode or past the loss limit, unless a transaction is still in flight.
+ */
+export function validatePerpAction(action: PerpAction, ctx: PerpGuardrailContext): PerpGuardrailResult {
+  const { config } = ctx;
+  if (action.kind === "HOLD") return { ok: true, violations: [] };
+  const v: Violation[] = [];
+  if (ctx.pendingTx) v.push({ rule: "perp_pending_tx", message: "An earlier transaction is not yet confirmed." });
+  if (action.kind === "CLOSE") return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };
+
+  if (action.market !== config.market || !perpMarket(action.market)) {
+    v.push({ rule: "perp_market_not_allowed", message: `${action.market} is not this strategy's market.` });
+  }
+  const side = action.side;
+  if (side === null) {
+    v.push({ rule: "perp_side_not_allowed", message: "The action names no side." });
+  } else if (action.kind === "OPEN" && !config.sides.includes(side)) {
+    v.push({ rule: "perp_side_not_allowed", message: `This strategy does not open ${side}s.` });
+  }
+  const ref = action.entryPrice;
+
+  // A stop only protects the open position, so it is allowed when paused or in exit mode.
+  if (action.kind === "SET_STOP") {
+    if (action.stopPrice === null) v.push({ rule: "perp_stop_missing", message: "SET_STOP names no stop price." });
+    else if (side && ref !== null && perpStopDistancePct(ref, side, action.stopPrice) === null) {
+      v.push({ rule: "perp_stop_missing", message: "The stop is on the winning side of the entry price." });
+    }
+    return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };
+  }
+
+  // OPEN
+  if (ctx.paused) v.push({ rule: "paused", message: "Agent is paused." });
+  if (config.mode === "exit") v.push({ rule: "perp_exit_mode", message: "The strategy is set to exit: no new position." });
+  const maxLev = Math.min(config.leverage, PERP_HARD_MAX_LEVERAGE);
+  if (!(action.leverage > 0) || action.leverage > maxLev + 0.01) {
+    v.push({ rule: "perp_max_leverage", message: `Leverage ${action.leverage.toFixed(2)}x is over the ${maxLev}x limit.` });
+  }
+  if (ctx.localWallet && action.collateralUsd > PERP_LOCAL_WALLET_CAP_USD + EPS) {
+    v.push({ rule: "perp_local_hard_cap", message: `A local wallet's collateral is capped at ${usd(PERP_LOCAL_WALLET_CAP_USD)}.` });
+  }
+  if (action.sizeUsd > config.maxPositionUsd + EPS) {
+    v.push({ rule: "perp_position_cap", message: `${usd(action.sizeUsd)} is over the ${usd(config.maxPositionUsd)} position cap.` });
+  }
+  if (action.sizeUsd > config.maxExposureX * action.equityUsd + EPS) {
+    v.push({ rule: "perp_exposure", message: `${usd(action.sizeUsd)} is over ${config.maxExposureX}× the ${usd(action.equityUsd)} equity.` });
+  }
+  const stopPct = side && ref !== null ? perpStopDistancePct(ref, side, action.stopPrice) : null;
+  if (stopPct === null) {
+    v.push({ rule: "perp_stop_missing", message: "An open needs a stop on the losing side of its entry price." });
+  } else {
+    if (stopPct > PERP_MAX_STOP_PCT + EPS) {
+      v.push({ rule: "perp_stop_missing", message: `A stop ${stopPct.toFixed(1)}% away is over the ${PERP_MAX_STOP_PCT}% limit.` });
+    }
+    const riskPct = Math.min(config.riskPerTradePct, PERP_MAX_RISK_PER_TRADE_PCT);
+    const loss = perpLossAtStopUsd(action.sizeUsd, stopPct, action.roundTripCostPct);
+    if (loss > (riskPct / 100) * action.equityUsd + 0.005) {
+      v.push({ rule: "perp_risk_budget", message: `A stop-out would lose ${usd(loss)}, over ${riskPct}% of the ${usd(action.equityUsd)} equity.` });
+    }
+    if (action.liquidationPrice === null || ref === null) {
+      v.push({ rule: "perp_liq_buffer", message: "The venue quoted no liquidation price." });
+    } else {
+      const liqPct = perpLiqDistancePct(ref, action.liquidationPrice);
+      const wrongSide = side === "long" ? action.liquidationPrice >= ref : action.liquidationPrice <= ref;
+      if (wrongSide || liqPct < config.minLiqBufferX * stopPct - EPS) {
+        v.push({ rule: "perp_liq_buffer", message: `Liquidation ${liqPct.toFixed(1)}% away is under ${config.minLiqBufferX}× the ${stopPct.toFixed(1)}% stop.` });
+      }
+    }
+  }
+  if (action.borrowPctPerHour === null) {
+    v.push({ rule: "perp_borrow_rate", message: "The venue gave no borrow rate." });
+  } else if (action.borrowPctPerHour > config.maxBorrowPctPerHour + EPS) {
+    v.push({ rule: "perp_borrow_rate", message: `Borrow ${action.borrowPctPerHour.toFixed(4)}%/h is over the ${config.maxBorrowPctPerHour}%/h ceiling.` });
+  }
+  if (action.impactBps > config.maxSlippageBps + EPS) {
+    v.push({ rule: "perp_slippage", message: `Price impact ${action.impactBps.toFixed(0)} bps is over the ${config.maxSlippageBps} bps limit.` });
+  }
+  if (ctx.opensToday >= config.maxOpensPerDay) {
+    v.push({ rule: "perp_daily_open_limit", message: `${ctx.opensToday} of ${config.maxOpensPerDay} opens today already done.` });
+  }
+  if (perpLossLimitHit(config, ctx.equityUsd, ctx.startEquityUsd)) {
+    v.push({ rule: "perp_loss_limit", message: `Equity ${usd(ctx.equityUsd)} is ${config.maxLossPct}% or more under the first funded ${usd(ctx.startEquityUsd ?? 0)}.` });
+  }
+  if (ctx.signalAgeMs === null || ctx.signalAgeMs > PERP_MAX_SIGNAL_AGE_MS) {
+    v.push({ rule: "perp_stale_signal", message: ctx.signalAgeMs === null ? "No candles: the signal could not be read." : `The newest candle is ${(ctx.signalAgeMs / 3_600_000).toFixed(1)} h old.` });
+  }
+  if (action.solLeftAfter < PERP_FEE_RESERVE_SOL - EPS) {
+    v.push({ rule: "perp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${PERP_FEE_RESERVE_SOL} SOL kept for fees and rent.` });
   }
   return v.length ? { ok: false, violations: v } : { ok: true, violations: [] };
 }

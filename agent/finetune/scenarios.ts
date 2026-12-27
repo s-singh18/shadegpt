@@ -15,6 +15,7 @@ import type { V4Family } from "./scenarios-v4";
 import type { V5Family } from "./scenarios-v5";
 import type { V6Family } from "./scenarios-v6";
 import type { V7Family } from "./scenarios-v7";
+import type { V8Family } from "./scenarios-v8";
 
 export { compare, guardrailContext, traceAction } from "./trace";
 
@@ -39,7 +40,7 @@ export const HELD_OUT_PHRASING = PHRASINGS - 1;
 export interface Scenario {
   id: string;
   split: "train" | "valid" | "eval";
-  family: Family | V4Family | V5Family | V6Family | V7Family;
+  family: Family | V4Family | V5Family | V6Family | V7Family | V8Family;
   phrasing: number;
   date: string;
   /** The asset the thesis trades against USDC. */
@@ -133,7 +134,7 @@ export const THESES: Record<Family, ((p: Params) => string)[]> = {
 // frequency counters) are schema-defaulted, and the prompt reads them only when a strategy sets
 // frequency levers, which no scenario does.
 export function baseState(): StrategyState {
-  const state: Omit<StrategyState, "tradesToday" | "tradesDay" | "lastTradeAt" | "consecutiveBlocked" | "consecutiveFailed"> = {
+  const state: Omit<StrategyState, "tradesToday" | "tradesDay" | "lastTradeAt" | "consecutiveBlocked" | "consecutiveFailed" | "baselineBalances"> = {
     v: 1, seq: 0, epoch: "finetune", day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null,
     positions: {}, trades: [], lifetimeTrades: 0, outcomes: [], notes: [], consecutiveHolds: 0,
     lastEvalPrices: null, lastEvalFingerprint: null, lastModelAt: null,

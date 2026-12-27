@@ -6,6 +6,7 @@ import { AgentDecision } from "./decision";
 import { canonicalJson, sha256Hex } from "./envelope";
 import { GuardrailResult, Violation } from "./guardrails";
 import { LpPositionSummary, LpReceipt } from "./lp";
+import { PerpPositionSummary, PerpReceipt } from "./perpStrategy";
 
 const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
 
@@ -116,6 +117,12 @@ export const SignalReading = z.object({
   ok: z.boolean(),
   /** Structured numbers only. Raw remote text never reaches the prompt or the receipt. */
   values: z.record(z.string(), z.union([z.number(), z.boolean(), z.string().max(40)])),
+  /**
+   * True when this reading is sample data (MockSignals), not a real feed. The browser and the
+   * prompt label it so a mock reading is never shown or reasoned about as real market data.
+   * Defaulted so older sealed receipts, which predate the flag, still open as not-sample.
+   */
+  sample: z.boolean().optional(),
 });
 export type SignalReading = z.infer<typeof SignalReading>;
 
@@ -149,6 +156,10 @@ export const ExecutionReceipt = z.object({
   lp: LpReceipt.optional(),
   /** LP strategies: what validateLpAction refused (swap receipts use `guardrail`). */
   lpViolations: z.array(Violation).optional(),
+  /** Perp strategies: the action and its numbers. Other receipts leave it out. */
+  perp: PerpReceipt.optional(),
+  /** Perp strategies: what validatePerpAction refused. */
+  perpViolations: z.array(Violation).optional(),
 });
 export type ExecutionReceipt = z.infer<typeof ExecutionReceipt>;
 
@@ -181,12 +192,20 @@ export const StrategyHealth = z.object({
   paused: z.boolean(),
   pausedReason: z.string().nullable(),
   lastEvalAt: z.number().nullable(),
-  /** LP strategies: the position, the wallet that owns it, and which venue (mock is sample data). */
+  /** LP strategies: the position, the wallet that owns it, and which venue (mock is sample data; paper is virtual on live Orca reads). */
   lp: z
     .object({
       summary: LpPositionSummary,
       wallet: z.string().max(44),
-      venue: z.enum(["orca", "mock"]),
+      venue: z.enum(["orca", "mock", "paper"]),
+    })
+    .optional(),
+  /** Perp strategies: the position, the agent's perp wallet, and which venue (mock is sample data). */
+  perp: z
+    .object({
+      summary: PerpPositionSummary,
+      wallet: z.string().max(44),
+      venue: z.enum(["jupiter", "mock"]),
     })
     .optional(),
 });
@@ -202,5 +221,12 @@ export const AccountSnapshot = z.object({
   dayStartValueUsd: z.number().nullable(),
   balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "vault-public", "ledger-private", "mock"]),
   strategies: z.array(StrategyHealth),
+  /**
+   * Set when the agent could not read this account's balances this tick (the market was down). The
+   * numeric fields are then placeholders — the browser shows the error, not stale balances — so a
+   * new account whose first read fails gets a dated status instead of an endless spinner. Absent on
+   * a good snapshot; optional so older sealed snapshots still open.
+   */
+  error: z.enum(["balances_unavailable"]).optional(),
 });
 export type AccountSnapshot = z.infer<typeof AccountSnapshot>;

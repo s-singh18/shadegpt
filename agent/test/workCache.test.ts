@@ -25,6 +25,7 @@ class FakeApp {
       pendingApprovalStrategyIds: [],
       recoveryAuths: [],
       withdrawRequests: [],
+      knownAccounts: [],
     };
   };
 }

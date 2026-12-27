@@ -16,6 +16,7 @@ import {
   aad,
   approvalMessage,
   buildDigest,
+  drawdownPct,
   openSym,
   sealSym,
   defaultLevers,
@@ -64,9 +65,10 @@ class FakeApp implements AppClient {
   pending = new Set<string>();
   recoveryAuths: WorkResponse["recoveryAuths"] = [];
   withdrawRequests: WorkResponse["withdrawRequests"] = [];
+  knownAccounts: string[] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths, withdrawRequests: this.withdrawRequests };
+    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths, withdrawRequests: this.withdrawRequests, knownAccounts: this.knownAccounts };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -207,6 +209,22 @@ describe("tick", () => {
     expect((await market.balances(ACCOUNT)).USDC).toBeCloseTo(4900);
   });
 
+  it("seals an error snapshot (onlyIfAbsent) when the market can't be read", async () => {
+    addStrategy();
+    const down = async () => {
+      throw new BalanceUnreadableError("rpc down");
+    };
+    market.balances = down;
+    market.balancesMany = async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError("rpc down")]));
+    await tick(deps(new MockModel("hold")));
+    const snapEntry = app.last.snapshots.find((s) => s.accountId === ACCOUNT)!;
+    expect(snapEntry.onlyIfAbsent).toBe(true);
+    const snap = open(user.secretKey, snapEntry.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(snap.error).toBe("balances_unavailable");
+    expect(snap.valueUsd).toBe(0);
+    expect(snap.strategies).toHaveLength(1);
+  });
+
   it("autopilot: the $500 hard cap blocks a bigger LLM proposal", async () => {
     addStrategy({ autonomy: "autopilot", maxTradeUsd: 1000 });
     await tick(deps(fixed({ amountUsd: 900 })));
@@ -250,6 +268,21 @@ describe("tick", () => {
     clock += 60_000;
     await tick(deps());
     expect(app.last.receipts).toHaveLength(0); // paused: no evaluation
+  });
+
+  it("a withdrawal moves the drawdown baseline instead of pausing", async () => {
+    addStrategy({ autonomy: "autopilot", maxDailyDrawdownPct: 7 });
+    await tick(deps(new MockModel("hold"))); // baseline set at 5000 USDC, no trade
+    // Pull out $2000 (40% of the account) — a bigger drop than any drawdown limit, but it's a
+    // withdrawal, not a loss, so the agent must not pause.
+    (market as unknown as { ledger: { accounts: Record<string, { USDC: number }> } }).ledger.accounts[ACCOUNT]!.USDC -= 2000;
+    clock += 60_000;
+    await tick(deps(new MockModel("hold")));
+    expect(app.last.strategyStatus).toEqual([]);
+    expect(receipts(app.last).map((r) => r.status)).not.toContain("paused_drawdown");
+    // The baseline followed the money down, so the next tick's snapshot reports no drawdown.
+    const snap = open(user.secretKey, app.last.snapshots[0]!.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(drawdownPct(snap.dayStartValueUsd, snap.valueUsd)).toBeLessThan(1);
   });
 
   it("takes profit deterministically on a position it opened", async () => {
@@ -357,6 +390,17 @@ describe("solana chain", () => {
     expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
     await tick(deps(new MockModel("hold")));
     expect(app.last.agentSolanaDelegates).toEqual([]);
+  });
+
+  it("publishes a delegate and agent key for a known account that has no strategy yet", async () => {
+    app.knownAccounts = [SOL_ACCOUNT];
+    await tick(solDeps(new MockModel("hold")));
+    const [stmt] = app.last.agentSolanaDelegates;
+    expect(stmt!.delegate).toBe(keys.solanaDelegateFor(SOL_ACCOUNT).publicKey);
+    expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
+    expect(app.last.agentKeys.map((k) => k.accountId)).toContain(SOL_ACCOUNT);
+    // No strategy, so nothing was snapshotted or evaluated for it.
+    expect(app.last.snapshots).toEqual([]);
   });
 
   it("signs trades with the vault delegate key, never the NEAR agent key", async () => {

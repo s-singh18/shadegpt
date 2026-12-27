@@ -67,6 +67,13 @@ export const WorkResponse = z.object({
    * often someone who has already deleted theirs.
    */
   withdrawRequests: z.array(z.object({ accountId: z.string(), requestId: z.uuid(), envelope: SealedEnvelope })).default([]),
+  /**
+   * Every account the app knows, so the agent can publish a delegate/agent key the moment the
+   * account exists — before it has any strategy — and the owner can name the agent on chain right
+   * away. Only account ids cross the wire (no strategy data). Accounts with strategies are included
+   * too, so the agent's publishing pass can simply take the union. Defaulted for an older app.
+   */
+  knownAccounts: z.array(z.string()).default([]),
 });
 export type WorkResponse = z.infer<typeof WorkResponse>;
 
@@ -94,7 +101,18 @@ export const ResultsBatch = z.object({
   approvalUpdates: z.array(z.object({ id: z.uuid(), status: ApprovalFinalStatus })),
   states: z.array(z.object({ strategyId: z.uuid(), envelope: SymEnvelope })),
   strategyStatus: z.array(z.object({ id: z.uuid(), status: StrategyStatus })),
-  snapshots: z.array(z.object({ accountId: z.string(), envelope: SealedEnvelope })),
+  snapshots: z.array(
+    z.object({
+      accountId: z.string(),
+      envelope: SealedEnvelope,
+      /**
+       * Store this snapshot only if the account has none yet. Set for an error snapshot (the market
+       * was down) so a failed read never overwrites the last good snapshot, but a brand-new account
+       * still gets a dated status instead of an endless spinner.
+       */
+      onlyIfAbsent: z.boolean().optional(),
+    }),
+  ),
   agentKeys: z.array(AgentKeyStatement),
   /** Testnet mode: one scoped function-call key per contract the agent must call. */
   agentFunctionKeys: z.array(AgentFunctionKeyStatement),

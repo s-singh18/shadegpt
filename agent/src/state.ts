@@ -1,6 +1,7 @@
 // Per-strategy agent state, sealed under the enclave's state key and stored by the app as a blob.
 import { Asset, LpPositionSummary } from "@shade/shared";
 import { z } from "zod";
+import { PerpState } from "./perp/state";
 
 const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
 
@@ -122,6 +123,13 @@ export const StrategyState = z.object({
   day: z.string().nullable(),
   dayStartValueUsd: z.number().nullable(),
   /**
+   * Balances when dayStartValueUsd was last set or adjusted. Each tick the agent re-prices the
+   * change in these at current prices to tell an external deposit or withdrawal (which moves the
+   * drawdown baseline with the flow) from a real gain or loss (which does not). Null until the
+   * first evaluation; defaulted so checkpoints sealed before it existed still open.
+   */
+  baselineBalances: Amounts.nullable().default(null),
+  /**
    * Set when the agent paused the strategy itself: drawdown, idle (held too many times in a row),
    * complete (lifetime trade limit reached), blocked (guardrails refused too many proposals in a
    * row, or Autopilot has no Max trades) or failing (too many failed executions in a row).
@@ -163,6 +171,8 @@ export const StrategyState = z.object({
   lastModelAt: z.number().nullable().default(null),
   /** LP strategies only. */
   lp: LpState.optional(),
+  /** Perp strategies only (perp/state.ts). */
+  perp: PerpState.optional(),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -173,6 +183,7 @@ export function freshState(): StrategyState {
     epoch: crypto.randomUUID(),
     day: null,
     dayStartValueUsd: null,
+    baselineBalances: null,
     pausedReason: null,
     lastEvalAt: null,
     positions: {},

@@ -284,7 +284,7 @@ class BenchApp implements AppClient {
       strategies: delta ? this.strategies.filter((s) => s.rev! > since) : this.strategies,
       unchanged: delta ? this.strategies.filter((s) => s.rev! <= since).map((s) => ({ id: s.id, rev: s.rev! })) : [],
       cursor: this.rev,
-      approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [],
+      approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [], knownAccounts: [],
     };
     // What /api/internal would carry over the wire this tick.
     this.lastWorkBytes = JSON.stringify(w).length;

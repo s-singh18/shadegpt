@@ -5,6 +5,7 @@
 // Most evaluations hold, so a flat list buries the trades. The log filters by outcome, pages, and
 // folds a run of consecutive holds into a single expandable row.
 import { useEffect, useMemo, useState } from "react";
+import type { PerpReceipt } from "@shade/shared";
 import { useApp } from "../Providers";
 import { type ArchivedReceipt, LOG_CLEARED_EVENT, clearLog, logClearedKey, readLogCleared } from "@/lib/client/memory";
 import { useReceipts } from "@/lib/client/hooks";
@@ -23,18 +24,21 @@ const RUN_MIN = 3;
 
 type Row = { kind: "one"; r: ArchivedReceipt } | { kind: "run"; items: ArchivedReceipt[] };
 
+/** A hold that may fold into a run: not one reporting a perp event (a close the chain made, not the agent). */
+const foldable = (r: ArchivedReceipt) => r.status === "hold" && !r.perp?.event;
+
 /** Folds adjacent holds into runs. `collapse` is off when the user asked to see holds. */
 function toRows(receipts: ArchivedReceipt[], collapse: boolean): Row[] {
   if (!collapse) return receipts.map((r) => ({ kind: "one", r }));
   const rows: Row[] = [];
   for (let i = 0; i < receipts.length; ) {
-    if (receipts[i]!.status !== "hold") {
+    if (!foldable(receipts[i]!)) {
       rows.push({ kind: "one", r: receipts[i]! });
       i++;
       continue;
     }
     let j = i;
-    while (j < receipts.length && receipts[j]!.status === "hold") j++;
+    while (j < receipts.length && foldable(receipts[j]!)) j++;
     const items = receipts.slice(i, j);
     if (items.length >= RUN_MIN) rows.push({ kind: "run", items });
     else for (const r of items) rows.push({ kind: "one", r });
@@ -47,6 +51,23 @@ function toRows(receipts: ArchivedReceipt[], collapse: boolean): Row[] {
 function gist(text: string): string {
   const clause = text.split(/(?<=[.;])\s|\s[-–—]\s/)[0]!.trim();
   return clause.length > 90 ? `${clause.slice(0, 89)}…` : clause;
+}
+
+/** A trend reading (a fraction) as a signed percentage. */
+const pct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`;
+const signedUsd = (x: number) => `${x >= 0 ? "+" : "−"}${usd(Math.abs(x))}`;
+
+/** One line for a perp receipt: what happened to the position, or why the agent held. */
+function perpLine(p: PerpReceipt): string {
+  const pnl = p.pnlUsd !== null ? ` · P&L ${signedUsd(p.pnlUsd)}` : "";
+  const what = `${p.side ?? ""} ${p.sizeUsd > 0 ? usd(p.sizeUsd) : ""}`.replace(/\s+/g, " ").trim();
+  if (p.event === "stop_out") return `Stop hit · ${what}${pnl}`;
+  if (p.event === "liquidated") return `Liquidated · ${what}${pnl}`;
+  if (p.event === "closed_elsewhere") return `Closed outside the agent · ${what}${pnl}`;
+  if (p.action === "HOLD") return gist(p.brief);
+  if (p.action === "OPEN") return `Perp open ${what}${p.entryPrice !== null ? ` at ${fmtUnits(p.entryPrice)}` : ""}${p.stopPrice !== null ? ` · stop ${fmtUnits(p.stopPrice)}` : ""}`;
+  if (p.action === "CLOSE") return `Perp close ${what}${pnl}`;
+  return `Perp stop set${p.stopPrice !== null ? ` at ${fmtUnits(p.stopPrice)}` : ""}`;
 }
 
 export function ActivityLog({ strategyId }: { strategyId: string }) {
@@ -220,6 +241,8 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
           <span className={r.lp.action === "HOLD" ? "text-dim" : undefined}>
             {r.lp.action === "HOLD" ? gist(r.lp.brief) : `LP ${r.lp.action.toLowerCase()}${r.lp.lowerPrice !== null && r.lp.upperPrice !== null ? ` ${fmtUnits(r.lp.lowerPrice)}–${fmtUnits(r.lp.upperPrice)}` : ""}${r.lp.valueUsd > 0 ? ` · ${usd(r.lp.valueUsd)}` : ""}`}
           </span>
+        ) : r.perp ? (
+          <span className={r.perp.action === "HOLD" && !r.perp.event ? "text-dim" : undefined}>{perpLine(r.perp)}</span>
         ) : r.proposal ? (
           <span>
             {usd(r.proposal.amountUsd)} {r.proposal.fromAsset} → {r.proposal.toAsset}
@@ -271,7 +294,42 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
             ))}
           </p>
         )}
-        {r.note && !(r.lp && r.lp.action === "HOLD") && <p className="text-xs">{r.note}</p>}
+        {r.perp && (r.perp.action !== "HOLD" || r.perp.event) && <p className="text-dim">{r.perp.brief}</p>}
+        {r.perp && (
+          <p className="text-xs text-faint">
+            {r.perp.price !== null && `Price ${fmtUnits(r.perp.price)} · `}
+            trend {r.perp.readings.length ? r.perp.readings.map(pct).join(" / ") : "unavailable"} · signal {r.perp.signal === null ? "none" : r.perp.signal > 0 ? "long" : r.perp.signal < 0 ? "short" : "flat"}
+            {r.perp.btc && ` · BTC ${r.perp.btc.lookbackH % 24 === 0 ? `${r.perp.btc.lookbackH / 24}d` : `${r.perp.btc.lookbackH}h`} ${pct(r.perp.btc.ret)}`}
+            {r.perp.liquidationPrice !== null && ` · liquidation ${fmtUnits(r.perp.liquidationPrice)}`}
+            {r.perp.feesUsd > 0 && ` · fees ${usd(r.perp.feesUsd)}`}
+            {r.perp.borrowUsd > 0 && ` · borrow ${usd(r.perp.borrowUsd)}`}
+          </p>
+        )}
+        {r.perpViolations && r.perpViolations.length > 0 && (
+          <ul className="text-xs text-bad">
+            {r.perpViolations.map((v, i) => (
+              <li key={i}>✗ {v.message}</li>
+            ))}
+          </ul>
+        )}
+        {r.perp && r.perp.signatures.length > 1 && (
+          <p className="text-xs text-faint">
+            Transactions:{" "}
+            {r.perp.signatures.map((sig, i) => (
+              <span key={sig}>
+                {i > 0 && " · "}
+                {SOLANA_SIG.test(sig) ? (
+                  <a href={`https://explorer.solana.com/tx/${sig}`} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+                    <Mono>{sig.slice(0, 10)}…</Mono>
+                  </a>
+                ) : (
+                  <Mono>{sig}</Mono>
+                )}
+              </span>
+            ))}
+          </p>
+        )}
+        {r.note && !(r.lp && r.lp.action === "HOLD") && !(r.perp && r.perp.action === "HOLD" && !r.perp.event) && <p className="text-xs">{r.note}</p>}
         {r.guardrail && !r.guardrail.ok && (
           <ul className="text-xs text-bad">
             {r.guardrail.violations.map((v, i) => (
@@ -289,6 +347,7 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
           <p className="text-xs text-faint">
             Signals:{" "}
             {r.signals.map((s) => `${s.source}${s.ok ? ` ${Object.entries(s.values).map(([k, v]) => `${k}=${typeof v === "number" ? fmtUnits(v) : v}`).join(", ")}` : " unavailable"}`).join(" · ")}
+            {r.signals.some((s) => s.sample) && <> <Pill tone="warn">sample data — not a live feed</Pill></>}
           </p>
         )}
         <div className="grid gap-1 border-t border-line pt-2 text-xs">
