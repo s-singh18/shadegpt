@@ -37,11 +37,13 @@ async function main(): Promise<void> {
     signals: cfg.signals === "live" ? new LiveSignals() : new MockSignals(),
     now: Date.now,
     evalOverrideMs: cfg.evalOverrideMs,
+    concurrency: cfg.tickConcurrency,
     hasAccessKey: backend.hasAccessKey,
     testnetReceivers: backend.testnetReceivers,
     activator: backend.activator,
     withdrawer: backend.withdrawer,
     keeper: backend.keeper ?? null,
+    lp: backend.lp ?? null,
     log,
     outbox: { pending: null },
   };

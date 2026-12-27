@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-26",
+  "rule": "Default SOL-USDC gate 1.3/1.0 (24 h fees/LVR), recentre ±5% after 1 h; a challenger replaces it only with a hold-out paired 95% interval above zero and >= 7 days in market.",
+  "holdout_default": {"excess_pct": 0.0, "days_in_market": 0, "max_trailing_ratio": 0.88},
+  "literal_pass": {"strategy": "default rule on SOL-JLP ($50 cap)", "excess_pct": 3.47, "ci": [0.67, 7.56], "days_in_market": 13.5, "hedged_apr_pct": 30.9},
+  "why_not_promoted": "SOL-JLP entered the study through a screen that ranked pools on fees/LVR over the held-out month itself (rank 1 of 37), so the hold-out was not unseen for it. On the tuning window it did not beat the default day by day: +1.1 [-20.9, 24.5]. 13 finalists were tested (about a 28% chance of one false pass).",
+  "decision": "Live default stays SOL-USDC with the default rule, labelled no evidence of an edge. SOL-JLP is allow-listed as a forward test the user may choose.",
+  "exit_to_deposit_mix": "Equal to the default on the hold-out (neither entered); on SOL-JLP +3.41 [1.06, 7.25] vs +3.47. Lowers tuning-window drawdown vs holding from -16.8% to -4.4%. Adopted 2026-12-26 as a risk control: the agent swaps back to the deposit mix after a gate close (LpConfig.exitMix, default on).",
+  "sources": ["results/baseline.json", "results/family1_pools.json", "results/family2_gate.json", "results/family3_range.json", "results/family4_overlay.json", "results/family5_meteora.json", "results/verify.json"]
+}

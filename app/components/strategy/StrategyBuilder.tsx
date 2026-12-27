@@ -18,6 +18,8 @@ import { PreviewLevers } from "../agents/levers/PreviewLevers";
 import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
 import { GuardrailPreview } from "./GuardrailPreview";
 import { LeverPanel } from "./LeverPanel";
+import { ModelPicker } from "./ModelPicker";
+import { devModelsEnabled, pickViolations } from "@/lib/models";
 
 type SnapshotData = NonNullable<ReturnType<typeof useSnapshot>["data"]>;
 
@@ -27,7 +29,7 @@ const FINANCIAL_EXAMPLES = [
   "Keep most capital in USDC. Rotate a small slice into SOL only when sentiment is improving day over day.",
 ];
 
-function BriefCard({
+export function BriefCard({
   type,
   name,
   setName,
@@ -98,6 +100,7 @@ export function FinancialStrategyForm({
   const [thesis, setThesis] = useState(existing?.payload?.thesis ?? template?.examplePrompt ?? "");
   // Frequency limits written out explicitly, so the panel shows them and the agent's prompt carries them.
   const [levers, setLevers] = useState<Levers>(() => withFrequencyLimits(existing?.payload?.levers ?? defaultLevers("conservative")));
+  const [model, setModel] = useState<string | undefined>(existing?.payload?.model);
   const { run, busy } = useAction();
   const [error, setError] = useState<string | null>(null);
   const [sealedPreview, setSealedPreview] = useState<SealedEnvelope | null>(null);
@@ -107,6 +110,7 @@ export function FinancialStrategyForm({
     ...(thesis.trim().length < 10 ? ["Write a brief of at least 10 characters."] : []),
     ...(leverCheck.success ? [] : leverCheck.error.issues.map((i) => i.message)),
     ...sealViolations(levers).map((v) => `${v}.`),
+    ...pickViolations(model).map((v) => `${v}.`),
   ];
   const templateId = existing?.payload?.templateId ?? (linkTemplate ? template?.id : undefined);
   const examples = template ? [template.examplePrompt, ...FINANCIAL_EXAMPLES] : FINANCIAL_EXAMPLES;
@@ -129,6 +133,7 @@ export function FinancialStrategyForm({
           agentType: "financial",
           ...(templateId ? { templateId } : {}),
           levers,
+          ...(model ? { model } : {}),
           receiptPubKey: receiptKey.publicKeyB64,
           createdAt: existing?.payload?.createdAt ?? Date.now(),
         });
@@ -164,6 +169,12 @@ export function FinancialStrategyForm({
         <Card title="Levers (hard limits)">
           <LeverPanel levers={levers} onChange={setLevers} />
         </Card>
+        {/* Dev builds only until the agent's model registry lands: today the agent runs its default model whatever is sealed. */}
+        {devModelsEnabled && (
+          <Card title="Model">
+            <ModelPicker value={model} onChange={setModel} />
+          </Card>
+        )}
       </div>
 
       <aside className="space-y-6 lg:sticky lg:top-20 lg:self-start">
@@ -207,7 +218,7 @@ export function FinancialStrategyForm({
 }
 
 /** A new agent appears in the snapshot only once the enclave has read it, so lastEvalAt being set is its first run. */
-function watchFirstRun(accountId: string, id: string) {
+export function watchFirstRun(accountId: string, id: string) {
   watchUntil<SnapshotData>({
     key: pollKeys.snapshot(accountId),
     id: `first-run:${id}`,
@@ -224,7 +235,7 @@ function watchFirstRun(accountId: string, id: string) {
  * for a second one. lastEvalAt is no use here: it only moves when the agent's eval interval is
  * due (15 minutes by default), well past the watcher's timeout.
  */
-function watchPickup(accountId: string, id: string, baselineAt: number) {
+export function watchPickup(accountId: string, id: string, baselineAt: number) {
   const runs = new Set<number>();
   watchUntil<SnapshotData>({
     key: pollKeys.snapshot(accountId),

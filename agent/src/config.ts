@@ -50,6 +50,8 @@ export interface AgentConfig {
   internalToken: string;
   tickMs: number;
   tickJitterMs: number;
+  /** Accounts evaluated at once per tick (TICK_CONCURRENCY, default 8). 1 = the sequential loop. */
+  tickConcurrency: number;
   evalOverrideMs: number | null;
   attestation: "dev" | "tee";
   dstackSocket: string;
@@ -119,6 +121,20 @@ export interface AgentConfig {
   refPoolId: number;
   signals: "mock" | "live";
   executionEnabled: boolean;
+  /**
+   * LP strategies. venue mock: an in-memory pool (sample data). orca: Orca Whirlpools on mainnet, the
+   * position owned by a per-account local wallet (dev custody: ATTESTATION=dev only).
+   */
+  lp: {
+    venue: "mock" | "orca";
+    /** Execution off only: read and simulate as this funded address, for a dry run before funding. */
+    simulateAs: string | null;
+    priorityFeeMicroLamports: number;
+    /** Who chooses LP actions. rules (default): lp/policy.ts. model: a local fine-tuned model, dev-only. */
+    engine: "rules" | "model";
+    /** LP_ENGINE=model: the local model id (an LP adapter); defaults to LOCAL_MODEL. */
+    model: string | null;
+  };
   accountKeyCheck: "rpc" | "off";
   healthPort: number;
   codeVersion: string;
@@ -235,6 +251,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     internalToken: env.INTERNAL_TOKEN || (production ? "" : "dev-internal-token"),
     tickMs: num(env, "TICK_SECONDS", 60) * 1000,
     tickJitterMs: num(env, "TICK_JITTER_SECONDS", 10) * 1000,
+    tickConcurrency: Math.max(1, Math.floor(num(env, "TICK_CONCURRENCY", 8))),
     evalOverrideMs: env.EVAL_INTERVAL_OVERRIDE_SEC ? num(env, "EVAL_INTERVAL_OVERRIDE_SEC", 0) * 1000 : null,
     attestation: oneOf(env, "ATTESTATION", ["dev", "tee"] as const, "dev"),
     dstackSocket: env.DSTACK_SOCKET || "/var/run/dstack.sock",
@@ -293,6 +310,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     refPoolId: num(env, "REF_POOL_ID", TESTNET_REF_POOL_ID),
     signals: oneOf(env, "SIGNALS", ["mock", "live"] as const, "mock"),
     executionEnabled: env.EXECUTION_ENABLED === "1",
+    lp: {
+      venue: oneOf(env, "LP_VENUE", ["mock", "orca"] as const, "mock"),
+      simulateAs: env.LP_SIMULATE_AS || null,
+      priorityFeeMicroLamports: num(env, "LP_PRIORITY_FEE_MICROLAMPORTS", 50_000),
+      engine: oneOf(env, "LP_ENGINE", ["rules", "model"] as const, "rules"),
+      model: env.LP_MODEL || null,
+    },
     accountKeyCheck: oneOf(env, "ACCOUNT_KEY_CHECK", ["rpc", "off"] as const, production ? "rpc" : "off"),
     healthPort: num(env, "AGENT_PORT", 8080),
     codeVersion: env.CODE_VERSION || "dev",
@@ -319,7 +343,28 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
-  if (cfg.executionEnabled && cfg.market === "mock") throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana or MARKET=shadepool)");
+  // With MARKET=mock, swaps stay on the mock ledger whatever the flag says; LP_VENUE=orca is then the only real chain write.
+  if (cfg.executionEnabled && cfg.market === "mock" && cfg.lp.venue !== "orca") {
+    throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana or MARKET=shadepool) or LP_VENUE=orca");
+  }
+  if (cfg.lp.venue === "orca") {
+    // The LP wallet is a key the agent derives and holds: a funded wallet only the enclave can sign
+    // for would break the custody rule, so this custody mode is for a local dev run only.
+    if (cfg.attestation !== "dev") throw new Error("LP_VENUE=orca uses a local LP wallet (dev custody): it needs ATTESTATION=dev");
+    if (cfg.chain !== "solana") throw new Error("LP_VENUE=orca needs CHAIN=solana");
+    if (cfg.solana.cluster !== "mainnet-beta") throw new Error("LP_VENUE=orca needs SOLANA_CLUSTER=mainnet-beta: the Orca pools it allows are on mainnet");
+  }
+  if (cfg.lp.engine === "model") {
+    // The model only follows LP theses in development until an LP adapter clears its bars; it
+    // never drives real funds. ENGINE=local already requires a loopback server.
+    if (cfg.engine !== "local") throw new Error("LP_ENGINE=model runs on a local model only: it needs ENGINE=local");
+    if (cfg.attestation !== "dev") throw new Error("LP_ENGINE=model is dev-only: it needs ATTESTATION=dev");
+    if (cfg.lp.venue === "orca" && cfg.executionEnabled) throw new Error("LP_ENGINE=model never drives real funds: use LP_ENGINE=rules with LP_VENUE=orca and EXECUTION_ENABLED=1");
+  }
+  if (cfg.lp.simulateAs) {
+    if (!isSolanaAddress(cfg.lp.simulateAs)) throw new Error("LP_SIMULATE_AS is not a Solana address");
+    if (cfg.executionEnabled) throw new Error("LP_SIMULATE_AS is for a dry run: it needs EXECUTION_ENABLED=0");
+  }
   if (cfg.market === "testnet" && !isTestnetRpc(cfg.nearRpcUrl)) {
     throw new Error(`MARKET=testnet needs a testnet NEAR_RPC_URL (got "${cfg.nearRpcUrl}")`);
   }

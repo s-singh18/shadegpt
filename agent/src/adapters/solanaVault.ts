@@ -384,7 +384,14 @@ export class VaultSwapExecutor implements Executor {
       );
       const tx = await signTransactionMessageWithSigners(message);
       const signature = getSignatureFromTransaction(tx);
-      await rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64", preflightCommitment: "confirmed" }).send();
+      const wire = getBase64EncodedWireTransaction(tx);
+      // EXECUTION_ENABLED=0 on mainnet: the swap is built, signed and simulated, never sent.
+      if (!this.cfg.executionEnabled) {
+        const { value: sim } = await rpc.simulateTransaction(wire, { encoding: "base64", commitment: "confirmed" }).send();
+        if (sim.err) return { status: "failed", intentHash: null, settled: false, note: `EXECUTION_ENABLED=0: the swap's simulation failed (${JSON.stringify(sim.err, (_k, v) => (typeof v === "bigint" ? String(v) : v)).slice(0, 160)}).` };
+        return { status: "simulated", intentHash: null, settled: false, note: "EXECUTION_ENABLED=0: swap built, signed and simulated, not sent." };
+      }
+      await rpc.sendTransaction(wire, { encoding: "base64", preflightCommitment: "confirmed" }).send();
       // Poll for up to ~40 s. Past that the transaction may still land, so it is reported as
       // submitted without a fill, never as failed: a "failed" would let the model propose it again.
       for (let i = 0; i < 40; i++) {

@@ -10,6 +10,8 @@ import { Gate } from "../Gate";
 import { useApp } from "../Providers";
 import { AgentPortrait, PreviewNote, Stars } from "../game";
 import { FinancialStrategyForm, PreviewStrategyForm } from "../strategy/StrategyBuilder";
+import { LpStrategyForm } from "../strategy/LpStrategyForm";
+import { LpPositionCard } from "./LpPositionCard";
 import { Loading, Pill } from "../ui";
 import { TradingAccessLine } from "../account/TradingAccessLine";
 import { ActivityLog } from "./ActivityLog";
@@ -144,7 +146,9 @@ function ListingPage({ listing }: { listing: AgentListing }) {
       )}
       <StrategyHeading>Give this agent its job, then set the limits it works within.</StrategyHeading>
       <Gate>
-        {listing.type === "financial" ? (
+        {listing.id === "lp-manager" ? (
+          <LpStrategyForm existing={null} template={listing} />
+        ) : listing.type === "financial" ? (
           canHire(listing) ? (
             <FinancialStrategyForm existing={null} template={listing} />
           ) : (
@@ -182,9 +186,15 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
   // updated_at bump: pause, resume, forget and the agent pausing itself also bump it, and a
   // remount there would silently throw away edits the user hasn't saved yet.
   const formKey = useMemo(() => JSON.stringify(p), [p]);
+  const isLp = !!p?.lp;
   const sections = [
     { id: "metrics", label: "Metrics" },
-    ...(financial
+    ...(isLp
+      ? [
+          { id: "position", label: "Position" },
+          { id: "activity", label: "Activity log" },
+        ]
+      : financial
       ? [
           { id: "trading-account", label: "Trading account" },
           { id: "approvals", label: "Approvals" },
@@ -204,7 +214,15 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
         <AgentToc items={sections} className="hidden lg:sticky lg:top-20 lg:block" />
         <div className="space-y-6">
           <AgentMetrics agent={agent} />
-          {financial && (
+          {isLp && (
+            <>
+              <section id="position" className="scroll-mt-20">
+                <LpPositionCard strategyId={agent.id} />
+              </section>
+              <ActivityLog strategyId={agent.id} />
+            </>
+          )}
+          {financial && !isLp && (
             <>
               <section id="trading-account" className="scroll-mt-20">
                 <TradingAccessLine />
@@ -218,7 +236,13 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
           )}
           <section id="strategy" className="scroll-mt-20">
             <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
-            {p ? <FinancialStrategyForm key={formKey} existing={agent} template={listing} /> : <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>}
+            {p?.lp ? (
+              <LpStrategyForm key={formKey} existing={agent} template={listing} />
+            ) : p ? (
+              <FinancialStrategyForm key={formKey} existing={agent} template={listing} />
+            ) : (
+              <p className="text-dim">Open this agent in the browser that created it to edit its strategy.</p>
+            )}
           </section>
         </div>
       </div>

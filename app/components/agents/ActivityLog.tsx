@@ -216,7 +216,11 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
     <details>
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
         <Pill tone={TONE[r.status]}>{r.status.replace("_", " ")}</Pill>
-        {r.proposal ? (
+        {r.lp ? (
+          <span className={r.lp.action === "HOLD" ? "text-dim" : undefined}>
+            {r.lp.action === "HOLD" ? gist(r.lp.brief) : `LP ${r.lp.action.toLowerCase()}${r.lp.lowerPrice !== null && r.lp.upperPrice !== null ? ` ${fmtUnits(r.lp.lowerPrice)}–${fmtUnits(r.lp.upperPrice)}` : ""}${r.lp.valueUsd > 0 ? ` · ${usd(r.lp.valueUsd)}` : ""}`}
+          </span>
+        ) : r.proposal ? (
           <span>
             {usd(r.proposal.amountUsd)} {r.proposal.fromAsset} → {r.proposal.toAsset}
             {r.proposal.source !== "llm" && <span className="text-faint"> ({r.proposal.source.replace("_", " ")})</span>}
@@ -235,7 +239,39 @@ function ReceiptRow({ r }: { r: ArchivedReceipt }) {
       <div className="mt-3 space-y-2 rounded-sm border border-line bg-panel-2/50 p-3">
         {r.decision?.reasoning && <p className="text-dim">“{r.decision.reasoning}”</p>}
         {r.decision && r.decision.thesisConditionsMet.length > 0 && <p className="text-xs text-faint">Conditions met: {r.decision.thesisConditionsMet.join("; ")}</p>}
-        {r.note && <p className="text-xs">{r.note}</p>}
+        {r.lp && r.lp.action !== "HOLD" && <p className="text-dim">{r.lp.brief}</p>}
+        {r.lp && (
+          <p className="text-xs text-faint">
+            Price {fmtUnits(r.lp.price ?? 0)} · fees/LVR {r.lp.gateRatio === null ? "unavailable" : r.lp.gateRatio.toFixed(2)}
+            {r.lp.feesCollectedUsd > 0 && ` · fees collected ${usd(r.lp.feesCollectedUsd)}`}
+            {r.lp.costsUsd > 0 && ` · costs ${usd(r.lp.costsUsd)}`}
+          </p>
+        )}
+        {r.lpViolations && r.lpViolations.length > 0 && (
+          <ul className="text-xs text-bad">
+            {r.lpViolations.map((v, i) => (
+              <li key={i}>✗ {v.message}</li>
+            ))}
+          </ul>
+        )}
+        {r.lp && r.lp.signatures.length > 1 && (
+          <p className="text-xs text-faint">
+            Transactions:{" "}
+            {r.lp.signatures.map((sig, i) => (
+              <span key={sig}>
+                {i > 0 && " · "}
+                {SOLANA_SIG.test(sig) ? (
+                  <a href={`https://explorer.solana.com/tx/${sig}`} target="_blank" rel="noopener noreferrer" className="text-accent underline">
+                    <Mono>{sig.slice(0, 10)}…</Mono>
+                  </a>
+                ) : (
+                  <Mono>{sig}</Mono>
+                )}
+              </span>
+            ))}
+          </p>
+        )}
+        {r.note && !(r.lp && r.lp.action === "HOLD") && <p className="text-xs">{r.note}</p>}
         {r.guardrail && !r.guardrail.ok && (
           <ul className="text-xs text-bad">
             {r.guardrail.violations.map((v, i) => (

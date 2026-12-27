@@ -1,0 +1,4798 @@
+{
+ "pool": "SOL-USDC: SOL/USDC fee 0.04% prot 13%, 51840 x 5m bars (180 d), tune 147 d, holdout 30 d, price 74.9302 -> 59.9485, liquidity defillama-tvl",
+ "assumptions": {
+  "taker_bp": 5.0,
+  "funding_apr_paid_by_shorts": [
+   -0.1,
+   0.0,
+   0.1
+  ],
+  "funding_note": "no funding data cached; SOL perp funding is usually positive (longs pay shorts, i.e. the -10% case) in rising markets and near zero or negative in sell-offs",
+  "hedge_target": "the LP account's whole SOL delta (wallet + position), as in hedged_apr",
+  "when_open": "perp flat while no LP position (gated strategies: the idle wallet's SOL stays unhedged)",
+  "when_always": "the whole wallet's SOL is hedged at all times (gate closed too)",
+  "margin": "net_apr_on_capital adds perp collateral = max short notional / 3",
+  "window": "tuning window only (147 d)"
+ },
+ "q1_hedge": [
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "every bar",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -116.02122191488257,
+    "+0%": -121.90029354340939,
+    "+10%": -127.77936517193618
+   },
+   "net_total_pct": {
+    "-10%": -46.72635512736367,
+    "+0%": -49.094090824332,
+    "+10%": -51.461826521300324
+   },
+   "hedge_cost_apr": 79.34778720551945,
+   "funding_per_10pct_apr": 5.879071628526811,
+   "unhedged_direction_apr": 0.0,
+   "hedge_trades": 41769,
+   "turnover_x": 639.1301216006161,
+   "avg_short_pct": 58.79210498767223,
+   "max_short_pct": 133.58848320114797,
+   "net_apr_on_capital_0": {
+    "3x": -84.3428492219832
+   },
+   "net_ci_0": [
+    -59.605120778762576,
+    -49.08409082433191,
+    -39.91198163821828
+   ],
+   "net_daily_sd": 0.3053539226912654,
+   "beta_daily": -0.00576761550001406,
+   "thirds_net_apr_f0": [
+    -62.617958452398845,
+    -95.63052345256446,
+    -150.51568263751687
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "drift 5%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -52.25490383863301,
+    "+0%": -58.13618635684501,
+    "+10%": -64.017468875057
+   },
+   "net_total_pct": {
+    "-10%": -21.045125655559048,
+    "+0%": -23.41375176563347,
+    "+10%": -25.78237787570789
+   },
+   "hedge_cost_apr": 29.205890611937413,
+   "funding_per_10pct_apr": 5.881282518211992,
+   "unhedged_direction_apr": 13.62221059298189,
+   "hedge_trades": 2858,
+   "turnover_x": 235.24744766875617,
+   "avg_short_pct": 58.81421440676108,
+   "max_short_pct": 133.58848320114797,
+   "net_apr_on_capital_0": {
+    "3x": -40.224444566168145
+   },
+   "net_ci_0": [
+    -33.082988487234424,
+    -23.403751765633537,
+    -14.873811915745259
+   ],
+   "net_daily_sd": 0.303438428657427,
+   "beta_daily": -0.002996684642392976,
+   "thirds_net_apr_f0": [
+    -11.033201226645001,
+    -34.447947325435194,
+    -98.21144743795108
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "drift 10%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -42.464184195500586,
+    "+0%": -48.371516892679466,
+    "+10%": -54.27884958985834
+   },
+   "net_total_pct": {
+    "-10%": -17.10201390887284,
+    "+0%": -19.481131460887347,
+    "+10%": -21.86024901290185
+   },
+   "hedge_cost_apr": 17.801073879998306,
+   "funding_per_10pct_apr": 5.907332697178873,
+   "unhedged_direction_apr": 11.982063325208646,
+   "hedge_trades": 945,
+   "turnover_x": 143.3839923484792,
+   "avg_short_pct": 59.07472234977307,
+   "max_short_pct": 132.56276575060954,
+   "net_apr_on_capital_0": {
+    "3x": -33.54762872995476
+   },
+   "net_ci_0": [
+    -29.944328821672116,
+    -19.471131460887296,
+    -10.175863748718307
+   ],
+   "net_daily_sd": 0.35567595746739494,
+   "beta_daily": 0.0001659529565172166,
+   "thirds_net_apr_f0": [
+    -6.553355342756352,
+    -18.77962607082572,
+    -82.24208750601237
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "drift 20%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -23.02128534328574,
+    "+0%": -29.035543685082377,
+    "+10%": -35.04980202687902
+   },
+   "net_total_pct": {
+    "-10%": -9.271586151953434,
+    "+0%": -11.693766908786602,
+    "+10%": -14.11594766561977
+   },
+   "hedge_cost_apr": 10.322103028106252,
+   "funding_per_10pct_apr": 6.014258341796642,
+   "unhedged_direction_apr": 23.839065680913635,
+   "hedge_trades": 299,
+   "turnover_x": 83.14241891132171,
+   "avg_short_pct": 60.14400405298345,
+   "max_short_pct": 127.73908288129408,
+   "net_apr_on_capital_0": {
+    "3x": -20.364431154732923
+   },
+   "net_ci_0": [
+    -23.32023783340708,
+    -11.683766908786476,
+    -0.8498041092254662
+   ],
+   "net_daily_sd": 0.43189940068633775,
+   "beta_daily": 0.0046840057306191205,
+   "thirds_net_apr_f0": [
+    -0.8672610262097304,
+    21.3809830263254,
+    -87.40763395729213
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "every 1 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -37.08307248007514,
+    "+0%": -42.96740150476969,
+    "+10%": -48.85173052946424
+   },
+   "net_total_pct": {
+    "-10%": -14.934826450879576,
+    "+0%": -17.304679510140122,
+    "+10%": -19.674532569400665
+   },
+   "hedge_cost_apr": 23.41982890466792,
+   "funding_per_10pct_apr": 5.884329024694547,
+   "unhedged_direction_apr": 23.00493373778723,
+   "hedge_trades": 3642,
+   "turnover_x": 188.64190953348984,
+   "avg_short_pct": 58.844680191205555,
+   "max_short_pct": 133.58848320114797,
+   "net_apr_on_capital_0": {
+    "3x": -29.729157832476254
+   },
+   "net_ci_0": [
+    -28.66253140350987,
+    -17.29467951014039,
+    -6.4882283781408265
+   ],
+   "net_daily_sd": 0.4090048086568545,
+   "beta_daily": -0.01770864869475036,
+   "thirds_net_apr_f0": [
+    -11.11164187277743,
+    1.0374308835761625,
+    -115.31528198330759
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "every 4 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -18.618836581316828,
+    "+0%": -24.525190073277617,
+    "+10%": -30.431543565238407
+   },
+   "net_total_pct": {
+    "-10%": -7.498545143708421,
+    "+0%": -9.877268330881671,
+    "+10%": -12.25599151805492
+   },
+   "hedge_cost_apr": 12.60295248692783,
+   "funding_per_10pct_apr": 5.906353491960789,
+   "unhedged_direction_apr": 30.630268751539276,
+   "hedge_trades": 1023,
+   "turnover_x": 101.51419263443222,
+   "avg_short_pct": 59.064930066293186,
+   "max_short_pct": 133.58848320114797,
+   "net_apr_on_capital_0": {
+    "3x": -16.968986278563143
+   },
+   "net_ci_0": [
+    -23.079364277755296,
+    -9.867268330882103,
+    2.5383537168539636
+   ],
+   "net_daily_sd": 0.5010693566374771,
+   "beta_daily": -0.032686379909938536,
+   "thirds_net_apr_f0": [
+    8.066090522966403,
+    5.106910856321101,
+    -102.98753210393537
+   ]
+  },
+  {
+   "lp": "always-on \u00b15%/1h",
+   "hedge": "every 24 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -42.52767640591691,
+   "unhedged_excess": 4.050389829382111,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 32,
+   "lp_actions": 94,
+   "vs_hold_sol": 10.080685245841215,
+   "vs_hold_usdc": -1.9799055870769733,
+   "lp_costs_pct": 1.8165003373908668,
+   "fills": null,
+   "net_apr": {
+    "-10%": -2.00339447274153,
+    "+0%": -7.885996694080297,
+    "+10%": -13.768598915419064
+   },
+   "net_total_pct": {
+    "-10%": -0.8068465410767257,
+    "+0%": -3.176004148026859,
+    "+10%": -5.545161754976992
+   },
+   "hedge_cost_apr": 5.986664110706533,
+   "funding_per_10pct_apr": 5.882602221338766,
+   "unhedged_direction_apr": 40.65317375451602,
+   "hedge_trades": 296,
+   "turnover_x": 48.22134927527999,
+   "avg_short_pct": 58.82741174975714,
+   "max_short_pct": 132.14928758217482,
+   "net_apr_on_capital_0": {
+    "3x": -5.474494754950217
+   },
+   "net_ci_0": [
+    -18.605079084728654,
+    -3.16600414802695,
+    12.253818210536119
+   ],
+   "net_daily_sd": 0.673931386534261,
+   "beta_daily": -0.019683459619510034,
+   "thirds_net_apr_f0": [
+    14.707092792279486,
+    -49.85795166531589,
+    -66.45672012192176
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "every bar",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -55.23444206725402,
+    "+0%": -60.86326307192353,
+    "+10%": -66.49208407659303
+   },
+   "net_total_pct": {
+    "-10%": -22.24510406544203,
+    "+0%": -24.512053894719884,
+    "+10%": -26.77900372399774
+   },
+   "hedge_cost_apr": 38.59872233428865,
+   "funding_per_10pct_apr": 5.628821004669508,
+   "unhedged_direction_apr": 0.0,
+   "hedge_trades": 42148,
+   "turnover_x": 310.9047771583781,
+   "avg_short_pct": 56.28953963710617,
+   "max_short_pct": 117.01278693650441,
+   "net_apr_on_capital_0": {
+    "3x": -43.785177561850695
+   },
+   "net_ci_0": [
+    -29.76515777358002,
+    -24.502053894719996,
+    -19.863054421167874
+   ],
+   "net_daily_sd": 0.1609319809516125,
+   "beta_daily": -0.001530253301515395,
+   "thirds_net_apr_f0": [
+    -32.06188067954401,
+    -54.99115093686766,
+    -78.926478247013
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "drift 5%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -18.3027313686625,
+    "+0%": -23.93673812143714,
+    "+10%": -29.570744874211783
+   },
+   "net_total_pct": {
+    "-10%": -7.371237016968185,
+    "+0%": -9.64027535301715,
+    "+10%": -11.909313689066115
+   },
+   "hedge_cost_apr": 8.917759377359163,
+   "funding_per_10pct_apr": 5.634006752774642,
+   "unhedged_direction_apr": 7.2455619935570645,
+   "hedge_trades": 1014,
+   "turnover_x": 71.83071936831765,
+   "avg_short_pct": 56.341398343089274,
+   "max_short_pct": 112.8456965213537,
+   "net_apr_on_capital_0": {
+    "3x": -17.393959769808855
+   },
+   "net_ci_0": [
+    -14.362179437820679,
+    -9.630275353017177,
+    -5.37919059733871
+   ],
+   "net_daily_sd": 0.16097461384288259,
+   "beta_daily": -0.001307005650023807,
+   "thirds_net_apr_f0": [
+    -3.6839818746826833,
+    -17.023429874298586,
+    -43.3024271747624
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "drift 10%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -8.86120189648929,
+    "+0%": -14.516662424856813,
+    "+10%": -20.17212295322434
+   },
+   "net_total_pct": {
+    "-10%": -3.5687580240655494,
+    "+0%": -5.846436647819045,
+    "+10%": -8.124115271572542
+   },
+   "hedge_cost_apr": 4.996599170555364,
+   "funding_per_10pct_apr": 5.655460528367525,
+   "unhedged_direction_apr": 12.744477483333549,
+   "hedge_trades": 294,
+   "turnover_x": 40.24657962036378,
+   "avg_short_pct": 56.55594116663951,
+   "max_short_pct": 113.48810484041164,
+   "net_apr_on_capital_0": {
+    "3x": -10.532343437395578
+   },
+   "net_ci_0": [
+    -12.071156004436746,
+    -5.836436647819072,
+    -0.15342203376223967
+   ],
+   "net_daily_sd": 0.23473018565019643,
+   "beta_daily": -0.0033623694016119755,
+   "thirds_net_apr_f0": [
+    3.879078681943713,
+    2.32698942239235,
+    -36.68490887829008
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "drift 20%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -7.992754478887365,
+    "+0%": -13.634307154505155,
+    "+10%": -19.27585983012294
+   },
+   "net_total_pct": {
+    "-10%": -3.2189997490313496,
+    "+0%": -5.491077127978787,
+    "+10%": -7.7631545069262256
+   },
+   "hedge_cost_apr": 3.109806349688781,
+   "funding_per_10pct_apr": 5.641552675617789,
+   "unhedged_direction_apr": 11.740039932818465,
+   "hedge_trades": 97,
+   "turnover_x": 25.048851145438398,
+   "avg_short_pct": 56.416859353952105,
+   "max_short_pct": 108.78151084640695,
+   "net_apr_on_capital_0": {
+    "3x": -10.006059564392597
+   },
+   "net_ci_0": [
+    -13.925393489972853,
+    -5.481077127978935,
+    2.8673386384038513
+   ],
+   "net_daily_sd": 0.33595930269436614,
+   "beta_daily": -0.012245302442393961,
+   "thirds_net_apr_f0": [
+    10.904517149411237,
+    -18.809045985906835,
+    -30.19847686571425
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "every 1 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -17.850998859903985,
+    "+0%": -23.48107626893161,
+    "+10%": -29.111153677959233
+   },
+   "net_total_pct": {
+    "-10%": -7.189306390153112,
+    "+0%": -9.456762223377936,
+    "+10%": -11.72421805660276
+   },
+   "hedge_cost_apr": 11.218046215278406,
+   "funding_per_10pct_apr": 5.630077409027625,
+   "unhedged_direction_apr": 10.001510683981717,
+   "hedge_trades": 3542,
+   "turnover_x": 90.3590571860782,
+   "avg_short_pct": 56.30210397746387,
+   "max_short_pct": 116.95254306202906,
+   "net_apr_on_capital_0": {
+    "3x": -16.894783346198505
+   },
+   "net_ci_0": [
+    -16.124144005451416,
+    -9.446762223378006,
+    -3.7615949430686553
+   ],
+   "net_daily_sd": 0.2215461161150028,
+   "beta_daily": -0.0066679559655742895,
+   "thirds_net_apr_f0": [
+    -6.89638878767941,
+    -7.001064907643782,
+    -56.02905509578403
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "every 4 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -12.813142854745973,
+    "+0%": -18.461632720463054,
+    "+10%": -24.11012258618013
+   },
+   "net_total_pct": {
+    "-10%": -5.1603616428702965,
+    "+0%": -7.435232903857723,
+    "+10%": -9.710104164845148
+   },
+   "hedge_cost_apr": 5.917048095151635,
+   "funding_per_10pct_apr": 5.648489865717078,
+   "unhedged_direction_apr": 9.719956112323795,
+   "hedge_trades": 904,
+   "turnover_x": 47.66060657464606,
+   "avg_short_pct": 56.48623289358659,
+   "max_short_pct": 114.31419897161554,
+   "net_apr_on_capital_0": {
+    "3x": -13.367849400011405
+   },
+   "net_ci_0": [
+    -17.936237904124432,
+    -7.425232903857654,
+    1.5869564589949028
+   ],
+   "net_daily_sd": 0.3835786890383055,
+   "beta_daily": -0.013775033628022433,
+   "thirds_net_apr_f0": [
+    -1.6102843314539164,
+    12.068061378449451,
+    -46.741755504255686
+   ]
+  },
+  {
+   "lp": "always-on \u00b110%/1h",
+   "hedge": "every 24 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.1,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -22.239710805662455,
+   "unhedged_excess": -5.446269644683416,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 14,
+   "lp_actions": 40,
+   "vs_hold_sol": 0.5840257717756867,
+   "vs_hold_usdc": -11.4765650611425,
+   "lp_costs_pct": 0.7333366549972118,
+   "fills": null,
+   "net_apr": {
+    "-10%": -12.265654111514229,
+    "+0%": -17.93595687272752,
+    "+10%": -23.60625963394081
+   },
+   "net_total_pct": {
+    "-10%": -4.93986617641806,
+    "+0%": -7.223522356961494,
+    "+10%": -9.507178537504927
+   },
+   "hedge_cost_apr": 2.9471021778527735,
+   "funding_per_10pct_apr": 5.6703027612132875,
+   "unhedged_direction_apr": 7.275686042760654,
+   "hedge_trades": 171,
+   "turnover_x": 23.738302473663424,
+   "avg_short_pct": 56.704367000998744,
+   "max_short_pct": 102.45095994321929,
+   "net_apr_on_capital_0": {
+    "3x": -13.370044048540512
+   },
+   "net_ci_0": [
+    -19.86404733971326,
+    -7.21352235696136,
+    2.7726744655975435
+   ],
+   "net_daily_sd": 0.5140131708959512,
+   "beta_daily": -0.03135920682005824,
+   "thirds_net_apr_f0": [
+    6.5549513270101905,
+    2.077598873373499,
+    -11.702685497974679
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "every bar",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -25.20577002682932,
+    "+0%": -31.160782832518997,
+    "+10%": -37.11579563820866
+   },
+   "net_total_pct": {
+    "-10%": -10.151364914914824,
+    "+0%": -12.549685140767924,
+    "+10%": -14.948005366621024
+   },
+   "hedge_cost_apr": 20.413341841580852,
+   "funding_per_10pct_apr": 5.955012805689671,
+   "unhedged_direction_apr": 0.0,
+   "hedge_trades": 42241,
+   "turnover_x": 164.42527401163687,
+   "avg_short_pct": 59.55153469745552,
+   "max_short_pct": 104.34227269346643,
+   "net_apr_on_capital_0": {
+    "3x": -23.119608017939385
+   },
+   "net_ci_0": [
+    -15.074385791390764,
+    -12.53968514076798,
+    -10.284879803462724
+   ],
+   "net_daily_sd": 0.07628759002381039,
+   "beta_daily": -0.0013878198256421146,
+   "thirds_net_apr_f0": [
+    -16.861387520383353,
+    -29.251549031471875,
+    -42.22784541113426
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "drift 5%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -1.0996924545956246,
+    "+0%": -7.067398794061848,
+    "+10%": -13.035105133528074
+   },
+   "net_total_pct": {
+    "-10%": -0.4428898378782378,
+    "+0%": -2.846322254046827,
+    "+10%": -5.249754670215416
+   },
+   "hedge_cost_apr": 2.721990485255598,
+   "funding_per_10pct_apr": 5.967706339466225,
+   "unhedged_direction_apr": 6.402032682132579,
+   "hedge_trades": 325,
+   "turnover_x": 21.925074045620416,
+   "avg_short_pct": 59.67847303357503,
+   "max_short_pct": 104.34227269346643,
+   "net_apr_on_capital_0": {
+    "3x": -5.243625960983559
+   },
+   "net_ci_0": [
+    -5.85490291347185,
+    -2.836322254046629,
+    0.12177928782783015
+   ],
+   "net_daily_sd": 0.10997010519920586,
+   "beta_daily": -0.0013863638574118924,
+   "thirds_net_apr_f0": [
+    4.3445122456946885,
+    -2.7661394234836787,
+    -19.670850584128633
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "drift 10%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -6.746251380076537,
+    "+0%": -12.72373982494703,
+    "+10%": -18.701228269817523
+   },
+   "net_total_pct": {
+    "-10%": -2.7169834325239752,
+    "+0%": -5.124355491143051,
+    "+10%": -7.5317275497621266
+   },
+   "hedge_cost_apr": 1.7703463692137562,
+   "funding_per_10pct_apr": 5.9774884448704935,
+   "unhedged_direction_apr": -0.2059524647948375,
+   "hedge_trades": 108,
+   "turnover_x": 14.259776234214918,
+   "avg_short_pct": 59.77629639826093,
+   "max_short_pct": 103.13379123762705,
+   "net_apr_on_capital_0": {
+    "3x": -9.468623148075691
+   },
+   "net_ci_0": [
+    -9.196051349539923,
+    -5.114355491143005,
+    -1.239493057538621
+   ],
+   "net_daily_sd": 0.16465350079388238,
+   "beta_daily": -0.003690533662364815,
+   "thirds_net_apr_f0": [
+    2.4297067759777113,
+    -6.465340635530984,
+    -22.907178765929395
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "drift 20%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -4.0070545641572215,
+    "+0%": -9.892946770286803,
+    "+10%": -15.778838976416385
+   },
+   "net_total_pct": {
+    "-10%": -1.613800057345511,
+    "+0%": -3.984282671868932,
+    "+10%": -6.354765286392353
+   },
+   "hedge_cost_apr": 1.0296733303754082,
+   "funding_per_10pct_apr": 5.885892206129583,
+   "unhedged_direction_apr": 1.8841675510270823,
+   "hedge_trades": 33,
+   "turnover_x": 8.293807099462192,
+   "avg_short_pct": 58.86031237479731,
+   "max_short_pct": 104.86583901346151,
+   "net_apr_on_capital_0": {
+    "3x": -7.330537044858855
+   },
+   "net_ci_0": [
+    -12.382982853155905,
+    -3.9742826718688837,
+    4.350863203084312
+   ],
+   "net_daily_sd": 0.3482921227020427,
+   "beta_daily": -0.009792273277371765,
+   "thirds_net_apr_f0": [
+    8.53154184106252,
+    -6.346118303843644,
+    -32.91306586325023
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "every 1 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -2.8621414967778733,
+    "+0%": -8.818579226413929,
+    "+10%": -14.775016956049988
+   },
+   "net_total_pct": {
+    "-10%": -1.1526980822639654,
+    "+0%": -3.551592181596843,
+    "+10%": -5.950486280929721
+   },
+   "hedge_cost_apr": 5.836455057240867,
+   "funding_per_10pct_apr": 5.956437729636057,
+   "unhedged_direction_apr": 7.765316821765053,
+   "hedge_trades": 3538,
+   "turnover_x": 47.01144621448814,
+   "avg_short_pct": 59.56578427350249,
+   "max_short_pct": 104.34227269346643,
+   "net_apr_on_capital_0": {
+    "3x": -6.542906706986334
+   },
+   "net_ci_0": [
+    -6.805372858363489,
+    -3.5415921815968963,
+    -0.6618133292418886
+   ],
+   "net_daily_sd": 0.1140853268162707,
+   "beta_daily": -0.005682253891704376,
+   "thirds_net_apr_f0": [
+    -4.24559520129503,
+    -1.6988095408578596,
+    -25.45487489247355
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "every 4 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -0.0797741532152503,
+    "+0%": -6.04260672725494,
+    "+10%": -12.00543930129463
+   },
+   "net_total_pct": {
+    "-10%": -0.03212822060997752,
+    "+0%": -2.433597777825962,
+    "+10%": -4.835067335041947
+   },
+   "hedge_cost_apr": 3.045870596401045,
+   "funding_per_10pct_apr": 5.962832574039689,
+   "unhedged_direction_apr": 7.750704860084043,
+   "hedge_trades": 896,
+   "turnover_x": 24.53386179018926,
+   "avg_short_pct": 59.62973422807188,
+   "max_short_pct": 105.40182510631573,
+   "net_apr_on_capital_0": {
+    "3x": -4.471568468398197
+   },
+   "net_ci_0": [
+    -8.336368691058967,
+    -2.4235977778261173,
+    2.0416692220344697
+   ],
+   "net_daily_sd": 0.20944231042240033,
+   "beta_daily": -0.011390095003014383,
+   "thirds_net_apr_f0": [
+    1.0449045745135033,
+    7.1433894707206305,
+    -20.777401394976955
+   ]
+  },
+  {
+   "lp": "always-on \u00b120%/1h",
+   "hedge": "every 24 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "recenter",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -10.72261105896548,
+   "unhedged_excess": -8.277105561772458,
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 16,
+   "vs_hold_sol": -2.2468101453133564,
+   "vs_hold_usdc": -14.307400978231543,
+   "lp_costs_pct": 0.28498480803950726,
+   "fills": null,
+   "net_apr": {
+    "-10%": -2.677532081754428,
+    "+0%": -8.674838191229103,
+    "+10%": -14.672144300703781
+   },
+   "net_total_pct": {
+    "-10%": -1.078348537035345,
+    "+0%": -3.493701956467612,
+    "+10%": -5.909055375899879
+   },
+   "hedge_cost_apr": 1.4841155403391415,
+   "funding_per_10pct_apr": 5.9973061094746765,
+   "unhedged_direction_apr": 3.5567183400486946,
+   "hedge_trades": 163,
+   "turnover_x": 11.954245722183778,
+   "avg_short_pct": 59.97447772545602,
+   "max_short_pct": 100.18992391274743,
+   "net_apr_on_capital_0": {
+    "3x": -6.5030409359735355
+   },
+   "net_ci_0": [
+    -13.28847677977979,
+    -3.483701956467456,
+    4.1870710807277565
+   ],
+   "net_daily_sd": 0.39670171200518484,
+   "beta_daily": -0.01998194623417701,
+   "thirds_net_apr_f0": [
+    -1.740646532800595,
+    0.6415964317837001,
+    16.29439710578061
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every bar",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": -3.063262617719776,
+    "+0%": -4.195783008443758,
+    "+10%": -5.328303399167741
+   },
+   "net_total_pct": {
+    "-10%": -1.2336975474104304,
+    "+0%": -1.689808499291048,
+    "+10%": -2.1459194511716655
+   },
+   "hedge_cost_apr": 13.659676182689621,
+   "funding_per_10pct_apr": 1.1325203907239823,
+   "unhedged_direction_apr": 9.044139657697642,
+   "hedge_trades": 8095,
+   "turnover_x": 110.02588486878767,
+   "avg_short_pct": 11.325471421209526,
+   "max_short_pct": 121.78079730490276,
+   "net_apr_on_capital_0": {
+    "3x": -2.9843343048716267
+   },
+   "net_ci_0": [
+    -39.78248120373057,
+    -1.6898084992910758,
+    40.179762788220586
+   ],
+   "net_daily_sd": 1.819688157934033,
+   "beta_daily": 0.48248177809418
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 5%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 8.127152669464103,
+    "+0%": 6.99548855633996,
+    "+10%": 5.863824443215819
+   },
+   "net_total_pct": {
+    "-10%": 3.273127239482803,
+    "+0%": 2.8173611446081486,
+    "+10%": 2.3615950497334945
+   },
+   "hedge_cost_apr": 5.460605318682459,
+   "funding_per_10pct_apr": 1.1316641131241416,
+   "unhedged_direction_apr": 12.036340358474241,
+   "hedge_trades": 447,
+   "turnover_x": 43.98405379979849,
+   "avg_short_pct": 11.316908442948776,
+   "max_short_pct": 120.83489895078925,
+   "net_apr_on_capital_0": {
+    "3x": 4.98686437872491
+   },
+   "net_ci_0": [
+    -35.03171248981249,
+    2.817361144608157,
+    44.29062160128624
+   ],
+   "net_daily_sd": 1.8177736519511187,
+   "beta_daily": 0.48266105381381075
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 10%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 7.223380572920639,
+    "+0%": 6.092476613924749,
+    "+10%": 4.961572654928856
+   },
+   "net_total_pct": {
+    "-10%": 2.9091423129296823,
+    "+0%": 2.4536823623203783,
+    "+10%": 1.9982224117110738
+   },
+   "hedge_cost_apr": 4.127696615010095,
+   "funding_per_10pct_apr": 1.1309039589958916,
+   "unhedged_direction_apr": 9.800419712386562,
+   "hedge_trades": 171,
+   "turnover_x": 33.24774807706766,
+   "avg_short_pct": 11.309306722109374,
+   "max_short_pct": 117.42676902553836,
+   "net_apr_on_capital_0": {
+    "3x": 4.378595528131074
+   },
+   "net_ci_0": [
+    -35.23089262562381,
+    2.453682362320366,
+    44.132463112881005
+   ],
+   "net_daily_sd": 1.8212518910506321,
+   "beta_daily": 0.4814862038434023
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 20%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 8.50225844625458,
+    "+0%": 7.391462930719898,
+    "+10%": 6.280667415185218
+   },
+   "net_total_pct": {
+    "-10%": 3.4241972372586935,
+    "+0%": 2.9768357556597946,
+    "+10%": 2.529474274060896
+   },
+   "hedge_cost_apr": 3.021522920532598,
+   "funding_per_10pct_apr": 1.1107955155346803,
+   "unhedged_direction_apr": 9.993232334704235,
+   "hedge_trades": 66,
+   "turnover_x": 24.337746264016,
+   "avg_short_pct": 11.108217537658325,
+   "max_short_pct": 117.42676902553836,
+   "net_apr_on_capital_0": {
+    "3x": 5.3121626205057915
+   },
+   "net_ci_0": [
+    -34.858045078642235,
+    2.976835755659803,
+    44.419900131989316
+   ],
+   "net_daily_sd": 1.817312828858645,
+   "beta_daily": 0.482622217062306
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 1 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 9.086520221137372,
+    "+0%": 7.953965651078293,
+    "+10%": 6.821411081019216
+   },
+   "net_total_pct": {
+    "-10%": 3.6595026644032704,
+    "+0%": 3.2033779471466004,
+    "+10%": 2.7472532298899304
+   },
+   "hedge_cost_apr": 4.9984908590652255,
+   "funding_per_10pct_apr": 1.1325545700590784,
+   "unhedged_direction_apr": 12.532702993595432,
+   "hedge_trades": 703,
+   "turnover_x": 40.261816782607525,
+   "avg_short_pct": 11.325813222634059,
+   "max_short_pct": 122.34642699858189,
+   "net_apr_on_capital_0": {
+    "3x": 5.649839901052365
+   },
+   "net_ci_0": [
+    -34.70245364178419,
+    3.2033779471466137,
+    44.75024820778584
+   ],
+   "net_daily_sd": 1.822073278815198,
+   "beta_daily": 0.4835315792555099
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 4 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 12.312828118545859,
+    "+0%": 11.176467871522876,
+    "+10%": 10.040107624499894
+   },
+   "net_total_pct": {
+    "-10%": 4.958865023085592,
+    "+0%": 4.501207608531131,
+    "+10%": 4.04355019397667
+   },
+   "hedge_cost_apr": 3.407238874273133,
+   "funding_per_10pct_apr": 1.1363602470229812,
+   "unhedged_direction_apr": 14.16395322924783,
+   "hedge_trades": 200,
+   "turnover_x": 27.44460901469317,
+   "avg_short_pct": 11.363870891216482,
+   "max_short_pct": 122.2691144036488,
+   "net_apr_on_capital_0": {
+    "3x": 7.940292687974743
+   },
+   "net_ci_0": [
+    -33.50969200954075,
+    4.501207608531136,
+    46.25375268464871
+   ],
+   "net_daily_sd": 1.8251124150589928,
+   "beta_daily": 0.48105874953857697
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 24 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 9.688001360226583,
+    "+0%": 8.56944234687923,
+    "+10%": 7.450883333531877
+   },
+   "net_total_pct": {
+    "-10%": 3.901743013570706,
+    "+0%": 3.4512548629897175,
+    "+10%": 3.000766712408729
+   },
+   "hedge_cost_apr": 2.41658754495804,
+   "funding_per_10pct_apr": 1.1185590133473529,
+   "unhedged_direction_apr": 10.566276375289197,
+   "hedge_trades": 59,
+   "turnover_x": 19.46511611555243,
+   "avg_short_pct": 11.185854349609873,
+   "max_short_pct": 118.84414320659364,
+   "net_apr_on_capital_0": {
+    "3x": 6.137922054685896
+   },
+   "net_ci_0": [
+    -34.2996367328411,
+    3.4512548629896966,
+    44.299723336218506
+   ],
+   "net_daily_sd": 1.823143345240434,
+   "beta_daily": 0.4842237846421933
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every bar",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": -5.903425786742909,
+    "+0%": -12.008120193296751,
+    "+10%": -18.112814599850594
+   },
+   "net_total_pct": {
+    "-10%": -2.3775440839759114,
+    "+0%": -4.83614703675239,
+    "+10%": -7.294749989528869
+   },
+   "hedge_cost_apr": 12.4278737098448,
+   "funding_per_10pct_apr": 6.104694406553842,
+   "unhedged_direction_apr": 0.0,
+   "hedge_trades": 8095,
+   "turnover_x": 100.10396906011968,
+   "avg_short_pct": 61.048386062563864,
+   "max_short_pct": 121.78079730490276,
+   "net_apr_on_capital_0": {
+    "3x": -8.54101486129262
+   },
+   "net_ci_0": [
+    -6.839123862695926,
+    -4.836147036752391,
+    -3.0565500413480784
+   ],
+   "net_daily_sd": 0.06731954082371286,
+   "beta_daily": 0.0022313618338804094,
+   "thirds_net_apr_f0": [
+    -12.220911668229716,
+    -25.145942081266153,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 5%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 5.318074546259885,
+    "+0%": -0.7773921111229604,
+    "+10%": -6.872858768505805
+   },
+   "net_total_pct": {
+    "-10%": 2.1417998857539806,
+    "+0%": -0.31308668584952104,
+    "+10%": -2.767973257453023
+   },
+   "hedge_cost_apr": 4.195211260780108,
+   "funding_per_10pct_apr": 6.095466657382844,
+   "unhedged_direction_apr": 2.998065633109041,
+   "hedge_trades": 442,
+   "turnover_x": 33.791564675872706,
+   "avg_short_pct": 60.95610639115628,
+   "max_short_pct": 121.20133697900862,
+   "net_apr_on_capital_0": {
+    "3x": -0.5536963272946851
+   },
+   "net_ci_0": [
+    -1.6277705441672479,
+    -0.31308668584955823,
+    1.0807805585874777
+   ],
+   "net_daily_sd": 0.058574258232849764,
+   "beta_daily": 0.0028591402228160703,
+   "thirds_net_apr_f0": [
+    -0.7609416227777913,
+    -1.5998566148054216,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 10%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 4.636991766634688,
+    "+0%": -1.5152363632946884,
+    "+10%": -7.667464493224065
+   },
+   "net_total_pct": {
+    "-10%": 1.8675007936857513,
+    "+0%": -0.6102458778200526,
+    "+10%": -3.0879925493258567
+   },
+   "hedge_cost_apr": 2.7517352182813313,
+   "funding_per_10pct_apr": 6.152228129929377,
+   "unhedged_direction_apr": 0.8167453384386698,
+   "hedge_trades": 154,
+   "turnover_x": 22.164661758211274,
+   "avg_short_pct": 61.52373452431527,
+   "max_short_pct": 121.20133697900862,
+   "net_apr_on_capital_0": {
+    "3x": -1.0792247532943158
+   },
+   "net_ci_0": [
+    -3.2402483695781132,
+    -0.6102458778200246,
+    1.8823632127511438
+   ],
+   "net_daily_sd": 0.12755316497761035,
+   "beta_daily": -0.008203187144659264,
+   "thirds_net_apr_f0": [
+    3.104312497787572,
+    -7.565657553690659,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 20%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 16.163484771401933,
+    "+0%": 10.181542871526966,
+    "+10%": 4.199600971652004
+   },
+   "net_total_pct": {
+    "-10%": 6.509677428482422,
+    "+0%": 4.1005117866149705,
+    "+10%": 1.6913461447475198
+   },
+   "hedge_cost_apr": 1.5828423460710215,
+   "funding_per_10pct_apr": 5.981941899874962,
+   "unhedged_direction_apr": 11.34463170104976,
+   "hedge_trades": 49,
+   "turnover_x": 12.749469856024119,
+   "avg_short_pct": 59.82083200026155,
+   "max_short_pct": 118.1262512049803,
+   "net_apr_on_capital_0": {
+    "3x": 7.305121007484134
+   },
+   "net_ci_0": [
+    -2.2991118979887823,
+    4.100511786614867,
+    11.815134497267856
+   ],
+   "net_daily_sd": 0.30470742576480236,
+   "beta_daily": 0.02481477983263547,
+   "thirds_net_apr_f0": [
+    0.6354753022837216,
+    38.359819325867285,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 1 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 7.444911552372135,
+    "+0%": 1.3385193824847275,
+    "+10%": -4.767872787402682
+   },
+   "net_total_pct": {
+    "-10%": 2.9983616389005587,
+    "+0%": 0.53907492938426,
+    "+10%": -1.9202117801320393
+   },
+   "hedge_cost_apr": 3.739496577365584,
+   "funding_per_10pct_apr": 6.1063921698874095,
+   "unhedged_direction_apr": 4.6582624433024575,
+   "hedge_trades": 693,
+   "turnover_x": 30.120876540972088,
+   "avg_short_pct": 61.06536409693001,
+   "max_short_pct": 122.34642699858189,
+   "net_apr_on_capital_0": {
+    "3x": 0.9507735571461732
+   },
+   "net_ci_0": [
+    -1.5000455258401393,
+    0.5390749293843405,
+    2.608035687498025
+   ],
+   "net_daily_sd": 0.08770116590199138,
+   "beta_daily": 0.0028980562311897683,
+   "thirds_net_apr_f0": [
+    2.513144211054432,
+    1.674935154347253,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 4 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 11.932290481886765,
+    "+0%": 5.814040710134899,
+    "+10%": -0.3042090616169657
+   },
+   "net_total_pct": {
+    "-10%": 4.805607399554396,
+    "+0%": 2.3415451627118635,
+    "+10%": -0.12251707413066838
+   },
+   "hedge_cost_apr": 2.1409782889845466,
+   "funding_per_10pct_apr": 6.118249771751865,
+   "unhedged_direction_apr": 7.535265482571775,
+   "hedge_trades": 189,
+   "turnover_x": 17.24514019072483,
+   "avg_short_pct": 61.18394291647253,
+   "max_short_pct": 122.2691144036488,
+   "net_apr_on_capital_0": {
+    "3x": 4.1305701827227885
+   },
+   "net_ci_0": [
+    -1.112375044266349,
+    2.3415451627120154,
+    6.685420984403167
+   ],
+   "net_daily_sd": 0.14132349993756876,
+   "beta_daily": 0.0009841512115107167,
+   "thirds_net_apr_f0": [
+    6.407346342992691,
+    11.82043405803314,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 24 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "unhedged_excess": 4.729069033658725,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "lp_actions": 45,
+   "vs_hold_sol": 10.759364450117829,
+   "vs_hold_usdc": -1.3012263828003598,
+   "lp_costs_pct": 0.6606791626160392,
+   "fills": null,
+   "net_apr": {
+    "-10%": 22.56566089346739,
+    "+0%": 16.408938087211595,
+    "+10%": 10.252215280955806
+   },
+   "net_total_pct": {
+    "-10%": 9.088088085862209,
+    "+0%": 6.6085312296441225,
+    "+10%": 4.128974373426036
+   },
+   "hedge_cost_apr": 1.292571505535011,
+   "funding_per_10pct_apr": 6.156722806255791,
+   "unhedged_direction_apr": 17.281756076198995,
+   "hedge_trades": 48,
+   "turnover_x": 10.411397880199814,
+   "avg_short_pct": 61.568682349272606,
+   "max_short_pct": 121.20133697900862,
+   "net_apr_on_capital_0": {
+    "3x": 11.687240742089122
+   },
+   "net_ci_0": [
+    -0.46918975084048675,
+    6.6085312296442815,
+    14.797958536468599
+   ],
+   "net_daily_sd": 0.30932940183962304,
+   "beta_daily": -0.008271505695111618,
+   "thirds_net_apr_f0": [
+    1.8809448180013386,
+    50.20686341889634,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every bar",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -15.470807415305874,
+    "+0%": -16.531929565240226,
+    "+10%": -17.593051715174578
+   },
+   "net_total_pct": {
+    "-10%": -6.230708739862913,
+    "+0%": -6.658064783809077,
+    "+10%": -7.085420827755241
+   },
+   "hedge_cost_apr": 5.117060817164851,
+   "funding_per_10pct_apr": 1.061122149934352,
+   "unhedged_direction_apr": -10.812382474337905,
+   "hedge_trades": 8138,
+   "turnover_x": 41.21687343140992,
+   "avg_short_pct": 10.611472148251043,
+   "max_short_pct": 78.77546706550139,
+   "net_apr_on_capital_0": {
+    "3x": -13.093717256810647
+   },
+   "net_ci_0": [
+    -43.034260328542615,
+    -6.658064783809062,
+    29.225053944472517
+   ],
+   "net_daily_sd": 1.5995574373098647,
+   "beta_daily": 0.47356150010901815
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 5%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -12.077626105374494,
+    "+0%": -13.137095159281722,
+    "+10%": -14.19656421318895
+   },
+   "net_total_pct": {
+    "-10%": -4.864139828739865,
+    "+0%": -5.290830105244968,
+    "+10%": -5.717520381750071
+   },
+   "hedge_cost_apr": 2.1083142527331735,
+   "funding_per_10pct_apr": 1.059469053907229,
+   "unhedged_direction_apr": -10.426294632810835,
+   "hedge_trades": 74,
+   "turnover_x": 16.98203809050831,
+   "avg_short_pct": 10.59494079750006,
+   "max_short_pct": 77.50241780799296,
+   "net_apr_on_capital_0": {
+    "3x": -10.440008757212972
+   },
+   "net_ci_0": [
+    -41.66778674025066,
+    -5.290830105244951,
+    30.726641091237656
+   ],
+   "net_daily_sd": 1.5983136315823565,
+   "beta_daily": 0.4727366138678366
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 10%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -11.44825073128631,
+    "+0%": -12.489296328412443,
+    "+10%": -13.53034192553858
+   },
+   "net_total_pct": {
+    "-10%": -4.610665363011199,
+    "+0%": -5.029935781579806,
+    "+10%": -5.4492062001484145
+   },
+   "hedge_cost_apr": 1.8579405555190305,
+   "funding_per_10pct_apr": 1.041045597126135,
+   "unhedged_direction_apr": -10.02886949915617,
+   "hedge_trades": 36,
+   "turnover_x": 14.965329406098489,
+   "avg_short_pct": 10.410701877862785,
+   "max_short_pct": 73.22850577315964,
+   "net_apr_on_capital_0": {
+    "3x": -10.03886048511244
+   },
+   "net_ci_0": [
+    -41.149829119621934,
+    -5.029935781579797,
+    30.612470713005806
+   ],
+   "net_daily_sd": 1.5990577921547382,
+   "beta_daily": 0.47405221136451475
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 20%",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -12.195692005912992,
+    "+0%": -13.2180296746328,
+    "+10%": -14.240367343352611
+   },
+   "net_total_pct": {
+    "-10%": -4.911689657175917,
+    "+0%": -5.323425649783621,
+    "+10%": -5.735161642391326
+   },
+   "hedge_cost_apr": 1.7120786140628979,
+   "funding_per_10pct_apr": 1.0223376687198094,
+   "unhedged_direction_apr": -10.903464786832757,
+   "hedge_trades": 27,
+   "turnover_x": 13.790441439301144,
+   "avg_short_pct": 10.223618174777812,
+   "max_short_pct": 63.047639593300865,
+   "net_apr_on_capital_0": {
+    "3x": -10.922558005974189
+   },
+   "net_ci_0": [
+    -41.656986605959744,
+    -5.323425649783585,
+    30.1771319686164
+   ],
+   "net_daily_sd": 1.6004090401408044,
+   "beta_daily": 0.47446385475886216
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 1 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -11.816558580255027,
+    "+0%": -12.877478191836527,
+    "+10%": -13.93839780341803
+   },
+   "net_total_pct": {
+    "-10%": -4.7589975651986,
+    "+0%": -5.1862720389040255,
+    "+10%": -5.613546512609453
+   },
+   "hedge_cost_apr": 2.6313225330378107,
+   "funding_per_10pct_apr": 1.0609196115815005,
+   "unhedged_direction_apr": -9.643669385061175,
+   "hedge_trades": 701,
+   "turnover_x": 21.194762320907255,
+   "avg_short_pct": 10.609446716880731,
+   "max_short_pct": 79.0431884529704,
+   "net_apr_on_capital_0": {
+    "3x": -10.192093078676411
+   },
+   "net_ci_0": [
+    -41.61117431517605,
+    -5.186272038903975,
+    30.855838366232792
+   ],
+   "net_daily_sd": 1.599474382546532,
+   "beta_daily": 0.4731723386432424
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 4 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -11.252229558891507,
+    "+0%": -12.313766711836077,
+    "+10%": -13.375303864780644
+   },
+   "net_total_pct": {
+    "-10%": -4.531719849745347,
+    "+0%": -4.959243031890146,
+    "+10%": -5.386766214034944
+   },
+   "hedge_cost_apr": 2.171584671441236,
+   "funding_per_10pct_apr": 1.0615371529445685,
+   "unhedged_direction_apr": -9.539695766657347,
+   "hedge_trades": 196,
+   "turnover_x": 17.49166831243079,
+   "avg_short_pct": 10.615622276381522,
+   "max_short_pct": 76.3574049389057,
+   "net_apr_on_capital_0": {
+    "3x": -9.815483806278484
+   },
+   "net_ci_0": [
+    -41.312721359106426,
+    -4.959243031890128,
+    31.010834948289023
+   ],
+   "net_daily_sd": 1.5991831798499092,
+   "beta_daily": 0.4720247955606331
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 24 h",
+   "when": "open",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "open"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -12.592234412540284,
+    "+0%": -13.648115729808277,
+    "+10%": -14.703997047076275
+   },
+   "net_total_pct": {
+    "-10%": -5.071393037379238,
+    "+0%": -5.496638389813198,
+    "+10%": -5.921883742247157
+   },
+   "hedge_cost_apr": 1.8899144906614924,
+   "funding_per_10pct_apr": 1.0558813172679957,
+   "unhedged_direction_apr": -11.155714965409,
+   "hedge_trades": 55,
+   "turnover_x": 15.222872883684357,
+   "avg_short_pct": 10.559062583644224,
+   "max_short_pct": 75.14927184247873,
+   "net_apr_on_capital_0": {
+    "3x": -10.914148117183856
+   },
+   "net_ci_0": [
+    -41.861881993499765,
+    -5.496638389813187,
+    30.244294580393028
+   ],
+   "net_daily_sd": 1.5987302585551713,
+   "beta_daily": 0.47343576740167986
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every bar",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "every",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": 1.6070112639891605,
+    "+0%": -4.2164429795911325,
+    "+10%": -10.039897223171424
+   },
+   "net_total_pct": {
+    "-10%": 0.6472072761819359,
+    "+0%": -1.6981290904106754,
+    "+10%": -4.043465457003286
+   },
+   "hedge_cost_apr": 3.6139567058534103,
+   "funding_per_10pct_apr": 5.823454243580294,
+   "unhedged_direction_apr": 0.0,
+   "hedge_trades": 8139,
+   "turnover_x": 29.109678671805533,
+   "avg_short_pct": 58.23591800075958,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": -3.2854926616518862
+   },
+   "net_ci_0": [
+    -2.352524296502237,
+    -1.698129090410531,
+    -1.0964366541802673
+   ],
+   "net_daily_sd": 0.022571326889635326,
+   "beta_daily": 0.00035994841628236195,
+   "thirds_net_apr_f0": [
+    -4.643686427134827,
+    -8.047228798108712,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 5%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.05,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": 0.1305580297360882,
+    "+0%": -5.537933308687003,
+    "+10%": -11.206424647110094
+   },
+   "net_total_pct": {
+    "-10%": 0.05258090512658896,
+    "+0%": -2.230345743498601,
+    "+10%": -4.513272392123791
+   },
+   "hedge_cost_apr": 0.5823851490345696,
+   "funding_per_10pct_apr": 5.668491338423091,
+   "unhedged_direction_apr": -4.353061885915315,
+   "hedge_trades": 62,
+   "turnover_x": 4.69099270729215,
+   "avg_short_pct": 56.68625234521786,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": -4.315210554127557
+   },
+   "net_ci_0": [
+    -3.8724112564022817,
+    -2.2303457434986824,
+    -0.7677583920474932
+   ],
+   "net_daily_sd": 0.07018068374306852,
+   "beta_daily": 0.014026205318900873,
+   "thirds_net_apr_f0": [
+    -1.904778136225095,
+    -2.6644266838542667,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 10%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -4.55232925403442,
+    "+0%": -10.153316833482124,
+    "+10%": -15.754304412929827
+   },
+   "net_total_pct": {
+    "-10%": -1.833403836556328,
+    "+0%": -4.0891440397859515,
+    "+10%": -6.344884243015573
+   },
+   "hedge_cost_apr": 0.2892417460773757,
+   "funding_per_10pct_apr": 5.600987579447704,
+   "unhedged_direction_apr": -9.261588813667753,
+   "hedge_trades": 15,
+   "turnover_x": 2.329782831417766,
+   "avg_short_pct": 56.01119881032262,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": -7.911561500842795
+   },
+   "net_ci_0": [
+    -7.827650794452062,
+    -4.089144039786108,
+    -0.6843684078376364
+   ],
+   "net_daily_sd": 0.15053050313164798,
+   "beta_daily": 0.012816570130796033,
+   "thirds_net_apr_f0": [
+    -7.000547950277706,
+    -2.6691320310988513,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "drift 20%",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": -5.432101737876436,
+    "+0%": -10.973302282161841,
+    "+10%": -16.51450282644725
+   },
+   "net_total_pct": {
+    "-10%": -2.1877231656653047,
+    "+0%": -4.419384754733673,
+    "+10%": -6.651046343802043
+   },
+   "hedge_cost_apr": 0.17924134422447707,
+   "funding_per_10pct_apr": 5.541200544285406,
+   "unhedged_direction_apr": -10.191574664200372,
+   "hedge_trades": 5,
+   "turnover_x": 1.4437521973149658,
+   "avg_short_pct": 55.413314336332974,
+   "max_short_pct": 77.32794728897365,
+   "net_apr_on_capital_0": {
+    "3x": -8.724481471093915
+   },
+   "net_ci_0": [
+    -11.766735704015542,
+    -4.419384754733777,
+    1.8975388441150032
+   ],
+   "net_daily_sd": 0.26702257074798397,
+   "beta_daily": 0.009728675482794805,
+   "thirds_net_apr_f0": [
+    -16.96383879965256,
+    26.714067370807076,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 1 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": 5.935780638159191,
+    "+0%": 0.11261377051075283,
+    "+10%": -5.7105530971376846
+   },
+   "net_total_pct": {
+    "-10%": 2.390574667970962,
+    "+0%": 0.045354039082412784,
+    "+10%": -2.299866589806136
+   },
+   "hedge_cost_apr": 1.1085742113341943,
+   "funding_per_10pct_apr": 5.823166867648438,
+   "unhedged_direction_apr": 1.8236742555821983,
+   "hedge_trades": 690,
+   "turnover_x": 8.929337483075447,
+   "avg_short_pct": 58.233044173559655,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": 0.0877497261091637
+   },
+   "net_ci_0": [
+    -0.8508089031103755,
+    0.045354039082378374,
+    0.9255353001503144
+   ],
+   "net_daily_sd": 0.03737194461577344,
+   "beta_daily": -0.0007233041508324963,
+   "thirds_net_apr_f0": [
+    -1.8285583033188546,
+    0.17214983088896196,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 4 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": 6.677312046726831,
+    "+0%": 0.8516374338785284,
+    "+10%": -4.974037178969773
+   },
+   "net_total_pct": {
+    "-10%": 2.689218824298203,
+    "+0%": 0.34298822679491425,
+    "+10%": -2.0032423707083744
+   },
+   "hedge_cost_apr": 0.6440698803464918,
+   "funding_per_10pct_apr": 5.825674612848301,
+   "unhedged_direction_apr": 2.0981935879622258,
+   "hedge_trades": 184,
+   "turnover_x": 5.187850543064898,
+   "avg_short_pct": 58.25812221791552,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": 0.6636040266497983
+   },
+   "net_ci_0": [
+    -1.167211104082957,
+    0.34298822679485785,
+    1.826251533553942
+   ],
+   "net_daily_sd": 0.05914821874776842,
+   "beta_daily": -0.0025315569294436504,
+   "thirds_net_apr_f0": [
+    -2.0869165167578823,
+    2.2323182547184657,
+    -0.18622448979591838
+   ]
+  },
+  {
+   "lp": "gated 1.3/1.0 \u00b120%/1h",
+   "hedge": "every 24 h",
+   "when": "always",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.2,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 24.0,
+    "when": "always"
+   },
+   "frictionless_hedged_apr": -0.6024862737373516,
+   "unhedged_excess": -3.7144440108208436,
+   "days": 147.0,
+   "in_market_days": 28.211805555555557,
+   "rebals": 13,
+   "lp_actions": 39,
+   "vs_hold_sol": 2.3158514056382593,
+   "vs_hold_usdc": -9.74473942727993,
+   "lp_costs_pct": 0.4462920769249587,
+   "fills": null,
+   "net_apr": {
+    "-10%": 8.515588869762652,
+    "+0%": 2.680546065697755,
+    "+10%": -3.1544967383671434
+   },
+   "net_total_pct": {
+    "-10%": 3.4295659283701645,
+    "+0%": 1.0795623881029315,
+    "+10%": -1.2704411521643015
+   },
+   "hedge_cost_apr": 0.39944656613578766,
+   "funding_per_10pct_apr": 5.835042804064898,
+   "unhedged_direction_apr": 3.682478905570916,
+   "hedge_trades": 43,
+   "turnover_x": 3.2174600121622334,
+   "avg_short_pct": 58.35180634295296,
+   "max_short_pct": 85.00554533010413,
+   "net_apr_on_capital_0": {
+    "3x": 2.088707109451724
+   },
+   "net_ci_0": [
+    -2.2467289095708676,
+    1.0795623881029295,
+    4.560416896869418
+   ],
+   "net_daily_sd": 0.12566615657775812,
+   "beta_daily": -0.005699685884954342,
+   "thirds_net_apr_f0": [
+    -7.061443112907391,
+    10.540029981599645,
+    -0.18622448979591838
+   ]
+  }
+ ],
+ "q2_range_orders": [
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 33,
+   "lp_actions": 97,
+   "excess": -19.214361217063125,
+   "ret": -25.24465663352221,
+   "hedged_apr": -34.51504383974679,
+   "vs_hold_sol": -13.184065800604023,
+   "vs_hold_usdc": -25.24465663352221,
+   "lp_costs_pct": 2.7992732026511824,
+   "fills": 32,
+   "vs_benchmark": -13.184065800604023,
+   "vs_benchmark_apr": -32.73594569537733
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 448,
+   "lp_actions": 1151,
+   "excess": -36.70720154900087,
+   "ret": -42.737496965459954,
+   "hedged_apr": -138.61428682525437,
+   "vs_hold_sol": -30.676906132541763,
+   "vs_hold_usdc": -42.73749696545995,
+   "lp_costs_pct": 24.06541893201812,
+   "fills": 256,
+   "vs_benchmark": -30.676906132541763,
+   "vs_benchmark_apr": -76.17054924066493
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 220,
+   "lp_actions": 595,
+   "excess": -29.091165822464397,
+   "ret": -35.12146123892348,
+   "hedged_apr": -92.16275859891921,
+   "vs_hold_sol": -23.060870406005296,
+   "vs_hold_usdc": -35.12146123892349,
+   "lp_costs_pct": 13.948136910662562,
+   "fills": 156,
+   "vs_benchmark": -23.060870406005296,
+   "vs_benchmark_apr": -57.25998434144172
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 19,
+   "lp_actions": 55,
+   "excess": -13.651789173039925,
+   "ret": -19.682084589499006,
+   "hedged_apr": -22.25859468665545,
+   "vs_hold_sol": -7.621493756580822,
+   "vs_hold_usdc": -19.68208458949901,
+   "lp_costs_pct": 1.601923897448076,
+   "fills": 18,
+   "vs_benchmark": -7.621493756580822,
+   "vs_benchmark_apr": -18.924117150693878
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 233,
+   "lp_actions": 570,
+   "excess": -15.902001383048109,
+   "ret": -21.93229679950719,
+   "hedged_apr": -94.05317350454965,
+   "vs_hold_sol": -9.871705966589007,
+   "vs_hold_usdc": -21.932296799507196,
+   "lp_costs_pct": 11.695784655308323,
+   "fills": 105,
+   "vs_benchmark": -9.871705966589007,
+   "vs_benchmark_apr": -24.511378760578143
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 138,
+   "lp_actions": 356,
+   "excess": -26.391302691076064,
+   "ret": -32.42159810753515,
+   "hedged_apr": -56.14245371058162,
+   "vs_hold_sol": -20.36100727461696,
+   "vs_hold_usdc": -32.42159810753515,
+   "lp_costs_pct": 7.819781735867393,
+   "fills": 81,
+   "vs_benchmark": -20.36100727461696,
+   "vs_benchmark_apr": -50.55624255262034
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 9,
+   "lp_actions": 25,
+   "excess": -7.312819555074311,
+   "ret": -13.3431149715334,
+   "hedged_apr": -15.747737064337075,
+   "vs_hold_sol": -1.2825241386152084,
+   "vs_hold_usdc": -13.343114971533396,
+   "lp_costs_pct": 0.7461645477987731,
+   "fills": 8,
+   "vs_benchmark": -1.2825241386152084,
+   "vs_benchmark_apr": -3.1844987115275583
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 81,
+   "lp_actions": 190,
+   "excess": -11.079120302564242,
+   "ret": -17.109415719023325,
+   "hedged_apr": -43.400600689928666,
+   "vs_hold_sol": -5.048824886105139,
+   "vs_hold_usdc": -17.10941571902333,
+   "lp_costs_pct": 3.554959500863722,
+   "fills": 29,
+   "vs_benchmark": -5.048824886105139,
+   "vs_benchmark_apr": -12.536197846451536
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 60,
+   "lp_actions": 143,
+   "excess": -13.856344231554848,
+   "ret": -19.886639648013936,
+   "hedged_apr": -37.06432313010329,
+   "vs_hold_sol": -7.826048815095746,
+   "vs_hold_usdc": -19.886639648013933,
+   "lp_costs_pct": 2.792025052577285,
+   "fills": 24,
+   "vs_benchmark": -7.826048815095746,
+   "vs_benchmark_apr": -19.432025969455424
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 19,
+   "lp_actions": 55,
+   "excess": -12.440792122850844,
+   "ret": -18.471087539309927,
+   "hedged_apr": -23.814859172516105,
+   "vs_hold_sol": -6.410496706391741,
+   "vs_hold_usdc": -18.47108753930993,
+   "lp_costs_pct": 1.6269719874766615,
+   "fills": 18,
+   "vs_benchmark": -6.410496706391741,
+   "vs_benchmark_apr": -15.91721971314956
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 350,
+   "lp_actions": 821,
+   "excess": -17.250719683472624,
+   "ret": -23.28101509993171,
+   "hedged_apr": -91.92686724052793,
+   "vs_hold_sol": -11.220424267013522,
+   "vs_hold_usdc": -23.28101509993171,
+   "lp_costs_pct": 15.003371881766423,
+   "fills": 122,
+   "vs_benchmark": -11.220424267013522,
+   "vs_benchmark_apr": -27.860237125577793
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 167,
+   "lp_actions": 424,
+   "excess": -23.539393356711138,
+   "ret": -29.56968877317022,
+   "hedged_apr": -73.6045849517451,
+   "vs_hold_sol": -17.50909794025203,
+   "vs_hold_usdc": -29.56968877317022,
+   "lp_costs_pct": 9.15647103798524,
+   "fills": 91,
+   "vs_benchmark": -17.50909794025203,
+   "vs_benchmark_apr": -43.47497107613599
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 13,
+   "lp_actions": 37,
+   "excess": -11.909192052726448,
+   "ret": -17.939487469185533,
+   "hedged_apr": -20.44037187804627,
+   "vs_hold_sol": -5.878896636267346,
+   "vs_hold_usdc": -17.939487469185533,
+   "lp_costs_pct": 1.0942311616664455,
+   "fills": 12,
+   "vs_benchmark": -5.878896636267346,
+   "vs_benchmark_apr": -14.597260355357694
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 217,
+   "lp_actions": 503,
+   "excess": -19.414194034902966,
+   "ret": -25.444489451362053,
+   "hedged_apr": -66.80506769867856,
+   "vs_hold_sol": -13.383898618443862,
+   "vs_hold_usdc": -25.444489451362053,
+   "lp_costs_pct": 8.889582538791423,
+   "fills": 70,
+   "vs_benchmark": -13.383898618443862,
+   "vs_benchmark_apr": -33.23212922266673
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 113,
+   "lp_actions": 277,
+   "excess": -17.106251737795883,
+   "ret": -23.13654715425497,
+   "hedged_apr": -46.89376220099472,
+   "vs_hold_sol": -11.07595632133678,
+   "vs_hold_usdc": -23.13654715425497,
+   "lp_costs_pct": 5.567436219929325,
+   "fills": 52,
+   "vs_benchmark": -11.07595632133678,
+   "vs_benchmark_apr": -27.501524199237583
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 7,
+   "lp_actions": 19,
+   "excess": 1.6726522752882556,
+   "ret": -4.357643141170831,
+   "hedged_apr": -11.105737127054708,
+   "vs_hold_sol": 7.702947691747358,
+   "vs_hold_usdc": -4.357643141170829,
+   "lp_costs_pct": 0.5523373810021286,
+   "fills": 6,
+   "vs_benchmark": 7.702947691747358,
+   "vs_benchmark_apr": 19.126366717603982
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 72,
+   "lp_actions": 165,
+   "excess": -16.041801301370686,
+   "ret": -22.07209671782977,
+   "hedged_apr": -32.284211481335284,
+   "vs_hold_sol": -10.011505884911585,
+   "vs_hold_usdc": -22.072096717829773,
+   "lp_costs_pct": 2.953480937288644,
+   "fills": 22,
+   "vs_benchmark": -10.011505884911585,
+   "vs_benchmark_apr": -24.858501006753254
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 55,
+   "lp_actions": 127,
+   "excess": -15.846841149240573,
+   "ret": -21.87713656569966,
+   "hedged_apr": -23.49575198756992,
+   "vs_hold_sol": -9.816545732781469,
+   "vs_hold_usdc": -21.877136565699658,
+   "lp_costs_pct": 2.3110198815056853,
+   "fills": 18,
+   "vs_benchmark": -9.816545732781469,
+   "vs_benchmark_apr": -24.374416275273713
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 23,
+   "lp_actions": 45,
+   "excess": 2.0862816730872873,
+   "ret": -3.944013743371799,
+   "hedged_apr": -9.08198742574324,
+   "vs_hold_sol": 8.11657708954639,
+   "vs_hold_usdc": -3.944013743371797,
+   "lp_costs_pct": 0.44999999999999996,
+   "fills": 22,
+   "vs_benchmark": 8.11657708954639,
+   "vs_benchmark_apr": 20.15340569853355
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 443,
+   "lp_actions": 885,
+   "excess": 1.5759167397884264,
+   "ret": -4.454378676670656,
+   "hedged_apr": -90.35014718659906,
+   "vs_hold_sol": 7.60621215624753,
+   "vs_hold_usdc": -4.454378676670658,
+   "lp_costs_pct": 8.85,
+   "fills": 269,
+   "vs_benchmark": 7.60621215624753,
+   "vs_benchmark_apr": 18.88617304102278
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 204,
+   "lp_actions": 407,
+   "excess": -1.0795365860562198,
+   "ret": -7.109832002515304,
+   "hedged_apr": -31.669181510528656,
+   "vs_hold_sol": 4.950758830402884,
+   "vs_hold_usdc": -7.109832002515304,
+   "lp_costs_pct": 4.07,
+   "fills": 147,
+   "vs_benchmark": 4.950758830402884,
+   "vs_benchmark_apr": 12.292700497258862
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 11,
+   "lp_actions": 21,
+   "excess": 2.701201230510469,
+   "ret": -3.329094185948611,
+   "hedged_apr": -4.389860948955796,
+   "vs_hold_sol": 8.731496646969571,
+   "vs_hold_usdc": -3.329094185948615,
+   "lp_costs_pct": 0.21,
+   "fills": 10,
+   "vs_benchmark": 8.731496646969571,
+   "vs_benchmark_apr": 21.68024677648907
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 220,
+   "lp_actions": 439,
+   "excess": 9.352992251217238,
+   "ret": 3.322696834758143,
+   "hedged_apr": -47.14133398267334,
+   "vs_hold_sol": 15.38328766767634,
+   "vs_hold_usdc": 3.3226968347581534,
+   "lp_costs_pct": 4.390000000000001,
+   "fills": 107,
+   "vs_benchmark": 15.38328766767634,
+   "vs_benchmark_apr": 38.196598630624926,
+   "thirds_vs_benchmark": [
+    8.039453208571668,
+    -1.9587753417213936,
+    5.1420425602902835
+   ],
+   "thirds_excess_5050": [
+    12.511060517016467,
+    10.979789267356864,
+    -12.731490669829917
+   ],
+   "excess_ci": [
+    -36.43888196712181,
+    9.362992251217241,
+    50.870696144176556
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 128,
+   "lp_actions": 255,
+   "excess": 6.356995597283076,
+   "ret": 0.3267001808239911,
+   "hedged_apr": -9.094306905317872,
+   "vs_hold_sol": 12.387291013742178,
+   "vs_hold_usdc": 0.3267001808239911,
+   "lp_costs_pct": 2.55,
+   "fills": 81,
+   "vs_benchmark": 12.387291013742178,
+   "vs_benchmark_apr": 30.75755931983602
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 3,
+   "lp_actions": 5,
+   "excess": -0.4298257685787211,
+   "ret": -6.460121185037804,
+   "hedged_apr": -4.1288566228598,
+   "vs_hold_sol": 5.600469647880382,
+   "vs_hold_usdc": -6.460121185037806,
+   "lp_costs_pct": 0.05,
+   "fills": 2,
+   "vs_benchmark": 5.600469647880382,
+   "vs_benchmark_apr": 13.905928037254009
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 70,
+   "lp_actions": 139,
+   "excess": 3.020337747835565,
+   "ret": -3.0099576686235197,
+   "hedged_apr": -28.299251023014932,
+   "vs_hold_sol": 9.050633164294668,
+   "vs_hold_usdc": -3.0099576686235197,
+   "lp_costs_pct": 1.39,
+   "fills": 25,
+   "vs_benchmark": 9.050633164294668,
+   "vs_benchmark_apr": 22.47266057801057
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 53,
+   "lp_actions": 105,
+   "excess": 3.855060401315495,
+   "ret": -2.175235015143584,
+   "hedged_apr": -16.535051468766685,
+   "vs_hold_sol": 9.885355817774597,
+   "vs_hold_usdc": -2.1752350151435893,
+   "lp_costs_pct": 1.05,
+   "fills": 26,
+   "vs_benchmark": 9.885355817774597,
+   "vs_benchmark_apr": 24.545271248215837
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 11,
+   "lp_actions": 21,
+   "excess": 0.9346860451137218,
+   "ret": -5.0956093713453665,
+   "hedged_apr": -2.157739082409551,
+   "vs_hold_sol": 6.964981461572825,
+   "vs_hold_usdc": -5.095609371345363,
+   "lp_costs_pct": 0.21,
+   "fills": 10,
+   "vs_benchmark": 6.964981461572825,
+   "vs_benchmark_apr": 17.294001588259054
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 332,
+   "lp_actions": 663,
+   "excess": 6.385003945695189,
+   "ret": 0.35470852923611407,
+   "hedged_apr": -22.702165573614387,
+   "vs_hold_sol": 12.415299362154292,
+   "vs_hold_usdc": 0.35470852923610435,
+   "lp_costs_pct": 6.63,
+   "fills": 119,
+   "vs_benchmark": 12.415299362154292,
+   "vs_benchmark_apr": 30.827103858410315,
+   "thirds_vs_benchmark": [
+    9.79126442275743,
+    -8.58189616949954,
+    7.317499062451388
+   ],
+   "thirds_excess_5050": [
+    14.262871731202232,
+    4.3566684395787165,
+    -10.556034167668813
+   ],
+   "excess_ci": [
+    -37.031740673016564,
+    6.395003945695185,
+    45.251248955592985
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 147,
+   "lp_actions": 293,
+   "excess": 8.866892653789746,
+   "ret": 2.8365972373306514,
+   "hedged_apr": 3.4451050197967987,
+   "vs_hold_sol": 14.897188070248848,
+   "vs_hold_usdc": 2.8365972373306616,
+   "lp_costs_pct": 2.93,
+   "fills": 77,
+   "vs_benchmark": 14.897188070248848,
+   "vs_benchmark_apr": 36.989616637012446,
+   "thirds_vs_benchmark": [
+    10.160641031393025,
+    -14.642268709673537,
+    10.8348775321205
+   ],
+   "thirds_excess_5050": [
+    14.632248339837824,
+    -1.703704100595278,
+    -7.038655697999702
+   ],
+   "excess_ci": [
+    -33.74826164302644,
+    8.876892653789739,
+    53.420850122181555
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 9,
+   "lp_actions": 17,
+   "excess": 2.67285889435534,
+   "ret": -3.3574365221037406,
+   "hedged_apr": -4.157770718035356,
+   "vs_hold_sol": 8.703154310814442,
+   "vs_hold_usdc": -3.357436522103744,
+   "lp_costs_pct": 0.16999999999999998,
+   "fills": 8,
+   "vs_benchmark": 8.703154310814442,
+   "vs_benchmark_apr": 21.609872948620893
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 203,
+   "lp_actions": 405,
+   "excess": 14.612270995160726,
+   "ret": 8.58197557870164,
+   "hedged_apr": -35.321473955714744,
+   "vs_hold_sol": 20.64256641161983,
+   "vs_hold_usdc": 8.581975578701641,
+   "lp_costs_pct": 4.05,
+   "fills": 79,
+   "vs_benchmark": 20.64256641161983,
+   "vs_benchmark_apr": 51.255351974430184,
+   "thirds_vs_benchmark": [
+    10.543370182596137,
+    2.861914674542677,
+    7.220896107680046
+   ],
+   "thirds_excess_5050": [
+    15.014977491040938,
+    15.800479283620936,
+    -10.652637122440156
+   ],
+   "excess_ci": [
+    -33.39780318274293,
+    14.622270995160731,
+    60.20671960052533
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 102,
+   "lp_actions": 203,
+   "excess": 7.014663215401069,
+   "ret": 0.9843677989419763,
+   "hedged_apr": -5.068452935420625,
+   "vs_hold_sol": 13.044958631860174,
+   "vs_hold_usdc": 0.9843677989419849,
+   "lp_costs_pct": 2.03,
+   "fills": 49,
+   "vs_benchmark": 13.044958631860174,
+   "vs_benchmark_apr": 32.39054354169363,
+   "thirds_vs_benchmark": [
+    12.080949643403418,
+    -6.128538902347027,
+    8.669467923464218
+   ],
+   "thirds_excess_5050": [
+    16.552556951848217,
+    6.81002570673123,
+    -9.204065306655984
+   ],
+   "excess_ci": [
+    -35.3579869913636,
+    7.024663215401081,
+    46.75691641149905
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 3,
+   "lp_actions": 5,
+   "excess": -1.8128587456724383,
+   "ret": -7.843154162131527,
+   "hedged_apr": -3.7886495496244024,
+   "vs_hold_sol": 4.217436670786665,
+   "vs_hold_usdc": -7.843154162131523,
+   "lp_costs_pct": 0.05,
+   "fills": 2,
+   "vs_benchmark": 4.217436670786665,
+   "vs_benchmark_apr": 10.471866563517908
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 68,
+   "lp_actions": 135,
+   "excess": 3.922979919417958,
+   "ret": -2.107315497041129,
+   "hedged_apr": -25.546281819852922,
+   "vs_hold_sol": 9.953275335877061,
+   "vs_hold_usdc": -2.1073154970411268,
+   "lp_costs_pct": 1.35,
+   "fills": 19,
+   "vs_benchmark": 9.953275335877061,
+   "vs_benchmark_apr": 24.713914949626716
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "sell",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 48,
+   "lp_actions": 95,
+   "excess": -1.098021790461189,
+   "ret": -7.128317206920276,
+   "hedged_apr": -13.758498346410217,
+   "vs_hold_sol": 4.932273625997913,
+   "vs_hold_usdc": -7.128317206920273,
+   "lp_costs_pct": 0.95,
+   "fills": 14,
+   "vs_benchmark": 4.932273625997913,
+   "vs_benchmark_apr": 12.24680186047101
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 18,
+   "lp_actions": 52,
+   "excess": 1.3296543754008234,
+   "ret": -4.700641041058262,
+   "hedged_apr": -19.937516508403576,
+   "vs_hold_sol": 7.359949791859926,
+   "vs_hold_usdc": -4.700641041058262,
+   "lp_costs_pct": 1.3522529878408045,
+   "fills": 17,
+   "vs_benchmark": -4.700641041058262,
+   "vs_benchmark_apr": -11.671659727797724
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 461,
+   "lp_actions": 1192,
+   "excess": -28.33484177058154,
+   "ret": -34.36513718704063,
+   "hedged_apr": -141.67145669978214,
+   "vs_hold_sol": -22.30454635412244,
+   "vs_hold_usdc": -34.36513718704063,
+   "lp_costs_pct": 24.99979908890626,
+   "fills": 271,
+   "vs_benchmark": -34.36513718704063,
+   "vs_benchmark_apr": -85.32840185897844
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 254,
+   "lp_actions": 695,
+   "excess": -30.514949402245573,
+   "ret": -36.54524481870466,
+   "hedged_apr": -103.07730102261894,
+   "vs_hold_sol": -24.484653985786473,
+   "vs_hold_usdc": -36.54524481870466,
+   "lp_costs_pct": 15.323113257858461,
+   "fills": 188,
+   "vs_benchmark": -36.54524481870466,
+   "vs_benchmark_apr": -90.74159427773606
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 10,
+   "lp_actions": 28,
+   "excess": 4.532526313752187,
+   "ret": -1.4977691027069029,
+   "hedged_apr": -15.833636176188948,
+   "vs_hold_sol": 10.56282173021129,
+   "vs_hold_usdc": -1.4977691027068978,
+   "lp_costs_pct": 0.7266628484145622,
+   "fills": 9,
+   "vs_benchmark": -1.4977691027068978,
+   "vs_benchmark_apr": -3.7189504931157664
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 250,
+   "lp_actions": 617,
+   "excess": -16.18200647857134,
+   "ret": -22.21230189503043,
+   "hedged_apr": -96.51656578685174,
+   "vs_hold_sol": -10.151711062112236,
+   "vs_hold_usdc": -22.21230189503042,
+   "lp_costs_pct": 11.890959557474494,
+   "fills": 118,
+   "vs_benchmark": -22.21230189503042,
+   "vs_benchmark_apr": -55.15299450126601
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 128,
+   "lp_actions": 337,
+   "excess": -15.73867367702196,
+   "ret": -21.76896909348105,
+   "hedged_apr": -78.21809693308705,
+   "vs_hold_sol": -9.708378260562858,
+   "vs_hold_usdc": -21.768969093481047,
+   "lp_costs_pct": 7.215630589115868,
+   "fills": 82,
+   "vs_benchmark": -21.768969093481047,
+   "vs_benchmark_apr": -54.052202170888314
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 5,
+   "lp_actions": 13,
+   "excess": 3.901833572965643,
+   "ret": -2.1284618434934455,
+   "hedged_apr": -11.996823954056305,
+   "vs_hold_sol": 9.932128989424745,
+   "vs_hold_usdc": -2.128461843493442,
+   "lp_costs_pct": 0.32442775870670126,
+   "fills": 4,
+   "vs_benchmark": -2.128461843493442,
+   "vs_benchmark_apr": -5.284956278061948
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 73,
+   "lp_actions": 174,
+   "excess": -1.6151335873518473,
+   "ret": -7.645429003810933,
+   "hedged_apr": -44.78057615417889,
+   "vs_hold_sol": 4.415161829107255,
+   "vs_hold_usdc": -7.645429003810931,
+   "lp_costs_pct": 3.2018459580022722,
+   "fills": 29,
+   "vs_benchmark": -7.645429003810931,
+   "vs_benchmark_apr": -18.98354820674143
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 61,
+   "lp_actions": 150,
+   "excess": -15.655509081500513,
+   "ret": -21.685804497959595,
+   "hedged_apr": -37.074496068799306,
+   "vs_hold_sol": -9.62521366504141,
+   "vs_hold_usdc": -21.685804497959598,
+   "lp_costs_pct": 2.831965565550935,
+   "fills": 29,
+   "vs_benchmark": -21.685804497959598,
+   "vs_benchmark_apr": -53.845705045954105
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 10,
+   "lp_actions": 28,
+   "excess": 3.9263037780534797,
+   "ret": -2.1039916384056,
+   "hedged_apr": -10.68553015662253,
+   "vs_hold_sol": 9.956599194512583,
+   "vs_hold_usdc": -2.103991638405605,
+   "lp_costs_pct": 0.724737885378222,
+   "fills": 9,
+   "vs_benchmark": -2.103991638405605,
+   "vs_benchmark_apr": -5.224196925292828
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 369,
+   "lp_actions": 871,
+   "excess": -18.51629995047203,
+   "ret": -24.54659536693111,
+   "hedged_apr": -78.30029290295755,
+   "vs_hold_sol": -12.486004534012928,
+   "vs_hold_usdc": -24.546595366931115,
+   "lp_costs_pct": 15.044525129702672,
+   "fills": 134,
+   "vs_benchmark": -24.546595366931115,
+   "vs_benchmark_apr": -60.949029312448005
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 174,
+   "lp_actions": 440,
+   "excess": -18.265639580417,
+   "ret": -24.29593499687609,
+   "hedged_apr": -49.073302605482084,
+   "vs_hold_sol": -12.235344163957897,
+   "vs_hold_usdc": -24.295934996876085,
+   "lp_costs_pct": 8.570558667966383,
+   "fills": 93,
+   "vs_benchmark": -24.295934996876085,
+   "vs_benchmark_apr": -60.32664131877395
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 7,
+   "lp_actions": 19,
+   "excess": 3.0786861431934085,
+   "ret": -2.9516092732656762,
+   "hedged_apr": -11.716550548704905,
+   "vs_hold_sol": 9.108981559652511,
+   "vs_hold_usdc": -2.9516092732656762,
+   "lp_costs_pct": 0.48543028669014016,
+   "fills": 6,
+   "vs_benchmark": -2.9516092732656762,
+   "vs_benchmark_apr": -7.328825746544026
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 224,
+   "lp_actions": 527,
+   "excess": -13.223778482003572,
+   "ret": -19.254073898462654,
+   "hedged_apr": -65.92858540378006,
+   "vs_hold_sol": -7.193483065544469,
+   "vs_hold_usdc": -19.254073898462657,
+   "lp_costs_pct": 9.113730341652285,
+   "fills": 80,
+   "vs_benchmark": -19.254073898462657,
+   "vs_benchmark_apr": -47.807734509788226
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 118,
+   "lp_actions": 291,
+   "excess": -11.484548423538744,
+   "ret": -17.51484383999783,
+   "hedged_apr": -52.198398992968755,
+   "vs_hold_sol": -5.454253007079642,
+   "vs_hold_usdc": -17.51484383999783,
+   "lp_costs_pct": 5.563535056957381,
+   "fills": 56,
+   "vs_benchmark": -17.51484383999783,
+   "vs_benchmark_apr": -43.489238106117064
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 4,
+   "lp_actions": 10,
+   "excess": 5.927218355337154,
+   "ret": -0.1030770611219256,
+   "hedged_apr": -10.857162465051557,
+   "vs_hold_sol": 11.957513771796258,
+   "vs_hold_usdc": -0.10307706112193046,
+   "lp_costs_pct": 0.24665071657575655,
+   "fills": 3,
+   "vs_benchmark": -0.10307706112193046,
+   "vs_benchmark_apr": -0.2559396415612559,
+   "thirds_vs_benchmark": [
+    0.9049597221974182,
+    -0.01,
+    -11.663215444236812
+   ],
+   "thirds_excess_5050": [
+    -3.566647586247382,
+    -12.948564609078275,
+    6.210317785883398
+   ],
+   "excess_ci": [
+    -32.679513359597514,
+    5.937218355337161,
+    46.98448772829772
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 74,
+   "lp_actions": 172,
+   "excess": -6.154661757242702,
+   "ret": -12.184957173701783,
+   "hedged_apr": -40.867387265287526,
+   "vs_hold_sol": -0.12436634078359929,
+   "vs_hold_usdc": -12.184957173701786,
+   "lp_costs_pct": 2.9614220905555535,
+   "fills": 25,
+   "vs_benchmark": -12.184957173701786,
+   "vs_benchmark_apr": -30.255165771436406
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "rebuy"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 51,
+   "lp_actions": 122,
+   "excess": 0.19064559376758553,
+   "ret": -5.839649822691495,
+   "hedged_apr": -36.52645140595492,
+   "vs_hold_sol": 6.220941010226689,
+   "vs_hold_usdc": -5.8396498226914995,
+   "lp_costs_pct": 2.29856859047828,
+   "fills": 21,
+   "vs_benchmark": -5.8396498226914995,
+   "vs_benchmark_apr": -14.499810784233995
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 12,
+   "lp_actions": 23,
+   "excess": -2.7346571335892986,
+   "ret": -8.764952550048388,
+   "hedged_apr": -7.288150305680961,
+   "vs_hold_sol": 3.295638282869804,
+   "vs_hold_usdc": -8.764952550048383,
+   "lp_costs_pct": 0.22999999999999998,
+   "fills": 11,
+   "vs_benchmark": -8.764952550048383,
+   "vs_benchmark_apr": -21.763317556242583
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 437,
+   "lp_actions": 873,
+   "excess": 0.5858153020927421,
+   "ret": -5.444480114366346,
+   "hedged_apr": -88.0813659467398,
+   "vs_hold_sol": 6.616110718551845,
+   "vs_hold_usdc": -5.444480114366343,
+   "lp_costs_pct": 8.73,
+   "fills": 264,
+   "vs_benchmark": -5.444480114366343,
+   "vs_benchmark_apr": -13.518607086691938
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 205,
+   "lp_actions": 409,
+   "excess": -6.027772955061391,
+   "ret": -12.05806837152048,
+   "hedged_apr": -28.042536230681637,
+   "vs_hold_sol": 0.002522461397711595,
+   "vs_hold_usdc": -12.058068371520477,
+   "lp_costs_pct": 4.09,
+   "fills": 146,
+   "vs_benchmark": -12.058068371520477,
+   "vs_benchmark_apr": -29.940101738809346
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 11,
+   "excess": -2.1740626184685428,
+   "ret": -8.204358034927628,
+   "hedged_apr": -4.472810544335415,
+   "vs_hold_sol": 3.85623279799056,
+   "vs_hold_usdc": -8.204358034927626,
+   "lp_costs_pct": 0.11,
+   "fills": 5,
+   "vs_benchmark": -8.204358034927626,
+   "vs_benchmark_apr": -20.371365188765875
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 217,
+   "lp_actions": 433,
+   "excess": 5.647201195885173,
+   "ret": -0.3830942205739096,
+   "hedged_apr": -45.18421336948997,
+   "vs_hold_sol": 11.677496612344274,
+   "vs_hold_usdc": -0.383094220573912,
+   "lp_costs_pct": 4.33,
+   "fills": 102,
+   "vs_benchmark": -0.383094220573912,
+   "vs_benchmark_apr": -0.9512203436018903,
+   "thirds_vs_benchmark": [
+    12.864181688899698,
+    21.3357877697848,
+    -30.121885468829284
+   ],
+   "thirds_excess_5050": [
+    8.392574380454898,
+    8.397223160706526,
+    -12.248352238709076
+   ],
+   "excess_ci": [
+    -37.09025910724867,
+    5.657201195885176,
+    46.50339439562576
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 121,
+   "lp_actions": 241,
+   "excess": 0.8599119574661745,
+   "ret": -5.1703834589929105,
+   "hedged_apr": -8.136098517481773,
+   "vs_hold_sol": 6.890207373925278,
+   "vs_hold_usdc": -5.1703834589929105,
+   "lp_costs_pct": 2.41,
+   "fills": 74,
+   "vs_benchmark": -5.1703834589929105,
+   "vs_benchmark_apr": -12.838026956002805
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 4,
+   "lp_actions": 7,
+   "excess": 3.5952512532749283,
+   "ret": -2.4350441631841524,
+   "hedged_apr": -3.319384453443619,
+   "vs_hold_sol": 9.625546669734032,
+   "vs_hold_usdc": -2.435044163184157,
+   "lp_costs_pct": 0.06999999999999999,
+   "fills": 3,
+   "vs_benchmark": -2.435044163184157,
+   "vs_benchmark_apr": -6.046198092259981
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 73,
+   "lp_actions": 145,
+   "excess": 5.174188744881595,
+   "ret": -0.8561066715774945,
+   "hedged_apr": -29.354847413053548,
+   "vs_hold_sol": 11.204484161340696,
+   "vs_hold_usdc": -0.8561066715774905,
+   "lp_costs_pct": 1.4500000000000002,
+   "fills": 26,
+   "vs_benchmark": -0.8561066715774905,
+   "vs_benchmark_apr": -2.1257070416720003,
+   "thirds_vs_benchmark": [
+    9.297301377438544,
+    14.844027454739498,
+    -24.725908793424605
+   ],
+   "thirds_excess_5050": [
+    4.8256940689937435,
+    1.9054628456612228,
+    -6.852375563304395
+   ],
+   "excess_ci": [
+    -26.793312274136873,
+    5.184188744881592,
+    35.44765129088019
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.0,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 53,
+   "lp_actions": 105,
+   "excess": 0.1356001535190262,
+   "ret": -5.894695262940064,
+   "hedged_apr": -16.388485138004437,
+   "vs_hold_sol": 6.165895569978129,
+   "vs_hold_usdc": -5.894695262940059,
+   "lp_costs_pct": 1.05,
+   "fills": 23,
+   "vs_benchmark": -5.894695262940059,
+   "vs_benchmark_apr": -14.63648823791239
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 11,
+   "excess": -1.4636011667322055,
+   "ret": -7.493896583191296,
+   "hedged_apr": -3.697173846784935,
+   "vs_hold_sol": 4.566694249726897,
+   "vs_hold_usdc": -7.493896583191289,
+   "lp_costs_pct": 0.11,
+   "fills": 5,
+   "vs_benchmark": -7.493896583191289,
+   "vs_benchmark_apr": -18.60729423717565
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 334,
+   "lp_actions": 667,
+   "excess": 3.6269004956848585,
+   "ret": -2.4033949207742267,
+   "hedged_apr": -22.024782604154296,
+   "vs_hold_sol": 9.65719591214396,
+   "vs_hold_usdc": -2.4033949207742262,
+   "lp_costs_pct": 6.67,
+   "fills": 118,
+   "vs_benchmark": -2.4033949207742262,
+   "vs_benchmark_apr": -5.967613238657092
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.01,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 145,
+   "lp_actions": 289,
+   "excess": 5.811614098729879,
+   "ret": -0.21868131772920796,
+   "hedged_apr": 3.944567870677541,
+   "vs_hold_sol": 11.84190951518898,
+   "vs_hold_usdc": -0.21868131772920604,
+   "lp_costs_pct": 2.8899999999999997,
+   "fills": 74,
+   "vs_benchmark": -0.21868131772920604,
+   "vs_benchmark_apr": -0.5429842242936068,
+   "thirds_vs_benchmark": [
+    15.601690907510166,
+    12.129182937898731,
+    -25.189065650071623
+   ],
+   "thirds_excess_5050": [
+    11.130083599065363,
+    -0.8093816711795444,
+    -7.315532419951415
+   ],
+   "excess_ci": [
+    -34.00539070831098,
+    5.821614098729876,
+    50.26604839983772
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 6,
+   "lp_actions": 11,
+   "excess": -0.8666950988911231,
+   "ret": -6.896990515350209,
+   "hedged_apr": -3.8970250168210776,
+   "vs_hold_sol": 5.16360031756798,
+   "vs_hold_usdc": -6.8969905153502085,
+   "lp_costs_pct": 0.11,
+   "fills": 5,
+   "vs_benchmark": -6.8969905153502085,
+   "vs_benchmark_apr": -17.12518053131174
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 205,
+   "lp_actions": 409,
+   "excess": 11.10817960396036,
+   "ret": 5.07788418750128,
+   "hedged_apr": -34.38086099684229,
+   "vs_hold_sol": 17.138475020419463,
+   "vs_hold_usdc": 5.077884187501277,
+   "lp_costs_pct": 4.09,
+   "fills": 78,
+   "vs_benchmark": 5.077884187501277,
+   "vs_benchmark_apr": 12.608351894135822,
+   "thirds_vs_benchmark": [
+    15.699635771825795,
+    25.057379154849258,
+    -29.26181057814868
+   ],
+   "thirds_excess_5050": [
+    11.228028463380998,
+    12.118814545770984,
+    -11.388277348028469
+   ],
+   "excess_ci": [
+    -33.776455565362,
+    11.118179603960371,
+    57.294581248389576
+   ]
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.02,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 102,
+   "lp_actions": 203,
+   "excess": 4.413768293833418,
+   "ret": -1.6165271226256661,
+   "hedged_apr": -4.62443834691608,
+   "vs_hold_sol": 10.444063710292522,
+   "vs_hold_usdc": -1.6165271226256666,
+   "lp_costs_pct": 2.03,
+   "fills": 48,
+   "vs_benchmark": -1.6165271226256666,
+   "vs_benchmark_apr": -4.013825848696383
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": null,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 4,
+   "lp_actions": 7,
+   "excess": 4.923864230833715,
+   "ret": -1.1064311856253672,
+   "hedged_apr": -3.060413843005314,
+   "vs_hold_sol": 10.954159647292817,
+   "vs_hold_usdc": -1.10643118562537,
+   "lp_costs_pct": 0.06999999999999999,
+   "fills": 3,
+   "vs_benchmark": -1.10643118562537,
+   "vs_benchmark_apr": -2.747261107165034
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 6.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 68,
+   "lp_actions": 135,
+   "excess": 2.6879145264901307,
+   "ret": -3.3423808899689544,
+   "hedged_apr": -24.5744030235462,
+   "vs_hold_sol": 8.718209942949235,
+   "vs_hold_usdc": -3.3423808899689536,
+   "lp_costs_pct": 1.35,
+   "fills": 22,
+   "vs_benchmark": -3.3423808899689536,
+   "vs_benchmark_apr": -8.299109012507946
+  },
+  {
+   "fn": "range_orders",
+   "args": {
+    "side": "buy",
+    "gap": 0.01,
+    "width": 0.05,
+    "replace_h": 24.0,
+    "after_fill": "flip"
+   },
+   "days": 147.0,
+   "in_market_days": 146.99652777777777,
+   "rebals": 49,
+   "lp_actions": 97,
+   "excess": -3.186163515452499,
+   "ret": -9.216458931911585,
+   "hedged_apr": -13.576065354204248,
+   "vs_hold_sol": 2.8441319010066035,
+   "vs_hold_usdc": -9.216458931911584,
+   "lp_costs_pct": 0.97,
+   "fills": 15,
+   "vs_benchmark": -9.216458931911584,
+   "vs_benchmark_apr": -22.884404830936926
+  }
+ ],
+ "q3_decompose": [
+  {
+   "strategy": "recenter \u00b15% / 1 h",
+   "apr": {
+    "unhedged_vs_cash": -4.891262171993841,
+    "direction": 37.636414233923034,
+    "hedged_frictionless": -42.52767640591688,
+    "fees": 171.46808255317717,
+    "lvr_realized": 209.51023091047048,
+    "lvr_theory_in_range": 210.57614056038892,
+    "lp_costs": 4.48552804862358,
+    "real_hedge_net_f0": -58.13618635684501,
+    "real_hedge_cost": 29.205890611937413,
+    "real_hedge_leftover_direction": 13.62221059298189
+   },
+   "daily_sd_pct": {
+    "unhedged": 1.8937387674157393,
+    "frictionless_hedged": 0.261668402292108,
+    "real_hedge": 0.303438428657427
+   },
+   "beta_to_sol_daily": {
+    "unhedged": 0.5523955651759814,
+    "frictionless_hedged": -0.004313195199402229,
+    "real_hedge": -0.002996684642392976
+   },
+   "corr_with_daily_r2": {
+    "unhedged": -0.08650295957713214,
+    "frictionless_hedged": -0.7733246374265914,
+    "real_hedge": -0.7931260892642994
+   },
+   "mean_daily_pct_up_vs_down_days": {
+    "unhedged": [
+     1.2160893849314025,
+     -1.1010265788120994
+    ],
+    "frictionless_hedged": [
+     -0.12796147124493137,
+     -0.10638773369744235
+    ],
+    "real_hedge": [
+     -0.1666380327516772,
+     -0.15263753212522832
+    ],
+    "n_days": [
+     69,
+     78
+    ]
+   },
+   "lvr_by_vol_tercile": [
+    {
+     "tercile": "calm",
+     "days": 49,
+     "fees_pct": 11.15176224523879,
+     "lvr_pct": 10.814714189584516,
+     "hedged_pct": 0.17603747554663787
+    },
+    {
+     "tercile": "mid",
+     "days": 49,
+     "fees_pct": 22.466050452530524,
+     "lvr_pct": 23.934115575693387,
+     "hedged_pct": -1.7668584626908308
+    },
+    {
+     "tercile": "volatile",
+     "days": 49,
+     "fees_pct": 35.43919589214041,
+     "lvr_pct": 49.629263231541735,
+     "hedged_pct": -15.53676375715658
+    }
+   ]
+  },
+  {
+   "strategy": "recenter \u00b120% / 1 h",
+   "apr": {
+    "unhedged_vs_cash": -35.50034936771781,
+    "direction": -24.777738308752294,
+    "hedged_frictionless": -10.722611058965514,
+    "fees": 45.19030924997522,
+    "lvr_realized": 55.23013490122359,
+    "lvr_theory_in_range": 55.330468047989164,
+    "lp_costs": 0.682785407717144,
+    "real_hedge_net_f0": -7.067398794061848,
+    "real_hedge_cost": 2.721990485255598,
+    "real_hedge_leftover_direction": 6.402032682132579
+   },
+   "daily_sd_pct": {
+    "unhedged": 1.6944462184728346,
+    "frictionless_hedged": 0.0650626812323972,
+    "real_hedge": 0.10997010519920586
+   },
+   "beta_to_sol_daily": {
+    "unhedged": 0.5282395947973932,
+    "frictionless_hedged": -0.0007825075524716197,
+    "real_hedge": -0.0013863638574118924
+   },
+   "corr_with_daily_r2": {
+    "unhedged": -0.009876762697557405,
+    "frictionless_hedged": -0.7650455585370698,
+    "real_hedge": -0.6352463738079039
+   },
+   "mean_daily_pct_up_vs_down_days": {
+    "unhedged": [
+     1.1263394046853294,
+     -1.179677178224606
+    ],
+    "frictionless_hedged": [
+     -0.03250812086996599,
+     -0.0266071935917751
+    ],
+    "real_hedge": [
+     -0.02570111776689542,
+     -0.013627501642703155
+    ],
+    "n_days": [
+     69,
+     78
+    ]
+   },
+   "lvr_by_vol_tercile": [
+    {
+     "tercile": "calm",
+     "days": 49,
+     "fees_pct": 2.8957018869423194,
+     "lvr_pct": 2.799086357996872,
+     "hedged_pct": 0.09661552894544714
+    },
+    {
+     "tercile": "mid",
+     "days": 49,
+     "fees_pct": 5.831832177124739,
+     "lvr_pct": 6.201371610959158,
+     "hedged_pct": -0.3695394338344181
+    },
+    {
+     "tercile": "volatile",
+     "days": 49,
+     "fees_pct": 9.472398702361314,
+     "lvr_pct": 13.242911429618944,
+     "hedged_pct": -4.04549753529714
+    }
+   ]
+  }
+ ],
+ "top3": [
+  {
+   "rank_by": "worst third of net APR at 0 funding, market-neutral variants only",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 20%",
+   "net_apr": {
+    "-10%": 16.163484771401933,
+    "+0%": 10.181542871526966,
+    "+10%": 4.199600971652004
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "hedge_cost_apr": 1.5828423460710215,
+   "unhedged_direction_apr": 11.34463170104976,
+   "net_ci_0": [
+    -2.2991118979887823,
+    4.100511786614867,
+    11.815134497267856
+   ],
+   "thirds_net_apr_f0": [
+    0.6354753022837216,
+    38.359819325867285,
+    -0.18622448979591838
+   ],
+   "in_market_days": 28.211805555555557
+  },
+  {
+   "rank_by": "worst third of net APR at 0 funding, market-neutral variants only",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 1 h",
+   "net_apr": {
+    "-10%": 7.444911552372135,
+    "+0%": 1.3385193824847275,
+    "+10%": -4.767872787402682
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "hedge_cost_apr": 3.739496577365584,
+   "unhedged_direction_apr": 4.6582624433024575,
+   "net_ci_0": [
+    -1.5000455258401393,
+    0.5390749293843405,
+    2.608035687498025
+   ],
+   "thirds_net_apr_f0": [
+    2.513144211054432,
+    1.674935154347253,
+    -0.18622448979591838
+   ],
+   "in_market_days": 28.211805555555557
+  },
+  {
+   "rank_by": "worst third of net APR at 0 funding, market-neutral variants only",
+   "fn": "hedged_lp",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "always"
+   },
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 4 h",
+   "net_apr": {
+    "-10%": 11.932290481886765,
+    "+0%": 5.814040710134899,
+    "+10%": -0.3042090616169657
+   },
+   "frictionless_hedged_apr": 0.4197535165480118,
+   "hedge_cost_apr": 2.1409782889845466,
+   "unhedged_direction_apr": 7.535265482571775,
+   "net_ci_0": [
+    -1.112375044266349,
+    2.3415451627120154,
+    6.685420984403167
+   ],
+   "thirds_net_apr_f0": [
+    6.407346342992691,
+    11.82043405803314,
+    -0.18622448979591838
+   ],
+   "in_market_days": 28.211805555555557
+  }
+ ]
+}

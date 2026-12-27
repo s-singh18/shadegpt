@@ -1,0 +1,1628 @@
+{
+ "rule": "challenger replaces default only if paired (by day) block-bootstrap 95% CI of daily excess over the default is entirely > 0 AND >= 7 days in market on the hold-out",
+ "family4_report_only": [
+  {
+   "rank": 1,
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "drift 20%",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "threshold",
+    "thr": 0.2,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "holdout": {
+    "net_apr": {
+     "-10%": 4.050213342208016,
+     "+0%": -0.30416666666688796,
+     "+10%": -4.658546675541792
+    },
+    "net_total_pct": {
+     "-10%": 0.3328942473047684,
+     "+0%": -0.025000000000018188,
+     "+10%": -0.38289424730480476
+    },
+    "net_ci_0": [
+     -0.05000000000001068,
+     -0.025000000000008817,
+     4.1620040747147874e-14
+    ],
+    "unhedged_excess": 0.0,
+    "frictionless_hedged_apr": -4.092308875667042e-14,
+    "hedge_cost_apr": 0.3041666666666667,
+    "unhedged_direction_apr": 0.0,
+    "beta_daily": -6.168708602542865e-05,
+    "in_market_days": 0.0,
+    "rebals": 0
+   },
+   "tune_repro": {
+    "mine": 10.181542871526966,
+    "reported": 10.181542871526966,
+    "match": true
+   }
+  },
+  {
+   "rank": 2,
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 1 h",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 1.0,
+    "when": "always"
+   },
+   "holdout": {
+    "net_apr": {
+     "-10%": 4.050213342208016,
+     "+0%": -0.30416666666688796,
+     "+10%": -4.658546675541792
+    },
+    "net_total_pct": {
+     "-10%": 0.3328942473047684,
+     "+0%": -0.025000000000018188,
+     "+10%": -0.38289424730480476
+    },
+    "net_ci_0": [
+     -0.05000000000001068,
+     -0.025000000000008817,
+     4.1620040747147874e-14
+    ],
+    "unhedged_excess": 0.0,
+    "frictionless_hedged_apr": -4.092308875667042e-14,
+    "hedge_cost_apr": 0.3041666666666667,
+    "unhedged_direction_apr": 0.0,
+    "beta_daily": -6.168708602542865e-05,
+    "in_market_days": 0.0,
+    "rebals": 0
+   },
+   "tune_repro": {
+    "mine": 1.3385193824847275,
+    "reported": 1.3385193824847275,
+    "match": true
+   }
+  },
+  {
+   "rank": 3,
+   "lp": "fallback gated 1.3/1.0 \u00b15%/1h",
+   "hedge": "every 4 h",
+   "args": {
+    "lp_kind": "gated",
+    "w": 0.05,
+    "wait_h": 1.0,
+    "mode": "schedule",
+    "thr": 0.1,
+    "every_h": 4.0,
+    "when": "always"
+   },
+   "holdout": {
+    "net_apr": {
+     "-10%": 4.050213342208016,
+     "+0%": -0.30416666666688796,
+     "+10%": -4.658546675541792
+    },
+    "net_total_pct": {
+     "-10%": 0.3328942473047684,
+     "+0%": -0.025000000000018188,
+     "+10%": -0.38289424730480476
+    },
+    "net_ci_0": [
+     -0.05000000000001068,
+     -0.025000000000008817,
+     4.1620040747147874e-14
+    ],
+    "unhedged_excess": 0.0,
+    "frictionless_hedged_apr": -4.092308875667042e-14,
+    "hedge_cost_apr": 0.3041666666666667,
+    "unhedged_direction_apr": 0.0,
+    "beta_daily": -6.168708602542865e-05,
+    "in_market_days": 0.0,
+    "rebals": 0
+   },
+   "tune_repro": {
+    "mine": 5.814040710134899,
+    "reported": 5.814040710134899,
+    "match": true
+   }
+  }
+ ],
+ "variants": {
+  "a: default + exit to deposit mix (SOL-USDC)": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false,
+   "same_as": "f3#3 (identical spec)"
+  },
+  "b: default on SOL-JLP ($50 cap)": {
+   "excess": 3.466963586887702,
+   "excess_ci": [
+    0.6701333780655827,
+    7.561089077505525
+   ],
+   "hedged_apr": 30.929885541709464,
+   "in_market_days": 13.493055555555555,
+   "rebals": 6,
+   "actions": 17,
+   "costs": 0.20120366100070497,
+   "mdd_ex": -0.7350616721758719,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795738200,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": 0.6701333780655827,
+    "total": 3.466963586887701,
+    "high": 7.561089077505525,
+    "days": 30,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": true,
+   "same_as": "f1#1 (identical policy and cap)",
+   "selection_bias": "SOL-JLP was added because a screen over the hold-out's 30 days ranked it top (hourly fees/LVR 3.28)"
+  }
+ },
+ "robustness": {
+  "last7d_window": [
+   "2026-12-19 23:45",
+   "2026-12-26 23:44"
+  ],
+  "last7d_pooled_1m": {
+   "fee_yield_pct": 0.06969237110753491,
+   "lvr_pct": 0.1405204540767558,
+   "fees_over_lvr": 0.4959589090814294,
+   "ann_vol_pct": 76.56180751562071,
+   "volume_usd": 429530049.2583856
+  },
+  "last7d_pooled_5m_file": {
+   "fee_yield_pct": 0.06968477253971003,
+   "lvr_pct": 0.10371272698532015,
+   "fees_over_lvr": 0.6719018443085915,
+   "ann_vol_pct": 65.80728344490416,
+   "volume_usd": 429482219.547685
+  },
+  "last7d_pooled_1m_aggregated_to_5m": {
+   "fee_yield_pct": 0.06969237110753497,
+   "lvr_pct": 0.10372291452892438,
+   "fees_over_lvr": 0.6719091092267796,
+   "ann_vol_pct": 65.77786323511876,
+   "volume_usd": 429530049.25838494
+  },
+  "last7d_fees_over_lvr_same_fees": {
+   "var_1m": 0.4959048346203497,
+   "var_5m": 0.6719018443085915,
+   "var_1m_over_var_5m": 1.35490077410312
+  },
+  "last7d_per_day": [
+   {
+    "day": 0,
+    "fl_1m": 0.43091941579010945,
+    "fl_5m": 0.620382915561635,
+    "var_ratio_1m_5m": 1.4396726924548917
+   },
+   {
+    "day": 1,
+    "fl_1m": 0.516056926625608,
+    "fl_5m": 0.8875619461642035,
+    "var_ratio_1m_5m": 1.719891547561995
+   },
+   {
+    "day": 2,
+    "fl_1m": 0.5094829377467863,
+    "fl_5m": 0.5504879116826719,
+    "var_ratio_1m_5m": 1.0804835076857169
+   },
+   {
+    "day": 3,
+    "fl_1m": 0.5973005860258261,
+    "fl_5m": 0.7477638740499669,
+    "var_ratio_1m_5m": 1.2519054753072605
+   },
+   {
+    "day": 4,
+    "fl_1m": 0.48713789323961654,
+    "fl_5m": 0.6332436444627056,
+    "var_ratio_1m_5m": 1.2999268856943984
+   },
+   {
+    "day": 5,
+    "fl_1m": 0.42892895642119955,
+    "fl_5m": 0.7046385417715874,
+    "var_ratio_1m_5m": 1.6427861332813534
+   },
+   {
+    "day": 6,
+    "fl_1m": 0.5320100542162622,
+    "fl_5m": 0.8704332509330919,
+    "var_ratio_1m_5m": 1.6385774943527571
+   }
+  ],
+  "gate_signal_hourly_last6d": {
+   "frac_ge_1p3_1m": 0.0,
+   "frac_ge_1p3_5m": 0.0,
+   "mean_1m": 0.5050140924119693,
+   "mean_5m": 0.6997070255306039,
+   "max_1m": 0.6054708000345544,
+   "max_5m": 0.8839029952987173
+  },
+  "default_last6d_1m_bars": {
+   "excess": 0.0,
+   "hedged_apr": 4.4949769140113445e-13,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "costs": 0.0,
+   "days": 6.0
+  },
+  "default_last6d_5m_bars": {
+   "excess": 0.0,
+   "hedged_apr": -4.2877679246090044e-13,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "costs": 0.0,
+   "days": 5.993055555555555
+  },
+  "tune_variance_by_bar": {
+   "5m": {
+    "sum_r2": 0.1523565300179215,
+    "ann_vol_pct": 61.506842177887975,
+    "ratio_to_5m": 1.0
+   },
+   "15m": {
+    "sum_r2": 0.13986574287462314,
+    "ann_vol_pct": 58.931646113613546,
+    "ratio_to_5m": 0.9180160696635118
+   },
+   "60m": {
+    "sum_r2": 0.13144965838303116,
+    "ann_vol_pct": 57.13110511912759,
+    "ratio_to_5m": 0.8627766618704752
+   },
+   "1440m": {
+    "sum_r2": 0.12460313958569692,
+    "ann_vol_pct": 55.62338141993709,
+    "ratio_to_5m": 0.8178391800537859
+   }
+  },
+  "default_on_coarser_bars": {
+   "15m": {
+    "tune": {
+     "excess": 0.4854950852804541,
+     "hedged_apr": 0.7781696378757958,
+     "in_market_days": 63.40625,
+     "rebals": 38,
+     "costs": 1.7453438686208373,
+     "days": 147.01041666666666
+    },
+    "holdout": {
+     "excess": 0.7352357967509305,
+     "hedged_apr": -6.0964610689903225,
+     "in_market_days": 2.3958333333333335,
+     "rebals": 4,
+     "costs": 0.13457784991127966,
+     "days": 30.0
+    }
+   },
+   "60m": {
+    "tune": {
+     "excess": 4.1777532289688315,
+     "hedged_apr": 3.3646493722411233,
+     "in_market_days": 85.25,
+     "rebals": 49,
+     "costs": 2.2618201833801086,
+     "days": 147.04166666666666
+    },
+    "holdout": {
+     "excess": -4.582575505300374,
+     "hedged_apr": -23.40650823585296,
+     "in_market_days": 6.5,
+     "rebals": 8,
+     "costs": 0.30902049845076646,
+     "days": 30.0
+    }
+   }
+  }
+ },
+ "holdout": {
+  "default": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "name": "fallback: SOL/USDC gated 1.3/1.0 (24 h), recenter \u00b15% after 1 h"
+  },
+  "default_cap50": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": 1.3398680561859008e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "excess": 3.466963586887702,
+   "excess_ci": [
+    0.6701333780655827,
+    7.561089077505525
+   ],
+   "hedged_apr": 30.929885541709464,
+   "in_market_days": 13.493055555555555,
+   "rebals": 6,
+   "actions": 17,
+   "costs": 0.20120366100070497,
+   "mdd_ex": -0.7350616721758719,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795738200,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": 0.6701333780655827,
+    "total": 3.466963586887701,
+    "high": 7.561089077505525,
+    "days": 30,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": true,
+   "cap_token_b": 14.989555379072542,
+   "at_cap_10000_token_b": {
+    "holdout_excess": 2.5396608067643864,
+    "tune_excess": 4.288893639102152,
+    "tune_hedged_apr": 3.339455124315247
+   }
+  },
+  "f1#2 SOL-JLP volscaled_h{'k': 2.0, 'wait_h': 1.0}": {
+   "excess": 2.1937047816170785,
+   "excess_ci": [
+    -1.582975443376755,
+    4.986002996007575
+   ],
+   "hedged_apr": 1.7267872574883956,
+   "in_market_days": 29.99652777777778,
+   "rebals": 3,
+   "actions": 7,
+   "costs": 0.1176418725400773,
+   "mdd_ex": -3.2612062980947836,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795738200,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": -1.582975443376755,
+    "total": 2.1937047816170785,
+    "high": 4.986002996007575,
+    "days": 30,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": false,
+   "cap_token_b": 14.989555379072542,
+   "at_cap_10000_token_b": {
+    "holdout_excess": 1.5273443481870164,
+    "tune_excess": 10.223644595383176,
+    "tune_hedged_apr": -14.466560365807698
+   }
+  },
+  "f1#3 SOL-PUMP fallback_like{'w': 0.1, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "excess": 7.540764851173096,
+   "excess_ci": [
+    -1.9845086866510786,
+    19.05181861772436
+   ],
+   "hedged_apr": 31.379571665499085,
+   "in_market_days": 14.885416666666666,
+   "rebals": 5,
+   "actions": 15,
+   "costs": 0.3083482619948032,
+   "mdd_ex": -4.767226720052918,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795740300,
+   "pool": "SOL-PUMP",
+   "paired_vs_default": {
+    "low": -1.9845086866510786,
+    "total": 7.540764851173095,
+    "high": 19.05181861772436,
+    "days": 30,
+    "max_offset_min": 70.0
+   },
+   "passes_rule": false,
+   "cap_token_b": 16006.755560679674,
+   "at_cap_10000_token_b": {
+    "holdout_excess": 7.541046121804993,
+    "tune_excess": 49.8997212689536,
+    "tune_hedged_apr": 20.140028545986645
+   }
+  },
+  "f2#1 gate_fl{'lookback_h': 72, 'on': 1.2, 'off': 0.8}": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f2#2 gate_fl_dwell{'lookback_h': 24, 'on': 1.3, 'off': 1.0, 'min_hold_h': 48}": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f2#3 gate_fl_rel{'short_h': 24, 'long_d': 14, 'on': 1.0, 'off': 0.8}": {
+   "excess": -3.3356358356216695,
+   "excess_ci": [
+    -15.072736354237676,
+    6.480538969456174
+   ],
+   "hedged_apr": -82.33389125523381,
+   "in_market_days": 27.01736111111111,
+   "rebals": 12,
+   "actions": 34,
+   "costs": 0.5737678420874321,
+   "mdd_ex": -9.123367636399344,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -15.072736354237676,
+    "total": -3.33563583562167,
+    "high": 6.480538969456174,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f3#1 1\u03c3(72h) recentre, gated, exit to deposit mix": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false,
+   "spec": {
+    "width": [
+     "sig",
+     1,
+     72
+    ],
+    "wait": 12,
+    "gate": [
+     1.3,
+     1.0
+    ],
+    "exit_mix": "hodl"
+   }
+  },
+  "f3#2 2\u03c3(24h) recentre, gated, exit to deposit mix": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false,
+   "spec": {
+    "width": [
+     "sig",
+     2,
+     24
+    ],
+    "wait": 12,
+    "gate": [
+     1.3,
+     1.0
+    ],
+    "exit_mix": "hodl"
+   }
+  },
+  "f3#3 \u00b15% recentre, gated, exit to deposit mix (the fallback + exit mix; inside every live guardrail)": {
+   "excess": 0.0,
+   "excess_ci": [
+    0.0,
+    0.0
+   ],
+   "hedged_apr": -4.092308875667042e-14,
+   "in_market_days": 0.0,
+   "rebals": 0,
+   "actions": 0,
+   "costs": 0.0,
+   "mdd_ex": 0.0,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795736100,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": 0.0,
+    "total": 0.0,
+    "high": 0.0,
+    "days": 30,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false,
+   "spec": {
+    "width": [
+     "fix",
+     0.05
+    ],
+    "wait": 12,
+    "gate": [
+     1.3,
+     1.0
+    ],
+    "exit_mix": "hodl"
+   }
+  },
+  "f5#1 meteora gate10_rc5_1h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": -0.9110957295478329,
+   "excess_ci": [
+    -7.750444792138168,
+    6.115412338707212
+   ],
+   "hedged_apr": -4.446942910185323,
+   "in_market_days": 1.59375,
+   "rebals": 2,
+   "actions": 18,
+   "costs": 0.20559179030616698,
+   "mdd_ex": -5.168016335104403,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795739400,
+   "pool": "SOL-USDC-meteora",
+   "paired_vs_default": {
+    "low": -7.750444792138168,
+    "total": -0.9110957295478332,
+    "high": 6.115412338707212,
+    "days": 30,
+    "max_offset_min": 55.0
+   },
+   "passes_rule": false,
+   "holdout_model_sensitivity_excess": {
+    "u2/q10": 0.0,
+    "orca/q10": 0.2461569652311118,
+    "vol/base": 1.388456751776339
+   },
+   "orca15m_same_strategy_holdout_excess": -5.9645754821788435
+  },
+  "f5#2 meteora rc2_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": -18.11671025533953,
+   "excess_ci": [
+    -39.66023898940968,
+    -0.7015605116472592
+   ],
+   "hedged_apr": -212.76941434113746,
+   "in_market_days": 29.989583333333332,
+   "rebals": 28,
+   "actions": 137,
+   "costs": 1.91962214079134,
+   "mdd_ex": -19.462483777134267,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795739400,
+   "pool": "SOL-USDC-meteora",
+   "paired_vs_default": {
+    "low": -39.66023898940968,
+    "total": -18.116710255339527,
+    "high": -0.7015605116472592,
+    "days": 30,
+    "max_offset_min": 55.0
+   },
+   "passes_rule": false,
+   "holdout_model_sensitivity_excess": {
+    "u2/q10": -29.35190670580155,
+    "orca/q10": -4.410865821959288,
+    "vol/base": -20.276331302005975
+   },
+   "orca15m_same_strategy_holdout_excess": -14.338442312237468
+  },
+  "f5#3 meteora rc5_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": -13.387592823098194,
+   "excess_ci": [
+    -37.56843606069785,
+    1.6928007642950411
+   ],
+   "hedged_apr": -132.0294015928388,
+   "in_market_days": 29.989583333333332,
+   "rebals": 11,
+   "actions": 94,
+   "costs": 1.1439596109967023,
+   "mdd_ex": -17.326632503636365,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795739400,
+   "pool": "SOL-USDC-meteora",
+   "paired_vs_default": {
+    "low": -37.56843606069785,
+    "total": -13.387592823098196,
+    "high": 1.6928007642950411,
+    "days": 30,
+    "max_offset_min": 55.0
+   },
+   "passes_rule": false,
+   "holdout_model_sensitivity_excess": {
+    "u2/q10": -20.036336415150018,
+    "orca/q10": -5.745884994579301,
+    "vol/base": -14.784482200456079
+   },
+   "orca15m_same_strategy_holdout_excess": -13.598010087676421
+  }
+ },
+ "tune": {
+  "default": {
+   "excess": 4.729069033658725,
+   "excess_ci": [
+    -19.02526693333513,
+    26.0153604824511
+   ],
+   "hedged_apr": 0.4197535165480118,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "actions": 45,
+   "costs": 0.6606791626160392,
+   "mdd_ex": -16.796798128621084,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC"
+  },
+  "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "excess": 5.832476151287425,
+   "excess_ci": [
+    1.1044369887448995,
+    10.096982456444668
+   ],
+   "hedged_apr": 7.328520194230465,
+   "in_market_days": 65.83680555555556,
+   "rebals": 17,
+   "actions": 49,
+   "costs": 0.6571284394734789,
+   "mdd_ex": -1.8396465924934373,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783037400,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": -20.89703706981323,
+    "total": 1.1034071176287072,
+    "high": 24.489106938158116,
+    "days": 147,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": false
+  },
+  "f1#2 SOL-JLP volscaled_h{'k': 2.0, 'wait_h': 1.0}": {
+   "excess": 16.343973079986565,
+   "excess_ci": [
+    7.134891778273858,
+    24.009826265489554
+   ],
+   "hedged_apr": 0.04811094216392139,
+   "in_market_days": 146.99652777777777,
+   "rebals": 13,
+   "actions": 37,
+   "costs": 0.6969604464723744,
+   "mdd_ex": -4.717784841956759,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783037400,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": -12.522038444448219,
+    "total": 11.614904046327835,
+    "high": 37.292636927947854,
+    "days": 147,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": false
+  },
+  "f1#3 SOL-PUMP fallback_like{'w': 0.1, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "excess": 49.89715804904481,
+   "excess_ci": [
+    14.762147156658653,
+    86.41924948409914
+   ],
+   "hedged_apr": 20.134432628690053,
+   "in_market_days": 58.59375,
+   "rebals": 25,
+   "actions": 75,
+   "costs": 2.0412344174126473,
+   "mdd_ex": -14.997669439053855,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783039500,
+   "pool": "SOL-PUMP",
+   "paired_vs_default": {
+    "low": 3.7723058281495323,
+    "total": 45.16808901538609,
+    "high": 87.56250305871603,
+    "days": 147,
+    "max_offset_min": 70.0
+   },
+   "passes_rule": true
+  },
+  "f2#1 gate_fl{'lookback_h': 72, 'on': 1.2, 'off': 0.8}": {
+   "excess": 9.240727707209608,
+   "excess_ci": [
+    -10.200065079405594,
+    29.158431409385905
+   ],
+   "hedged_apr": -2.994046166401228,
+   "in_market_days": 40.916666666666664,
+   "rebals": 11,
+   "actions": 33,
+   "costs": 0.5596425206122644,
+   "mdd_ex": -11.37242218502286,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -20.956763544105502,
+    "total": 4.5116586735508815,
+    "high": 27.737022288690238,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f2#2 gate_fl_dwell{'lookback_h': 24, 'on': 1.3, 'off': 1.0, 'min_hold_h': 48}": {
+   "excess": 11.868537857531773,
+   "excess_ci": [
+    -9.827501658435795,
+    32.677836207736064
+   ],
+   "hedged_apr": -0.8384052443146492,
+   "in_market_days": 35.84027777777778,
+   "rebals": 17,
+   "actions": 51,
+   "costs": 0.7977664779496956,
+   "mdd_ex": -12.18097814524992,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -7.035418464915703,
+    "total": 7.139468823873047,
+    "high": 24.586116087139896,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f2#3 gate_fl_rel{'short_h': 24, 'long_d': 14, 'on': 1.0, 'off': 0.8}": {
+   "excess": 8.839455029643087,
+   "excess_ci": [
+    -15.16154329300549,
+    28.462888322788583
+   ],
+   "hedged_apr": -19.458971109346358,
+   "in_market_days": 103.39930555555556,
+   "rebals": 40,
+   "actions": 118,
+   "costs": 1.8708001048747793,
+   "mdd_ex": -11.606731305344146,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -24.6151273397735,
+    "total": 4.110385995984351,
+    "high": 27.4573167873941,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f3#1 1\u03c3(72h) recentre, gated, exit to deposit mix": {
+   "excess": 3.1662548202485414,
+   "excess_ci": [
+    -6.261392049345142,
+    13.653908612443916
+   ],
+   "hedged_apr": 2.2602388358622383,
+   "in_market_days": 28.211805555555557,
+   "rebals": 20,
+   "actions": 73,
+   "costs": 1.1767406333810646,
+   "mdd_ex": -4.639016807048938,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -21.907756101303843,
+    "total": -1.5628142134101817,
+    "high": 20.083234291899267,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f3#2 2\u03c3(24h) recentre, gated, exit to deposit mix": {
+   "excess": 2.0810262485463134,
+   "excess_ci": [
+    -5.455438108811739,
+    9.89380065467252
+   ],
+   "hedged_apr": 0.5937583770068527,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "actions": 58,
+   "costs": 0.8618822616855638,
+   "mdd_ex": -3.6537997513098346,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -21.93658585512712,
+    "total": -2.6480427851124118,
+    "high": 18.96696671285641,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f3#3 \u00b15% recentre, gated, exit to deposit mix (the fallback + exit mix; inside every live guardrail)": {
+   "excess": 0.570541967892932,
+   "excess_ci": [
+    -7.409875758714991,
+    8.556677699563954
+   ],
+   "hedged_apr": -0.027418846100055124,
+   "in_market_days": 28.211805555555557,
+   "rebals": 15,
+   "actions": 58,
+   "costs": 0.8362889202072892,
+   "mdd_ex": -4.348438359637457,
+   "days": 147.0,
+   "n_daily": 147,
+   "start": 1783035300,
+   "pool": "SOL-USDC",
+   "paired_vs_default": {
+    "low": -22.89109189780817,
+    "total": -4.158527065765791,
+    "high": 16.2392693615442,
+    "days": 147,
+    "max_offset_min": 0.0
+   },
+   "passes_rule": false
+  },
+  "f5#1 meteora gate10_rc5_1h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": 18.39873536692985,
+   "excess_ci": [
+    -6.810136966315632,
+    41.992708372296484
+   ],
+   "hedged_apr": 23.287005368943873,
+   "in_market_days": 109.0,
+   "rebals": 31,
+   "actions": 279,
+   "costs": 3.5598725972199445,
+   "mdd_ex": -10.302500811344705,
+   "days": 146.96875,
+   "n_daily": 147,
+   "start": 1783038600,
+   "pool": "SOL-USDC-meteora"
+  },
+  "f5#2 meteora rc2_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": 14.591500360488244,
+   "excess_ci": [
+    -29.59546730036226,
+    56.669889726983996
+   ],
+   "hedged_apr": 6.422666987358749,
+   "in_market_days": 146.95833333333334,
+   "rebals": 88,
+   "actions": 437,
+   "costs": 7.168850896972888,
+   "mdd_ex": -29.99976012089046,
+   "days": 146.96875,
+   "n_daily": 147,
+   "start": 1783038600,
+   "pool": "SOL-USDC-meteora"
+  },
+  "f5#3 meteora rc5_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "excess": 9.596768820906618,
+   "excess_ci": [
+    -17.568606223491873,
+    35.09311759512336
+   ],
+   "hedged_apr": -0.5985542552554022,
+   "in_market_days": 146.95833333333334,
+   "rebals": 25,
+   "actions": 220,
+   "costs": 2.90476687738369,
+   "mdd_ex": -23.996918983586912,
+   "days": 146.96875,
+   "n_daily": 147,
+   "start": 1783038600,
+   "pool": "SOL-USDC-meteora"
+  }
+ },
+ "reproduction": {
+  "default": {
+   "mine": 4.729069033658725,
+   "reported_family2": 4.729069033658725,
+   "match": true,
+   "in_mkt_mine": 28.211805555555557,
+   "in_mkt_reported": 28.211805555555557
+  },
+  "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "mine": 5.832476151287425,
+   "reported": 5.8325,
+   "match": true,
+   "hedged_mine": 7.328520194230465,
+   "hedged_reported": 7.3285,
+   "in_mkt_mine": 65.83680555555556,
+   "in_mkt_reported": 65.8368
+  },
+  "f1#2 SOL-JLP volscaled_h{'k': 2.0, 'wait_h': 1.0}": {
+   "mine": 16.343973079986565,
+   "reported": 16.344,
+   "match": true,
+   "hedged_mine": 0.04811094216392139,
+   "hedged_reported": 0.0481,
+   "in_mkt_mine": 146.99652777777777,
+   "in_mkt_reported": 146.9965
+  },
+  "f1#3 SOL-PUMP fallback_like{'w': 0.1, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "mine": 49.89715804904481,
+   "reported": 49.8972,
+   "match": true,
+   "hedged_mine": 20.134432628690053,
+   "hedged_reported": 20.1344,
+   "in_mkt_mine": 58.59375,
+   "in_mkt_reported": 58.5938
+  },
+  "f2#1 gate_fl{'lookback_h': 72, 'on': 1.2, 'off': 0.8}": {
+   "mine": 9.240727707209608,
+   "reported": 9.240727707209608,
+   "match": true,
+   "paired_mine": [
+    -20.956763544105502,
+    4.5116586735508815,
+    27.737022288690238
+   ],
+   "paired_reported": [
+    -20.956763544105502,
+    4.5116586735508815,
+    27.737022288690238
+   ],
+   "in_mkt_mine": 40.916666666666664,
+   "in_mkt_reported": 40.916666666666664
+  },
+  "f2#2 gate_fl_dwell{'lookback_h': 24, 'on': 1.3, 'off': 1.0, 'min_hold_h': 48}": {
+   "mine": 11.868537857531773,
+   "reported": 11.868537857531773,
+   "match": true,
+   "paired_mine": [
+    -7.035418464915703,
+    7.139468823873047,
+    24.586116087139896
+   ],
+   "paired_reported": [
+    -7.035418464915703,
+    7.139468823873047,
+    24.586116087139896
+   ],
+   "in_mkt_mine": 35.84027777777778,
+   "in_mkt_reported": 35.84027777777778
+  },
+  "f2#3 gate_fl_rel{'short_h': 24, 'long_d': 14, 'on': 1.0, 'off': 0.8}": {
+   "mine": 8.839455029643087,
+   "reported": 8.839455029643087,
+   "match": true,
+   "paired_mine": [
+    -24.6151273397735,
+    4.110385995984351,
+    27.4573167873941
+   ],
+   "paired_reported": [
+    -24.6151273397735,
+    4.110385995984351,
+    27.4573167873941
+   ],
+   "in_mkt_mine": 103.39930555555556,
+   "in_mkt_reported": 103.39930555555556
+  },
+  "f3#1 1\u03c3(72h) recentre, gated, exit to deposit mix": {
+   "mine": 3.1662548202485414,
+   "reported": 3.1662548202485414,
+   "match": true,
+   "in_mkt_mine": 28.211805555555557,
+   "in_mkt_reported": 28.211805555555557
+  },
+  "f3#2 2\u03c3(24h) recentre, gated, exit to deposit mix": {
+   "mine": 2.0810262485463134,
+   "reported": 2.0810262485463134,
+   "match": true,
+   "in_mkt_mine": 28.211805555555557,
+   "in_mkt_reported": 28.211805555555557
+  },
+  "f3#3 \u00b15% recentre, gated, exit to deposit mix (the fallback + exit mix; inside every live guardrail)": {
+   "mine": 0.570541967892932,
+   "reported": 0.570541967892932,
+   "match": true,
+   "in_mkt_mine": 28.211805555555557,
+   "in_mkt_reported": 28.211805555555557
+  },
+  "f5#1 meteora gate10_rc5_1h liq=vol dyn=q10 dlmm_tx=True": {
+   "mine": 18.39873536692985,
+   "reported": 18.39873536692985,
+   "match": true,
+   "in_mkt_mine": 109.0,
+   "in_mkt_reported": 109.0
+  },
+  "f5#2 meteora rc2_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "mine": 14.591500360488244,
+   "reported": 14.591500360488244,
+   "match": true,
+   "in_mkt_mine": 146.95833333333334,
+   "in_mkt_reported": 146.95833333333334
+  },
+  "f5#3 meteora rc5_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "mine": 9.596768820906618,
+   "reported": 9.596768820906618,
+   "match": true,
+   "in_mkt_mine": 146.95833333333334,
+   "in_mkt_reported": 146.95833333333334
+  }
+ },
+ "lookahead_probe": {
+  "default": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "identical": true,
+   "excess_clean": 1.8244261123390861,
+   "excess_corrupted_future": 1.8244261123390861
+  },
+  "f1#2 SOL-JLP volscaled_h{'k': 2.0, 'wait_h': 1.0}": {
+   "identical": true,
+   "excess_clean": 1.0073380924118955,
+   "excess_corrupted_future": 1.0073380924118955
+  },
+  "f1#3 SOL-PUMP fallback_like{'w': 0.1, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}": {
+   "identical": true,
+   "excess_clean": 6.469729164294266,
+   "excess_corrupted_future": 6.469729164294266
+  },
+  "f2#1 gate_fl{'lookback_h': 72, 'on': 1.2, 'off': 0.8}": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f2#2 gate_fl_dwell{'lookback_h': 24, 'on': 1.3, 'off': 1.0, 'min_hold_h': 48}": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f2#3 gate_fl_rel{'short_h': 24, 'long_d': 14, 'on': 1.0, 'off': 0.8}": {
+   "identical": true,
+   "excess_clean": 2.03236541131424,
+   "excess_corrupted_future": 2.03236541131424
+  },
+  "f3#1 1\u03c3(72h) recentre, gated, exit to deposit mix": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f3#2 2\u03c3(24h) recentre, gated, exit to deposit mix": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f3#3 \u00b15% recentre, gated, exit to deposit mix (the fallback + exit mix; inside every live guardrail)": {
+   "identical": true,
+   "excess_clean": 0.0,
+   "excess_corrupted_future": 0.0
+  },
+  "f5#1 meteora gate10_rc5_1h liq=vol dyn=q10 dlmm_tx=True": {
+   "identical": true,
+   "excess_clean": -1.9972713394544916,
+   "excess_corrupted_future": -1.9972713394544916
+  },
+  "f5#2 meteora rc2_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "identical": true,
+   "excess_clean": -13.231486671053908,
+   "excess_corrupted_future": -13.231486671053908
+  },
+  "f5#3 meteora rc5_4h liq=vol dyn=q10 dlmm_tx=True": {
+   "identical": true,
+   "excess_clean": -11.392033837332574,
+   "excess_corrupted_future": -11.392033837332574
+  }
+ },
+ "family1_date_pairing_check": {
+  "utc_date_keys": [
+   -20.691010081005935,
+   1.1048782973138822,
+   24.955467528369258
+  ],
+  "nearest_day_end": [
+   -20.90613121484057,
+   1.0909937341637927,
+   24.47898583686524
+  ],
+  "note": "SOL-USDC days end 23:35 UTC, SOL-JLP 00:10: UTC date keys pair days ~23 h apart"
+ },
+ "diagnostics": {
+  "default_rule_on_every_orca_pool_holdout": [
+   {
+    "pool": "SOL-USDC",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 0.5729507426471605,
+    "excess": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ],
+    "hedged_apr": 1.3398680561859008e-14,
+    "in_market_days": 0.0,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-ZEC",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 0.4035170210953449,
+    "excess": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ],
+    "hedged_apr": 1.277533429782795e-13,
+    "in_market_days": 0.0,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-whETH",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 1.4874863895361308,
+    "excess": 2.4862818788971297,
+    "ci": [
+     -0.6268615089656693,
+     6.845611342250029
+    ],
+    "hedged_apr": 1.8929113274544884,
+    "in_market_days": 9.881944444444445,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-JLP",
+    "why": "screen: hourly fees/LVR 3.28",
+    "screen_fees_over_lvr_holdout": 3.275325846033106,
+    "excess": 3.466963586887702,
+    "ci": [
+     0.6701333780655827,
+     7.561089077505525
+    ],
+    "hedged_apr": 30.929885541709464,
+    "in_market_days": 13.493055555555555,
+    "pegged": false
+   },
+   {
+    "pool": "cbBTC-USDC",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 0.5448118153965504,
+    "excess": -5.733848130947166,
+    "ci": [
+     -22.81241010355285,
+     5.441122372483393
+    ],
+    "hedged_apr": -1.5774594343867323,
+    "in_market_days": 2.6979166666666665,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-ORCA",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 0.9279494178214819,
+    "excess": 6.592953269534386,
+    "ci": [
+     0.6950138577148892,
+     10.4878498103247
+    ],
+    "hedged_apr": 1.6687272172388437,
+    "in_market_days": 6.020833333333333,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-JitoSOL",
+    "why": "core",
+    "screen_fees_over_lvr_holdout": 0.0999813051496869,
+    "excess": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ],
+    "hedged_apr": -1.0469545563694723e-14,
+    "in_market_days": 0.0,
+    "pegged": true
+   },
+   {
+    "pool": "SOL-PUMP",
+    "why": "screen: hourly fees/LVR 0.94",
+    "screen_fees_over_lvr_holdout": 0.942686404556162,
+    "excess": 9.547672784246584,
+    "ci": [
+     -3.4536768689050543,
+     25.03182988982524
+    ],
+    "hedged_apr": 52.9181755117095,
+    "in_market_days": 14.885416666666666,
+    "pegged": false
+   },
+   {
+    "pool": "SOL-PENGU",
+    "why": "screen: hourly fees/LVR 1.02",
+    "screen_fees_over_lvr_holdout": 1.0219642150787553,
+    "excess": 0.48614265938686124,
+    "ci": [
+     -5.839139596708419,
+     7.597623442438087
+    ],
+    "hedged_apr": -5.020357807384002,
+    "in_market_days": 1.59375,
+    "pegged": false
+   },
+   {
+    "pool": "JTO-JitoSOL",
+    "why": "screen: hourly fees/LVR 1.10",
+    "screen_fees_over_lvr_holdout": 1.104092957189172,
+    "excess": -6.065126853506646,
+    "ci": [
+     -17.75435319925101,
+     1.9024897439574777
+    ],
+    "hedged_apr": -26.06617549886546,
+    "in_market_days": 5.65625,
+    "pegged": false
+   },
+   {
+    "pool": "JLP-USDC",
+    "why": "screen: hourly fees/LVR 1.13",
+    "screen_fees_over_lvr_holdout": 1.1323962520623534,
+    "excess": 1.7312470720341366,
+    "ci": [
+     -5.525643373400727,
+     7.482727679766457
+    ],
+    "hedged_apr": 29.169735098851902,
+    "in_market_days": 15.697916666666666,
+    "pegged": false
+   }
+  ],
+  "screen_rank_of_SOL_JLP": 2,
+  "screen_pools": 38,
+  "SOL_JLP_grid_holdout": [
+   {
+    "kwargs": {
+     "w": 0.03,
+     "wait_h": 1.0,
+     "on": 1.2,
+     "off": 0.8
+    },
+    "excess": 6.53645645744228,
+    "ci": [
+     2.2711841502647063,
+     13.038437103738026
+    ],
+    "in_market_days": 14.59375,
+    "hedged_apr": 53.679049283379065
+   },
+   {
+    "kwargs": {
+     "w": 0.03,
+     "wait_h": 1.0,
+     "on": 1.3,
+     "off": 1.0
+    },
+    "excess": 5.736441164825962,
+    "ci": [
+     1.0793514302876797,
+     12.509578463073678
+    ],
+    "in_market_days": 13.493055555555555,
+    "hedged_apr": 51.5147835728341
+   },
+   {
+    "kwargs": {
+     "w": 0.03,
+     "wait_h": 1.0,
+     "on": 1.5,
+     "off": 1.2
+    },
+    "excess": 5.358402921014015,
+    "ci": [
+     1.6813124196158242,
+     11.743764461405679
+    ],
+    "in_market_days": 10.652777777777779,
+    "hedged_apr": 49.37803427409893
+   },
+   {
+    "kwargs": {
+     "w": 0.05,
+     "wait_h": 1.0,
+     "on": 1.2,
+     "off": 0.8
+    },
+    "excess": 3.524919262953382,
+    "ci": [
+     0.7816616764694022,
+     7.535238961459261
+    ],
+    "in_market_days": 14.59375,
+    "hedged_apr": 32.071670671325386
+   },
+   {
+    "kwargs": {
+     "w": 0.05,
+     "wait_h": 1.0,
+     "on": 1.3,
+     "off": 1.0
+    },
+    "excess": 3.466963586887702,
+    "ci": [
+     0.6701333780655827,
+     7.561089077505525
+    ],
+    "in_market_days": 13.493055555555555,
+    "hedged_apr": 30.929885541709464
+   },
+   {
+    "kwargs": {
+     "w": 0.05,
+     "wait_h": 1.0,
+     "on": 1.5,
+     "off": 1.2
+    },
+    "excess": 3.4454628524175632,
+    "ci": [
+     1.2569566239375263,
+     7.32270066822791
+    ],
+    "in_market_days": 10.652777777777779,
+    "hedged_apr": 29.685164203136505
+   },
+   {
+    "kwargs": {
+     "w": 0.1,
+     "wait_h": 1.0,
+     "on": 1.2,
+     "off": 0.8
+    },
+    "excess": 1.774811389882112,
+    "ci": [
+     0.3740199361281295,
+     3.8436122849693994
+    ],
+    "in_market_days": 14.59375,
+    "hedged_apr": 15.895879747163589
+   },
+   {
+    "kwargs": {
+     "w": 0.1,
+     "wait_h": 1.0,
+     "on": 1.3,
+     "off": 1.0
+    },
+    "excess": 1.7087256598664908,
+    "ci": [
+     0.3185844044060711,
+     3.822881033392433
+    ],
+    "in_market_days": 13.493055555555555,
+    "hedged_apr": 15.064429755992506
+   },
+   {
+    "kwargs": {
+     "w": 0.1,
+     "wait_h": 1.0,
+     "on": 1.5,
+     "off": 1.2
+    },
+    "excess": 1.695625481000012,
+    "ci": [
+     0.584609322338225,
+     3.689731102423386
+    ],
+    "in_market_days": 10.652777777777779,
+    "hedged_apr": 14.449556631929578
+   }
+  ],
+  "SOL_JLP_exit_mix_holdout": {
+   "excess": 3.4119875947589584,
+   "excess_ci": [
+    1.0590763506123535,
+    7.250240759960251
+   ],
+   "hedged_apr": 30.135286264601426,
+   "in_market_days": 13.493055555555555,
+   "rebals": 6,
+   "actions": 23,
+   "costs": 0.27405689912308717,
+   "mdd_ex": -0.7148753726522211,
+   "days": 30.0,
+   "n_daily": 30,
+   "start": 1795738200,
+   "pool": "SOL-JLP",
+   "paired_vs_default": {
+    "low": 1.0590763506123535,
+    "total": 3.411987594758958,
+    "high": 7.250240759960251,
+    "days": 30,
+    "max_offset_min": 35.0
+   },
+   "passes_rule": true
+  },
+  "SOL_JLP_15m_bars_holdout": {
+   "excess": 3.4148069667201977,
+   "hedged_apr": 39.387275193467545,
+   "in_market_days": 18.072916666666668,
+   "rebals": 9,
+   "costs": 0.3115213927063368,
+   "days": 30.0
+  },
+  "tvl_lagged_one_day": {
+   "default SOL-USDC": {
+    "holdout_excess": 0.0,
+    "holdout_in_mkt": 0.0,
+    "holdout_ci": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "tune_excess": 4.742517473462722,
+    "tune_in_mkt": 27.725694444444443
+   },
+   "default SOL-JLP": {
+    "holdout_excess": 4.3438162809104,
+    "holdout_in_mkt": 13.131944444444445,
+    "holdout_ci": [
+     0.7183739263263658,
+     4.3438162809104,
+     10.129358632869025
+    ],
+    "tune_excess": 8.295771943640409,
+    "tune_in_mkt": 64.92361111111111
+   }
+  },
+  "meteora_vol_model_m": 0.2702838768291339
+ },
+ "decision": {
+  "passing": [
+   "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}",
+   "b: default on SOL-JLP ($50 cap)"
+  ],
+  "live": [
+   "f1#1 SOL-JLP fallback_like{'w': 0.05, 'wait_h': 1.0, 'on': 1.3, 'off': 1.0}",
+   "b: default on SOL-JLP ($50 cap)"
+  ],
+  "label": "challenger passes"
+ },
+ "seconds": 13.941087007522583
+}

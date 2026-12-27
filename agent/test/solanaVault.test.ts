@@ -1,7 +1,7 @@
 // The Solana vault market and executor against fake RPC, Hermes and Jupiter responses.
 import { ataAddress, vaultAddress } from "@shade/shared";
 import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/kit";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PYTH_FEEDS, SolanaVaultMarket, VaultSwapExecutor, buildVaultSwapInstructions, tokenAmount } from "../src/adapters/solanaVault";
 import { readConfig } from "../src/config";
 import { keysFromRoot } from "../src/enclave/keys";
@@ -141,6 +141,42 @@ describe("VaultSwapExecutor", () => {
     });
     expect(r.status).toBe("simulated");
     expect(r.settled).toBe(false);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("on mainnet with EXECUTION_ENABLED off, builds, signs and simulates the swap, and never sends it", async () => {
+    const c = cfg({ SOLANA_CLUSTER: "mainnet-beta" });
+    expect(c.executionEnabled).toBe(false);
+    const jupQuote = { inAmount: "10000000", outAmount: "66000000", otherAmountThreshold: "65670000", slippageBps: 50, priceImpactPct: "0.001", routePlan: [] };
+    const m = new SolanaVaultMarket(c, {
+      http: async <T,>(url: string) => (url.includes("hermes") ? hermes({ USDC: 1, SOL: 150, ETH: 3000, NEAR: 3 }) : jupQuote) as T,
+    });
+    const quote = await m.quote({ accountId: OWNER, fromAsset: "USDC", toAsset: "SOL", amountIn: 10, slippageBps: 50, execution: "fast", dry: true });
+    const jupIx = (programId: string) => ({ programId, accounts: [{ pubkey: OWNER, isSigner: false, isWritable: true }], data: "AQID" });
+    const ex = new VaultSwapExecutor(c, m, async <T,>() => ({ swapInstruction: jupIx("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4") }) as T);
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
+      const { method, id } = JSON.parse(init.body) as { method: string; id: unknown };
+      methods.push(method);
+      const result =
+        method === "getLatestBlockhash"
+          ? { context: { slot: 1 }, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100 } }
+          : method === "simulateTransaction"
+            ? { context: { slot: 1 }, value: { err: null, logs: [], accounts: null, unitsConsumed: 1000, returnData: null } }
+            : null;
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { headers: { "Content-Type": "application/json" } });
+    });
+    const r = await ex.execute({
+      accountId: OWNER,
+      agentKey: keys.solanaDelegateFor(OWNER),
+      proposal: { fromAsset: "USDC", toAsset: "SOL", amountInUsd: 10, amountIn: 10, reason: "test" } as never,
+      quote,
+    });
+    expect(r.note).toMatch(/simulated, not sent/);
+    expect(r.status).toBe("simulated");
+    expect(methods).toContain("simulateTransaction");
+    expect(methods).not.toContain("sendTransaction");
   });
 
   it("orders the transaction as the vault requires: begin, Jupiter, end", async () => {

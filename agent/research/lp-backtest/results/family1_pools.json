@@ -1,0 +1,8476 @@
+{
+ "window": "tune",
+ "cap_usd": 50.0,
+ "bar_minutes_for_cross_pool": 15,
+ "reference_fallback_SOL_USDC": {
+  "pool": "SOL-USDC",
+  "start": 1783035300,
+  "end": 1795735800,
+  "days": 147.0,
+  "excess": 4.7415,
+  "ret": -1.2888,
+  "hodl": -6.0303,
+  "hedged_apr": 0.4542,
+  "mdd_ex": -16.794,
+  "rebals": 15,
+  "actions": 45,
+  "costs": 0.6607,
+  "inrange": 19.0429,
+  "active": 19.1917,
+  "in_market_days": 28.2118,
+  "fee_apr": 29.5887,
+  "excess_ci": [
+   -19.013,
+   26.032
+  ]
+ },
+ "pools": {
+  "SOL-USDC": {
+   "summary": "SOL-USDC: SOL/USDC fee 0.04% prot 13%, 51840 x 5m bars (180 d), tune 147 d, holdout 30 d, price 74.9302 -> 59.9485, liquidity defillama-tvl",
+   "pair": "SOL/USDC",
+   "fee_pct": 0.04,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 5,
+   "cap_token_b": 50.0,
+   "tvl_now_usd": 15392357,
+   "tvl_tune_min_usd": 15914416,
+   "tvl_tune_max_usd": 31729533,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 0.0,
+   "fees_over_lvr_15m": 0.8592352946505474,
+   "days_fees_ahead_15m": 86,
+   "days": 147,
+   "ann_vol_pct_15m": 58.92887106008864,
+   "fullrange_fee_apr_15m": 3.7299901291489057,
+   "lvr_apr_15m": 4.341057859670324,
+   "fees_over_lvr_native": 0.7887878114869574,
+   "days_fees_ahead_native": 56,
+   "ann_vol_pct_native": 61.506115760590774,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -6.0303,
+     "hodl": -6.0303,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 2.4561,
+     "ret": -3.5742,
+     "hodl": -6.0303,
+     "hedged_apr": -3.4319,
+     "mdd_ex": -25.9225,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 13.7188,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 18.4005,
+     "excess_ci": [
+      -34.188,
+      37.568
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 6.0894,
+     "ret": 0.0591,
+     "hodl": -6.0303,
+     "hedged_apr": -7.9906,
+     "mdd_ex": -20.8761,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 54.6816,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 20.6645,
+     "excess_ci": [
+      -25.986,
+      36.794
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -61.1226,
+     "ret": -67.1529,
+     "hodl": -6.0303,
+     "hedged_apr": -223.8202,
+     "mdd_ex": -61.4583,
+     "rebals": 920,
+     "actions": 2758,
+     "costs": 45.7534,
+     "inrange": 97.8269,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 580.6625,
+     "excess_ci": [
+      -92.181,
+      -32.407
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -10.033,
+     "ret": -16.0633,
+     "hodl": -6.0303,
+     "hedged_apr": -88.8826,
+     "mdd_ex": -24.5219,
+     "rebals": 139,
+     "actions": 415,
+     "costs": 7.8603,
+     "inrange": 93.2351,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 356.383,
+     "excess_ci": [
+      -39.836,
+      18.725
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 4.1282,
+     "ret": -1.9021,
+     "hodl": -6.0303,
+     "hedged_apr": -42.3183,
+     "mdd_ex": -15.0481,
+     "rebals": 32,
+     "actions": 94,
+     "costs": 1.8169,
+     "inrange": 98.2426,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 171.7617,
+     "excess_ci": [
+      -16.666,
+      25.228
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 0.3642,
+     "ret": -5.6661,
+     "hodl": -6.0303,
+     "hedged_apr": -21.7894,
+     "mdd_ex": -14.8176,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.7445,
+     "inrange": 82.398,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 126.5087,
+     "excess_ci": [
+      -29.694,
+      26.283
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -0.8747,
+     "ret": -6.905,
+     "hodl": -6.0303,
+     "hedged_apr": -25.6585,
+     "mdd_ex": -12.4743,
+     "rebals": 19,
+     "actions": 55,
+     "costs": 1.0318,
+     "inrange": 99.1804,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 111.0161,
+     "excess_ci": [
+      -21.826,
+      18.408
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 4.7415,
+     "ret": -1.2888,
+     "hodl": -6.0303,
+     "hedged_apr": 0.4542,
+     "mdd_ex": -16.794,
+     "rebals": 15,
+     "actions": 45,
+     "costs": 0.6607,
+     "inrange": 19.0429,
+     "active": 19.1917,
+     "in_market_days": 28.2118,
+     "fee_apr": 29.5887,
+     "excess_ci": [
+      -19.013,
+      26.032
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -15.3102,
+     "ret": -21.3405,
+     "hodl": -6.0303,
+     "hedged_apr": -5.6758,
+     "mdd_ex": -22.8096,
+     "rebals": 26,
+     "actions": 78,
+     "costs": 1.2614,
+     "inrange": 61.9118,
+     "active": 62.8874,
+     "in_market_days": 92.4444,
+     "fee_apr": 94.1606,
+     "excess_ci": [
+      -43.937,
+      9.826
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-USDC",
+    "start": 1783035000,
+    "end": 1795735800,
+    "days": 147.0104,
+    "excess": 0.5111,
+    "ret": -5.4841,
+    "hodl": -5.9953,
+    "hedged_apr": 0.8513,
+    "mdd_ex": -13.1024,
+    "rebals": 38,
+    "actions": 114,
+    "costs": 1.7454,
+    "inrange": 42.7762,
+    "active": 43.1304,
+    "in_market_days": 63.4062,
+    "fee_apr": 61.5842,
+    "excess_ci": [
+     -22.999,
+     20.928
+    ],
+    "thirds_excess": [
+     -1.796,
+     5.281,
+     -2.974
+    ],
+    "thirds_in_market": [
+     30.95,
+     25.73,
+     6.73
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 4.7415,
+     "ret": -1.2888,
+     "hodl": -6.0303,
+     "hedged_apr": 0.4542,
+     "mdd_ex": -16.794,
+     "rebals": 15,
+     "actions": 45,
+     "costs": 0.6607,
+     "inrange": 19.0429,
+     "active": 19.1917,
+     "in_market_days": 28.2118,
+     "fee_apr": 29.5887,
+     "excess_ci": [
+      -19.013,
+      26.032
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -7.04,
+      15.224,
+      0.0
+     ],
+     "thirds_in_market": [
+      12.28,
+      15.93,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      -0.16,
+      1.95,
+      -0.0
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": 0.0,
+      "total": 0.0,
+      "high": 0.0
+     }
+    },
+    {
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -15.3102,
+     "ret": -21.3405,
+     "hodl": -6.0303,
+     "hedged_apr": -5.6758,
+     "mdd_ex": -22.8096,
+     "rebals": 26,
+     "actions": 78,
+     "costs": 1.2614,
+     "inrange": 61.9118,
+     "active": 62.8874,
+     "in_market_days": 92.4444,
+     "fee_apr": 94.1606,
+     "excess_ci": [
+      -43.937,
+      9.826
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      -1.896,
+      1.709,
+      -12.223
+     ],
+     "thirds_in_market": [
+      39.18,
+      43.62,
+      9.65
+     ],
+     "thirds_hedged_apr": [
+      -4.61,
+      -3.93,
+      -7.34
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -49.848,
+      "total": -20.052,
+      "high": 4.371
+     }
+    },
+    {
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -10.6523,
+     "ret": -16.6826,
+     "hodl": -6.0303,
+     "hedged_apr": -0.2851,
+     "mdd_ex": -13.3053,
+     "rebals": 13,
+     "actions": 39,
+     "costs": 0.4962,
+     "inrange": 19.1917,
+     "active": 19.1917,
+     "in_market_days": 28.2118,
+     "fee_apr": 15.8464,
+     "excess_ci": [
+      -28.163,
+      4.946
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -4.299,
+      5.739,
+      0.0
+     ],
+     "thirds_in_market": [
+      12.28,
+      15.93,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      -0.97,
+      0.27,
+      -0.0
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -29.286,
+      "total": -15.394,
+      "high": -1.817
+     }
+    },
+    {
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": 4.1282,
+     "ret": -1.9021,
+     "hodl": -6.0303,
+     "hedged_apr": -42.3183,
+     "mdd_ex": -15.0481,
+     "rebals": 32,
+     "actions": 94,
+     "costs": 1.8169,
+     "inrange": 98.2426,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 171.7617,
+     "excess_ci": [
+      -16.666,
+      25.228
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      4.086,
+      -0.083,
+      -7.619
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -8.53,
+      -14.11,
+      -80.81
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -27.981,
+      "total": -0.613,
+      "high": 25.823
+     }
+    },
+    {
+     "pool": "SOL-USDC",
+     "start": 1783035300,
+     "end": 1795735800,
+     "days": 147.0,
+     "excess": -5.4281,
+     "ret": -11.4584,
+     "hodl": -6.0303,
+     "hedged_apr": -22.1878,
+     "mdd_ex": -11.3259,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.7334,
+     "inrange": 99.426,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 84.7474,
+     "excess_ci": [
+      -24.809,
+      11.853
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.259,
+      -3.674,
+      -2.954
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -4.43,
+      -11.25,
+      -42.65
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -36.061,
+      "total": -10.17,
+      "high": 12.502
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -2.383,
+     "excess_ci": [
+      -26.89,
+      20.66
+     ],
+     "hedged_apr": -1.51,
+     "in_market_days": 50.0,
+     "thirds_excess": [
+      -3.88,
+      11.02,
+      -5.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -11.94,
+     "excess_ci": [
+      -38.36,
+      12.26
+     ],
+     "hedged_apr": 2.06,
+     "in_market_days": 28.2,
+     "thirds_excess": [
+      -4.62,
+      11.72,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 15.727,
+     "excess_ci": [
+      1.92,
+      30.75
+     ],
+     "hedged_apr": 1.16,
+     "in_market_days": 4.1,
+     "thirds_excess": [
+      -1.99,
+      8.49,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -13.966,
+     "excess_ci": [
+      -42.61,
+      11.44
+     ],
+     "hedged_apr": -0.87,
+     "in_market_days": 50.0,
+     "thirds_excess": [
+      -4.98,
+      10.73,
+      -13.91
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 4.741,
+     "excess_ci": [
+      -19.01,
+      26.03
+     ],
+     "hedged_apr": 0.45,
+     "in_market_days": 28.2,
+     "thirds_excess": [
+      -7.04,
+      15.22,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 11.456,
+     "excess_ci": [
+      2.31,
+      21.76
+     ],
+     "hedged_apr": 0.62,
+     "in_market_days": 4.1,
+     "thirds_excess": [
+      -1.12,
+      5.16,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -6.772,
+     "excess_ci": [
+      -26.62,
+      10.84
+     ],
+     "hedged_apr": -1.37,
+     "in_market_days": 50.0,
+     "thirds_excess": [
+      -3.69,
+      7.48,
+      -7.3
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -10.652,
+     "excess_ci": [
+      -28.16,
+      4.95
+     ],
+     "hedged_apr": -0.29,
+     "in_market_days": 28.2,
+     "thirds_excess": [
+      -4.3,
+      5.74,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 8.16,
+     "excess_ci": [
+      2.15,
+      15.31
+     ],
+     "hedged_apr": 0.17,
+     "in_market_days": 4.1,
+     "thirds_excess": [
+      -0.46,
+      2.67,
+      0.0
+     ]
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-ZEC": {
+   "summary": "SOL-ZEC: SOL/ZEC fee 0.16% prot 13%, 51840 x 5m bars (180 d), tune 147 d, holdout 30 d, price 0.184188 -> 0.074756, liquidity defillama-tvl",
+   "pair": "SOL/ZEC",
+   "fee_pct": 0.16,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 5,
+   "cap_token_b": 0.06219452981490666,
+   "tvl_now_usd": 5138071,
+   "tvl_tune_min_usd": 73949,
+   "tvl_tune_max_usd": 4392117,
+   "liq_clamped_pct_of_tune_bars": 52.4,
+   "zero_volume_bars_pct": 11.0,
+   "fees_over_lvr_15m": 0.38717904533698155,
+   "days_fees_ahead_15m": 6,
+   "days": 147,
+   "ann_vol_pct_15m": 88.64968704194546,
+   "fullrange_fee_apr_15m": 3.8032180710892387,
+   "lvr_apr_15m": 9.82289232047438,
+   "fees_over_lvr_native": 0.3011356881104781,
+   "days_fees_ahead_native": 1,
+   "ann_vol_pct_native": 100.51604509848518,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -21.9101,
+     "hodl": -21.9101,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -20.9802,
+     "ret": -42.8903,
+     "hodl": -21.9101,
+     "hedged_apr": -8.1315,
+     "mdd_ex": -31.6357,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 2.3526,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 0.6113,
+     "excess_ci": [
+      -57.537,
+      10.236
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -18.9493,
+     "ret": -40.8593,
+     "hodl": -21.9101,
+     "hedged_apr": -9.9128,
+     "mdd_ex": -30.2544,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 12.9063,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 0.7196,
+     "excess_ci": [
+      -57.508,
+      12.669
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -106.1737,
+     "ret": -128.0838,
+     "hodl": -21.9101,
+     "hedged_apr": -301.0332,
+     "mdd_ex": -106.3909,
+     "rebals": 1769,
+     "actions": 5305,
+     "costs": 82.1849,
+     "inrange": 95.8215,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": -75.0066,
+     "excess_ci": [
+      -143.248,
+      -56.419
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -66.3624,
+     "ret": -88.2725,
+     "hodl": -21.9101,
+     "hedged_apr": -301.6046,
+     "mdd_ex": -66.5724,
+     "rebals": 229,
+     "actions": 685,
+     "costs": 13.1855,
+     "inrange": 87.4386,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 64.3566,
+     "excess_ci": [
+      -87.093,
+      -42.725
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -47.3787,
+     "ret": -69.2887,
+     "hodl": -21.9101,
+     "hedged_apr": -179.767,
+     "mdd_ex": -47.7112,
+     "rebals": 68,
+     "actions": 202,
+     "costs": 4.6101,
+     "inrange": 96.1758,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 51.6964,
+     "excess_ci": [
+      -64.921,
+      -28.252
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -43.1268,
+     "ret": -65.0369,
+     "hodl": -21.9101,
+     "hedged_apr": -118.0276,
+     "mdd_ex": -43.5015,
+     "rebals": 26,
+     "actions": 76,
+     "costs": 1.8191,
+     "inrange": 68.1666,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 38.6982,
+     "excess_ci": [
+      -63.719,
+      -21.655
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -24.7761,
+     "ret": -46.6861,
+     "hodl": -21.9101,
+     "hedged_apr": -106.3735,
+     "mdd_ex": -25.9558,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 1.4127,
+     "inrange": 99.204,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 33.9776,
+     "excess_ci": [
+      -41.932,
+      -8.546
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -21.9101,
+     "hodl": -21.9101,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -3.9061,
+     "ret": -25.8162,
+     "hodl": -21.9101,
+     "hedged_apr": -2.6706,
+     "mdd_ex": -6.4916,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.313,
+     "inrange": 1.011,
+     "active": 1.0795,
+     "in_market_days": 1.5868,
+     "fee_apr": 2.8793,
+     "excess_ci": [
+      -10.446,
+      5.912
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-ZEC",
+    "start": 1783035900,
+    "end": 1795736700,
+    "days": 147.0104,
+    "excess": -9.9532,
+    "ret": -31.8358,
+    "hodl": -21.8826,
+    "hedged_apr": -2.04,
+    "mdd_ex": -12.9215,
+    "rebals": 5,
+    "actions": 15,
+    "costs": 0.3056,
+    "inrange": 1.7856,
+    "active": 1.8494,
+    "in_market_days": 2.7188,
+    "fee_apr": 5.227,
+    "excess_ci": [
+     -32.338,
+     11.802
+    ],
+    "thirds_excess": [
+     0.0,
+     -3.678,
+     -8.971
+    ],
+    "thirds_in_market": [
+     0.0,
+     2.02,
+     0.7
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -21.9101,
+     "hodl": -21.9101,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      0.0,
+      0.0,
+      -0.0
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -26.032,
+      "total": -4.741,
+      "high": 19.013
+     }
+    },
+    {
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -3.9061,
+     "ret": -25.8162,
+     "hodl": -21.9101,
+     "hedged_apr": -2.6706,
+     "mdd_ex": -6.4916,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.313,
+     "inrange": 1.011,
+     "active": 1.0795,
+     "in_market_days": 1.5868,
+     "fee_apr": 2.8793,
+     "excess_ci": [
+      -10.446,
+      5.912
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      0.0,
+      -2.414,
+      -9.241
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.88,
+      0.7
+     ],
+     "thirds_hedged_apr": [
+      0.0,
+      -3.82,
+      -5.15
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -30.114,
+      "total": -8.648,
+      "high": 18.478
+     }
+    },
+    {
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -21.9101,
+     "hodl": -21.9101,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      0.0,
+      0.0,
+      -0.0
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -26.032,
+      "total": -4.741,
+      "high": 19.013
+     }
+    },
+    {
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -47.3787,
+     "ret": -69.2887,
+     "hodl": -21.9101,
+     "hedged_apr": -179.767,
+     "mdd_ex": -47.7112,
+     "rebals": 68,
+     "actions": 202,
+     "costs": 4.6101,
+     "inrange": 96.1758,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 51.6964,
+     "excess_ci": [
+      -64.921,
+      -28.252
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -20.649,
+      -30.862,
+      -17.38
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -232.06,
+      -299.35,
+      -267.21
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -72.036,
+      "total": -52.12,
+      "high": -28.043
+     }
+    },
+    {
+     "pool": "SOL-ZEC",
+     "start": 1783036200,
+     "end": 1795736700,
+     "days": 147.0,
+     "excess": -32.8226,
+     "ret": -54.7327,
+     "hodl": -21.9101,
+     "hedged_apr": -114.8054,
+     "mdd_ex": -33.4605,
+     "rebals": 26,
+     "actions": 76,
+     "costs": 1.9065,
+     "inrange": 98.9867,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 36.6245,
+     "excess_ci": [
+      -49.75,
+      -15.517
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -10.898,
+      -25.904,
+      -4.695
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -128.86,
+      -172.71,
+      -149.55
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 147,
+      "low": -62.825,
+      "total": -37.564,
+      "high": -11.03
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "hedged_apr": 0.0,
+     "in_market_days": 0.0,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-whETH": {
+   "summary": "SOL-whETH: SOL/whETH fee 0.05% prot 13%, 51840 x 5m bars (180 d), tune 147 d, holdout 30 d, price 0.0465554 -> 0.0379899, liquidity defillama-tvl",
+   "pair": "SOL/whETH",
+   "fee_pct": 0.05,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 5,
+   "cap_token_b": 0.03172385834519594,
+   "tvl_now_usd": 3293176,
+   "tvl_tune_min_usd": 3362807,
+   "tvl_tune_max_usd": 8163022,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 6.5,
+   "fees_over_lvr_15m": 0.8223262434616099,
+   "days_fees_ahead_15m": 60,
+   "days": 147,
+   "ann_vol_pct_15m": 33.367525170216254,
+   "fullrange_fee_apr_15m": 1.1444640546921991,
+   "lvr_apr_15m": 1.391739669981271,
+   "fees_over_lvr_native": 0.6646135442682373,
+   "days_fees_ahead_native": 20,
+   "ann_vol_pct_native": 37.11602667336408,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -5.7219,
+     "hodl": -5.7219,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -3.7445,
+     "ret": -9.4664,
+     "hodl": -5.7219,
+     "hedged_apr": -0.7443,
+     "mdd_ex": -9.5594,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 4.5564,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 2.2195,
+     "excess_ci": [
+      -20.523,
+      13.002
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": 2.0278,
+     "ret": -3.694,
+     "hodl": -5.7219,
+     "hedged_apr": -4.9485,
+     "mdd_ex": -6.4774,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 85.3009,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 10.0126,
+     "excess_ci": [
+      -11.989,
+      15.79
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -26.0585,
+     "ret": -31.7803,
+     "hodl": -5.7219,
+     "hedged_apr": -134.568,
+     "mdd_ex": -29.5629,
+     "rebals": 324,
+     "actions": 970,
+     "costs": 17.4703,
+     "inrange": 99.2347,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 179.9241,
+     "excess_ci": [
+      -44.169,
+      -10.717
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -4.2891,
+     "ret": -10.0109,
+     "hodl": -5.7219,
+     "hedged_apr": -55.4674,
+     "mdd_ex": -7.0842,
+     "rebals": 61,
+     "actions": 181,
+     "costs": 3.4404,
+     "inrange": 96.6813,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 97.4056,
+     "excess_ci": [
+      -15.635,
+      6.042
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -3.1999,
+     "ret": -8.9217,
+     "hodl": -5.7219,
+     "hedged_apr": -21.8315,
+     "mdd_ex": -8.0597,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.7435,
+     "inrange": 99.3646,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 41.0381,
+     "excess_ci": [
+      -11.741,
+      4.764
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -1.495,
+     "ret": -7.2168,
+     "hodl": -5.7219,
+     "hedged_apr": -19.7456,
+     "mdd_ex": -8.303,
+     "rebals": 8,
+     "actions": 22,
+     "costs": 0.4034,
+     "inrange": 92.765,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 38.4326,
+     "excess_ci": [
+      -12.636,
+      9.192
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -1.8615,
+     "ret": -7.5834,
+     "hodl": -5.7219,
+     "hedged_apr": -23.1518,
+     "mdd_ex": -4.4113,
+     "rebals": 17,
+     "actions": 49,
+     "costs": 0.9216,
+     "inrange": 99.1378,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 47.13,
+     "excess_ci": [
+      -11.38,
+      6.584
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": 0.6617,
+     "ret": -5.0601,
+     "hodl": -5.7219,
+     "hedged_apr": 0.0405,
+     "mdd_ex": -0.9107,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.1307,
+     "inrange": 4.2423,
+     "active": 4.2423,
+     "in_market_days": 6.2361,
+     "fee_apr": 3.2493,
+     "excess_ci": [
+      -1.414,
+      2.843
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -2.6141,
+     "ret": -8.3359,
+     "hodl": -5.7219,
+     "hedged_apr": -2.6031,
+     "mdd_ex": -4.8568,
+     "rebals": 15,
+     "actions": 44,
+     "costs": 0.6244,
+     "inrange": 25.3165,
+     "active": 25.3803,
+     "in_market_days": 37.309,
+     "fee_apr": 13.5154,
+     "excess_ci": [
+      -8.874,
+      2.993
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-whETH",
+    "start": 1783036800,
+    "end": 1795736700,
+    "days": 147.0,
+    "excess": -4.7344,
+    "ret": -10.4537,
+    "hodl": -5.7193,
+    "hedged_apr": 0.4299,
+    "mdd_ex": -6.7439,
+    "rebals": 21,
+    "actions": 62,
+    "costs": 0.8044,
+    "inrange": 30.9028,
+    "active": 30.9099,
+    "in_market_days": 45.4375,
+    "fee_apr": 14.8945,
+    "excess_ci": [
+     -14.745,
+     3.634
+    ],
+    "thirds_excess": [
+     -0.239,
+     -5.101,
+     -0.424
+    ],
+    "thirds_in_market": [
+     24.26,
+     5.73,
+     15.45
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": 0.6617,
+     "ret": -5.0601,
+     "hodl": -5.7219,
+     "hedged_apr": 0.0405,
+     "mdd_ex": -0.9107,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.1307,
+     "inrange": 4.2423,
+     "active": 4.2423,
+     "in_market_days": 6.2361,
+     "fee_apr": 3.2493,
+     "excess_ci": [
+      -1.414,
+      2.843
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.116,
+      0.0,
+      0.86
+     ],
+     "thirds_in_market": [
+      1.4,
+      0.0,
+      4.83
+     ],
+     "thirds_hedged_apr": [
+      -0.69,
+      0.0,
+      0.88
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -26.377,
+      "total": -4.086,
+      "high": 19.495
+     }
+    },
+    {
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -2.6141,
+     "ret": -8.3359,
+     "hodl": -5.7219,
+     "hedged_apr": -2.6031,
+     "mdd_ex": -4.8568,
+     "rebals": 15,
+     "actions": 44,
+     "costs": 0.6244,
+     "inrange": 25.3165,
+     "active": 25.3803,
+     "in_market_days": 37.309,
+     "fee_apr": 13.5154,
+     "excess_ci": [
+      -8.874,
+      2.993
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      -2.015,
+      -2.081,
+      -0.408
+     ],
+     "thirds_in_market": [
+      23.91,
+      1.28,
+      12.12
+     ],
+     "thirds_hedged_apr": [
+      -4.88,
+      -2.2,
+      -0.71
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -28.36,
+      "total": -7.36,
+      "high": 15.551
+     }
+    },
+    {
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": 0.3765,
+     "ret": -5.3453,
+     "hodl": -5.7219,
+     "hedged_apr": -0.1235,
+     "mdd_ex": -0.4554,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.1259,
+     "inrange": 4.2423,
+     "active": 4.2423,
+     "in_market_days": 6.2361,
+     "fee_apr": 1.6841,
+     "excess_ci": [
+      -0.937,
+      1.656
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -0.097,
+      0.0,
+      0.42
+     ],
+     "thirds_in_market": [
+      1.4,
+      0.0,
+      4.83
+     ],
+     "thirds_hedged_apr": [
+      -0.58,
+      0.0,
+      0.24
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -26.148,
+      "total": -4.378,
+      "high": 18.957
+     }
+    },
+    {
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -3.1999,
+     "ret": -8.9217,
+     "hodl": -5.7219,
+     "hedged_apr": -21.8315,
+     "mdd_ex": -8.0597,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.7435,
+     "inrange": 99.3646,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 41.0381,
+     "excess_ci": [
+      -11.741,
+      4.764
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -4.605,
+      -3.353,
+      2.291
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -9.98,
+      -46.7,
+      -17.54
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -29.338,
+      "total": -7.871,
+      "high": 14.507
+     }
+    },
+    {
+     "pool": "SOL-whETH",
+     "start": 1783036800,
+     "end": 1795737300,
+     "days": 147.0,
+     "excess": -2.6959,
+     "ret": -8.4178,
+     "hodl": -5.7219,
+     "hedged_apr": -11.6346,
+     "mdd_ex": -5.8085,
+     "rebals": 5,
+     "actions": 13,
+     "costs": 0.2346,
+     "inrange": 99.7709,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 22.0284,
+     "excess_ci": [
+      -11.074,
+      4.944
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -3.289,
+      -2.276,
+      0.426
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      -5.23,
+      -25.41,
+      -8.86
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -29.021,
+      "total": -7.226,
+      "high": 17.255
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 1.961,
+     "excess_ci": [
+      -11.96,
+      17.2
+     ],
+     "hedged_apr": -0.88,
+     "in_market_days": 16.9,
+     "thirds_excess": [
+      -3.44,
+      0.0,
+      -0.52
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -1.141,
+     "excess_ci": [
+      -5.12,
+      2.3
+     ],
+     "hedged_apr": -0.12,
+     "in_market_days": 6.2,
+     "thirds_excess": [
+      0.4,
+      0.0,
+      -0.82
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.569,
+     "excess_ci": [
+      -0.7,
+      1.81
+     ],
+     "hedged_apr": -0.17,
+     "in_market_days": 2.7,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.62
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 4.128,
+     "excess_ci": [
+      -9.35,
+      18.8
+     ],
+     "hedged_apr": -0.8,
+     "in_market_days": 16.9,
+     "thirds_excess": [
+      -2.92,
+      0.0,
+      1.05
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.662,
+     "excess_ci": [
+      -1.41,
+      2.84
+     ],
+     "hedged_apr": 0.04,
+     "in_market_days": 6.2,
+     "thirds_excess": [
+      0.12,
+      0.0,
+      0.86
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.296,
+     "excess_ci": [
+      -0.59,
+      1.14
+     ],
+     "hedged_apr": -0.19,
+     "in_market_days": 2.7,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.34
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 2.06,
+     "excess_ci": [
+      -5.57,
+      10.38
+     ],
+     "hedged_apr": -0.65,
+     "in_market_days": 16.9,
+     "thirds_excess": [
+      -1.8,
+      0.0,
+      0.52
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.377,
+     "excess_ci": [
+      -0.94,
+      1.66
+     ],
+     "hedged_apr": -0.12,
+     "in_market_days": 6.2,
+     "thirds_excess": [
+      -0.1,
+      0.0,
+      0.42
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.09,
+     "excess_ci": [
+      -0.52,
+      0.66
+     ],
+     "hedged_apr": -0.21,
+     "in_market_days": 2.7,
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.13
+     ]
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-JLP": {
+   "summary": "SOL-JLP: SOL/JLP fee 0.04% prot 13%, 51840 x 5m bars (180 d), tune 147 d, holdout 30 d, price 21.3197 -> 17.942, liquidity defillama-tvl",
+   "pair": "SOL/JLP",
+   "fee_pct": 0.04,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 5,
+   "cap_token_b": 14.989555379072542,
+   "tvl_now_usd": 463672,
+   "tvl_tune_min_usd": 968813,
+   "tvl_tune_max_usd": 2590461,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 7.9,
+   "fees_over_lvr_15m": 1.2958085876682772,
+   "days_fees_ahead_15m": 108,
+   "days": 147,
+   "ann_vol_pct_15m": 27.17465618621756,
+   "fullrange_fee_apr_15m": 1.1962070629111587,
+   "lvr_apr_15m": 0.9231356191763286,
+   "fees_over_lvr_native": 0.9529987833335573,
+   "days_fees_ahead_native": 73,
+   "ann_vol_pct_native": 31.611594702318378,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -5.7059,
+     "hodl": -5.7059,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 5.8545,
+     "ret": 0.1486,
+     "hodl": -5.7059,
+     "hedged_apr": 2.9547,
+     "mdd_ex": -5.5529,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 41.7989,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 26.0133,
+     "excess_ci": [
+      -8.42,
+      18.361
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 3.5572,
+     "ret": -2.1487,
+     "hodl": -5.7059,
+     "hedged_apr": -0.5609,
+     "mdd_ex": -2.6845,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9976,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 13.7818,
+     "excess_ci": [
+      -2.703,
+      8.942
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 13.4173,
+     "ret": 7.7113,
+     "hodl": -5.7059,
+     "hedged_apr": -41.0463,
+     "mdd_ex": -23.6877,
+     "rebals": 219,
+     "actions": 655,
+     "costs": 13.2588,
+     "inrange": 99.4827,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 283.4639,
+     "excess_ci": [
+      -9.702,
+      33.624
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 19.2866,
+     "ret": 13.5807,
+     "hodl": -5.7059,
+     "hedged_apr": -3.8741,
+     "mdd_ex": -8.8802,
+     "rebals": 39,
+     "actions": 115,
+     "costs": 2.272,
+     "inrange": 98.0088,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 132.7953,
+     "excess_ci": [
+      4.37,
+      32.271
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 6.7586,
+     "ret": 1.0526,
+     "hodl": -5.7059,
+     "hedged_apr": -1.8961,
+     "mdd_ex": -5.026,
+     "rebals": 9,
+     "actions": 25,
+     "costs": 0.4588,
+     "inrange": 99.4473,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 51.0171,
+     "excess_ci": [
+      -1.119,
+      13.027
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 2.8594,
+     "ret": -2.8466,
+     "hodl": -5.7059,
+     "hedged_apr": -0.7532,
+     "mdd_ex": -6.9473,
+     "rebals": 9,
+     "actions": 25,
+     "costs": 0.4546,
+     "inrange": 92.8264,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 46.0659,
+     "excess_ci": [
+      -6.101,
+      10.335
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 16.344,
+     "ret": 10.638,
+     "hodl": -5.7059,
+     "hedged_apr": 0.0481,
+     "mdd_ex": -4.7178,
+     "rebals": 13,
+     "actions": 37,
+     "costs": 0.697,
+     "inrange": 99.3103,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 79.3906,
+     "excess_ci": [
+      7.135,
+      24.01
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 5.8325,
+     "ret": 0.1265,
+     "hodl": -5.7059,
+     "hedged_apr": 7.3285,
+     "mdd_ex": -1.8396,
+     "rebals": 17,
+     "actions": 49,
+     "costs": 0.6571,
+     "inrange": 44.7114,
+     "active": 44.7869,
+     "in_market_days": 65.8368,
+     "fee_apr": 27.7918,
+     "excess_ci": [
+      1.104,
+      10.097
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 3.3815,
+     "ret": -2.3244,
+     "hodl": -5.7059,
+     "hedged_apr": 6.7324,
+     "mdd_ex": -6.1932,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 0.7193,
+     "inrange": 61.9922,
+     "active": 62.2,
+     "in_market_days": 91.434,
+     "fee_apr": 36.9789,
+     "excess_ci": [
+      -4.051,
+      10.263
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-JLP",
+    "start": 1783036800,
+    "end": 1795737600,
+    "days": 147.0104,
+    "excess": 6.6267,
+    "ret": 0.9226,
+    "hodl": -5.7041,
+    "hedged_apr": 12.3142,
+    "mdd_ex": -3.3597,
+    "rebals": 25,
+    "actions": 73,
+    "costs": 0.9829,
+    "inrange": 64.6921,
+    "active": 64.8126,
+    "in_market_days": 95.2812,
+    "fee_apr": 36.0989,
+    "excess_ci": [
+     1.421,
+     11.744
+    ],
+    "thirds_excess": [
+     3.709,
+     4.145,
+     -0.657
+    ],
+    "thirds_in_market": [
+     47.58,
+     36.86,
+     10.81
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 5.8325,
+     "ret": 0.1265,
+     "hodl": -5.7059,
+     "hedged_apr": 7.3285,
+     "mdd_ex": -1.8396,
+     "rebals": 17,
+     "actions": 49,
+     "costs": 0.6571,
+     "inrange": 44.7114,
+     "active": 44.7869,
+     "in_market_days": 65.8368,
+     "fee_apr": 27.7918,
+     "excess_ci": [
+      1.104,
+      10.097
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      3.354,
+      2.71,
+      -0.299
+     ],
+     "thirds_in_market": [
+      43.17,
+      21.54,
+      1.12
+     ],
+     "thirds_hedged_apr": [
+      14.53,
+      8.55,
+      -0.59
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -20.691,
+      "total": 1.105,
+      "high": 24.955
+     }
+    },
+    {
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 3.3815,
+     "ret": -2.3244,
+     "hodl": -5.7059,
+     "hedged_apr": 6.7324,
+     "mdd_ex": -6.1932,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 0.7193,
+     "inrange": 61.9922,
+     "active": 62.2,
+     "in_market_days": 91.434,
+     "fee_apr": 36.9789,
+     "excess_ci": [
+      -4.051,
+      10.263
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      3.295,
+      3.682,
+      -1.599
+     ],
+     "thirds_in_market": [
+      46.38,
+      35.83,
+      9.22
+     ],
+     "thirds_hedged_apr": [
+      15.35,
+      10.67,
+      -5.07
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -22.893,
+      "total": -1.265,
+      "high": 23.212
+     }
+    },
+    {
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 2.8816,
+     "ret": -2.8244,
+     "hodl": -5.7059,
+     "hedged_apr": 3.3452,
+     "mdd_ex": -2.3789,
+     "rebals": 15,
+     "actions": 43,
+     "costs": 0.5179,
+     "inrange": 44.7822,
+     "active": 44.7869,
+     "in_market_days": 65.8368,
+     "fee_apr": 14.242,
+     "excess_ci": [
+      -0.219,
+      6.046
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      1.656,
+      1.497,
+      -0.243
+     ],
+     "thirds_in_market": [
+      43.17,
+      21.54,
+      1.12
+     ],
+     "thirds_hedged_apr": [
+      6.82,
+      3.41,
+      -0.49
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -23.433,
+      "total": -1.838,
+      "high": 21.974
+     }
+    },
+    {
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 6.7586,
+     "ret": 1.0526,
+     "hodl": -5.7059,
+     "hedged_apr": -1.8961,
+     "mdd_ex": -5.026,
+     "rebals": 9,
+     "actions": 25,
+     "costs": 0.4588,
+     "inrange": 99.4473,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 51.0171,
+     "excess_ci": [
+      -1.119,
+      13.027
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      4.093,
+      5.393,
+      -1.304
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      16.55,
+      7.4,
+      -24.58
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -20.541,
+      "total": 1.839,
+      "high": 26.718
+     }
+    },
+    {
+     "pool": "SOL-JLP",
+     "start": 1783037400,
+     "end": 1795737900,
+     "days": 147.0,
+     "excess": 2.0167,
+     "ret": -3.6893,
+     "hodl": -5.7059,
+     "hedged_apr": -1.6449,
+     "mdd_ex": -5.5259,
+     "rebals": 4,
+     "actions": 10,
+     "costs": 0.176,
+     "inrange": 99.8654,
+     "active": 99.9976,
+     "in_market_days": 146.9965,
+     "fee_apr": 26.02,
+     "excess_ci": [
+      -5.727,
+      8.975
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      3.055,
+      2.258,
+      -3.054
+     ],
+     "thirds_in_market": [
+      49.0,
+      49.0,
+      49.0
+     ],
+     "thirds_hedged_apr": [
+      8.76,
+      3.63,
+      -10.58
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -27.306,
+      "total": -2.814,
+      "high": 24.278
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 13.429,
+     "excess_ci": [
+      7.17,
+      20.17
+     ],
+     "hedged_apr": 13.86,
+     "in_market_days": 76.4,
+     "thirds_excess": [
+      6.54,
+      6.92,
+      0.09
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 8.956,
+     "excess_ci": [
+      2.39,
+      14.78
+     ],
+     "hedged_apr": 12.0,
+     "in_market_days": 65.8,
+     "thirds_excess": [
+      5.99,
+      2.61,
+      -0.37
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 19.145,
+     "excess_ci": [
+      9.42,
+      29.51
+     ],
+     "hedged_apr": 10.38,
+     "in_market_days": 50.9,
+     "thirds_excess": [
+      4.92,
+      4.89,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 7.274,
+     "excess_ci": [
+      2.27,
+      12.14
+     ],
+     "hedged_apr": 8.52,
+     "in_market_days": 76.4,
+     "thirds_excess": [
+      3.36,
+      4.62,
+      -0.01
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 5.832,
+     "excess_ci": [
+      1.1,
+      10.1
+     ],
+     "hedged_apr": 7.33,
+     "in_market_days": 65.8,
+     "thirds_excess": [
+      3.35,
+      2.71,
+      -0.3
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 10.467,
+     "excess_ci": [
+      3.85,
+      17.38
+     ],
+     "hedged_apr": 5.96,
+     "in_market_days": 50.9,
+     "thirds_excess": [
+      2.54,
+      2.44,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 2.86,
+     "excess_ci": [
+      -0.34,
+      5.67
+     ],
+     "hedged_apr": 4.08,
+     "in_market_days": 76.4,
+     "thirds_excess": [
+      1.72,
+      2.27,
+      -0.09
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 2.882,
+     "excess_ci": [
+      -0.22,
+      6.05
+     ],
+     "hedged_apr": 3.35,
+     "in_market_days": 65.8,
+     "thirds_excess": [
+      1.66,
+      1.5,
+      -0.24
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 5.571,
+     "excess_ci": [
+      2.0,
+      9.37
+     ],
+     "hedged_apr": 2.27,
+     "in_market_days": 50.9,
+     "thirds_excess": [
+      1.16,
+      1.4,
+      0.0
+     ]
+    }
+   ],
+   "why": "screen: hourly fees/LVR 3.28"
+  },
+  "cbBTC-USDC": {
+   "summary": "cbBTC-USDC: cbBTC/USDC fee 0.04% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 59723 -> 49367.9, liquidity defillama-tvl",
+   "pair": "cbBTC/USDC",
+   "fee_pct": 0.04,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 50.0,
+   "tvl_now_usd": 3276835,
+   "tvl_tune_min_usd": 3598633,
+   "tvl_tune_max_usd": 6332506,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 1.0,
+   "fees_over_lvr_15m": 0.6157616566057899,
+   "days_fees_ahead_15m": 94,
+   "days": 147,
+   "ann_vol_pct_15m": 53.171181888197815,
+   "fullrange_fee_apr_15m": 2.176082131225831,
+   "lvr_apr_15m": 3.533968229234769,
+   "fees_over_lvr_native": 0.6157616566057899,
+   "days_fees_ahead_native": 94,
+   "ann_vol_pct_native": 53.171181888197815,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.6175,
+     "hodl": -0.6175,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 9.393,
+     "ret": 8.7756,
+     "hodl": -0.6175,
+     "hedged_apr": -25.4246,
+     "mdd_ex": -19.4734,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 26.7503,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 23.5452,
+     "excess_ci": [
+      -21.035,
+      37.97
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 4.2302,
+     "ret": 3.6127,
+     "hodl": -0.6175,
+     "hedged_apr": -14.0592,
+     "mdd_ex": -16.193,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 43.4878,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 10.583,
+     "excess_ci": [
+      -20.23,
+      28.398
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -29.0106,
+     "ret": -29.628,
+     "hodl": -0.6175,
+     "hedged_apr": -131.5582,
+     "mdd_ex": -34.1633,
+     "rebals": 388,
+     "actions": 1162,
+     "costs": 20.8085,
+     "inrange": 97.2506,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 387.8701,
+     "excess_ci": [
+      -68.041,
+      4.454
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 3.4239,
+     "ret": 2.8064,
+     "hodl": -0.6175,
+     "hedged_apr": -53.7418,
+     "mdd_ex": -16.2012,
+     "rebals": 79,
+     "actions": 235,
+     "costs": 4.6197,
+     "inrange": 95.7129,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 229.2139,
+     "excess_ci": [
+      -20.897,
+      26.051
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 11.4677,
+     "ret": 10.8503,
+     "hodl": -0.6175,
+     "hedged_apr": -47.6619,
+     "mdd_ex": -10.9464,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.769,
+     "inrange": 99.3197,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 101.2394,
+     "excess_ci": [
+      -9.296,
+      28.538
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 6.2375,
+     "ret": 5.62,
+     "hodl": -0.6175,
+     "hedged_apr": -47.4747,
+     "mdd_ex": -11.7503,
+     "rebals": 10,
+     "actions": 28,
+     "costs": 0.5277,
+     "inrange": 91.0077,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 85.5988,
+     "excess_ci": [
+      -14.913,
+      23.56
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.7756,
+     "ret": -1.3931,
+     "hodl": -0.6175,
+     "hedged_apr": -30.3394,
+     "mdd_ex": -10.1198,
+     "rebals": 6,
+     "actions": 16,
+     "costs": 0.2874,
+     "inrange": 99.7236,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 38.8187,
+     "excess_ci": [
+      -18.446,
+      14.17
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 4.9028,
+     "ret": 4.2854,
+     "hodl": -0.6175,
+     "hedged_apr": -1.6871,
+     "mdd_ex": -6.805,
+     "rebals": 41,
+     "actions": 122,
+     "costs": 1.6723,
+     "inrange": 52.9408,
+     "active": 53.0683,
+     "in_market_days": 78.0104,
+     "fee_apr": 53.1056,
+     "excess_ci": [
+      -10.747,
+      19.228
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 13.8297,
+     "ret": 13.2122,
+     "hodl": -0.6175,
+     "hedged_apr": -11.9007,
+     "mdd_ex": -10.4744,
+     "rebals": 33,
+     "actions": 98,
+     "costs": 1.4583,
+     "inrange": 73.7032,
+     "active": 73.9087,
+     "in_market_days": 108.6458,
+     "fee_apr": 73.4743,
+     "excess_ci": [
+      -8.31,
+      31.986
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "cbBTC-USDC",
+    "start": 1783038600,
+    "end": 1795738500,
+    "days": 147.0,
+    "excess": 4.9028,
+    "ret": 4.2854,
+    "hodl": -0.6175,
+    "hedged_apr": -1.6871,
+    "mdd_ex": -6.805,
+    "rebals": 41,
+    "actions": 122,
+    "costs": 1.6723,
+    "inrange": 52.9408,
+    "active": 53.0683,
+    "in_market_days": 78.0104,
+    "fee_apr": 53.1056,
+    "excess_ci": [
+     -10.747,
+     19.228
+    ],
+    "thirds_excess": [
+     0.844,
+     5.721,
+     -1.454
+    ],
+    "thirds_in_market": [
+     27.88,
+     31.8,
+     17.81
+    ]
+   },
+   "variants": [
+    {
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 4.9028,
+     "ret": 4.2854,
+     "hodl": -0.6175,
+     "hedged_apr": -1.6871,
+     "mdd_ex": -6.805,
+     "rebals": 41,
+     "actions": 122,
+     "costs": 1.6723,
+     "inrange": 52.9408,
+     "active": 53.0683,
+     "in_market_days": 78.0104,
+     "fee_apr": 53.1056,
+     "excess_ci": [
+      -10.747,
+      19.228
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.844,
+      5.721,
+      -1.454
+     ],
+     "thirds_in_market": [
+      27.88,
+      31.8,
+      17.81
+     ],
+     "thirds_hedged_apr": [
+      -1.67,
+      -5.66,
+      1.82
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -23.418,
+      "total": 0.204,
+      "high": 24.024
+     }
+    },
+    {
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 13.8297,
+     "ret": 13.2122,
+     "hodl": -0.6175,
+     "hedged_apr": -11.9007,
+     "mdd_ex": -10.4744,
+     "rebals": 33,
+     "actions": 98,
+     "costs": 1.4583,
+     "inrange": 73.7032,
+     "active": 73.9087,
+     "in_market_days": 108.6458,
+     "fee_apr": 73.4743,
+     "excess_ci": [
+      -8.31,
+      31.986
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      1.295,
+      9.233,
+      3.066
+     ],
+     "thirds_in_market": [
+      39.57,
+      38.58,
+      30.48
+     ],
+     "thirds_hedged_apr": [
+      -14.09,
+      -11.25,
+      -8.0
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -15.211,
+      "total": 9.181,
+      "high": 31.172
+     }
+    },
+    {
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 3.7427,
+     "ret": 3.1252,
+     "hodl": -0.6175,
+     "hedged_apr": -2.154,
+     "mdd_ex": -3.2974,
+     "rebals": 39,
+     "actions": 116,
+     "costs": 1.3739,
+     "inrange": 53.0683,
+     "active": 53.0683,
+     "in_market_days": 78.0104,
+     "fee_apr": 27.2705,
+     "excess_ci": [
+      -4.61,
+      11.256
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.27,
+      3.239,
+      -1.032
+     ],
+     "thirds_in_market": [
+      27.88,
+      31.8,
+      17.81
+     ],
+     "thirds_hedged_apr": [
+      -2.31,
+      -4.26,
+      -0.07
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -22.392,
+      "total": -0.981,
+      "high": 21.359
+     }
+    },
+    {
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 11.4677,
+     "ret": 10.8503,
+     "hodl": -0.6175,
+     "hedged_apr": -47.6619,
+     "mdd_ex": -10.9464,
+     "rebals": 14,
+     "actions": 40,
+     "costs": 0.769,
+     "inrange": 99.3197,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 101.2394,
+     "excess_ci": [
+      -9.296,
+      28.538
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      3.167,
+      8.394,
+      -0.642
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -71.32,
+      -16.77,
+      -31.8
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -19.805,
+      "total": 6.503,
+      "high": 31.176
+     }
+    },
+    {
+     "pool": "cbBTC-USDC",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -5.4018,
+     "ret": -6.0193,
+     "hodl": -0.6175,
+     "hedged_apr": -29.3435,
+     "mdd_ex": -11.2384,
+     "rebals": 9,
+     "actions": 25,
+     "costs": 0.4564,
+     "inrange": 99.6599,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 49.6932,
+     "excess_ci": [
+      -24.294,
+      9.58
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.701,
+      4.102,
+      -2.185
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -55.75,
+      -12.14,
+      -20.49
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -34.504,
+      "total": -10.215,
+      "high": 12.685
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 7.063,
+     "excess_ci": [
+      -16.49,
+      27.43
+     ],
+     "hedged_apr": -5.14,
+     "in_market_days": 99.0,
+     "thirds_excess": [
+      -1.02,
+      4.91,
+      3.34
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -2.498,
+     "excess_ci": [
+      -25.4,
+      17.17
+     ],
+     "hedged_apr": 1.22,
+     "in_market_days": 78.0,
+     "thirds_excess": [
+      -1.66,
+      1.67,
+      -2.23
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -3.124,
+     "excess_ci": [
+      -20.25,
+      12.4
+     ],
+     "hedged_apr": -2.21,
+     "in_market_days": 48.8,
+     "thirds_excess": [
+      0.45,
+      3.98,
+      -6.74
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 12.509,
+     "excess_ci": [
+      -6.74,
+      28.18
+     ],
+     "hedged_apr": -4.88,
+     "in_market_days": 99.0,
+     "thirds_excess": [
+      -0.01,
+      8.1,
+      3.8
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 4.903,
+     "excess_ci": [
+      -10.75,
+      19.23
+     ],
+     "hedged_apr": -1.69,
+     "in_market_days": 78.0,
+     "thirds_excess": [
+      0.84,
+      5.72,
+      -1.45
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -1.789,
+     "excess_ci": [
+      -13.52,
+      8.99
+     ],
+     "hedged_apr": -2.82,
+     "in_market_days": 48.8,
+     "thirds_excess": [
+      2.0,
+      1.59,
+      -5.1
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 5.989,
+     "excess_ci": [
+      -4.43,
+      15.04
+     ],
+     "hedged_apr": -3.42,
+     "in_market_days": 99.0,
+     "thirds_excess": [
+      -0.3,
+      3.74,
+      1.57
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 3.743,
+     "excess_ci": [
+      -4.61,
+      11.26
+     ],
+     "hedged_apr": -2.15,
+     "in_market_days": 78.0,
+     "thirds_excess": [
+      0.27,
+      3.24,
+      -1.03
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.412,
+     "excess_ci": [
+      -6.0,
+      6.3
+     ],
+     "hedged_apr": -2.7,
+     "in_market_days": 48.8,
+     "thirds_excess": [
+      0.72,
+      1.03,
+      -2.65
+     ]
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-ORCA": {
+   "summary": "SOL-ORCA: SOL/ORCA fee 0.16% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 61.6356 -> 56.4512, liquidity defillama-tvl",
+   "pair": "SOL/ORCA",
+   "fee_pct": 0.16,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 47.33835876316234,
+   "tvl_now_usd": 481113,
+   "tvl_tune_min_usd": 431866,
+   "tvl_tune_max_usd": 1651201,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 1.5,
+   "fees_over_lvr_15m": 0.4304652509743392,
+   "days_fees_ahead_15m": 22,
+   "days": 147,
+   "ann_vol_pct_15m": 92.23638065503025,
+   "fullrange_fee_apr_15m": 4.577755762392321,
+   "lvr_apr_15m": 10.634437395424538,
+   "fees_over_lvr_native": 0.4304652509743392,
+   "days_fees_ahead_native": 22,
+   "ann_vol_pct_native": 92.23638065503025,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -5.3167,
+     "hodl": -5.3167,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 16.3219,
+     "ret": 11.0052,
+     "hodl": -5.3167,
+     "hedged_apr": -43.0387,
+     "mdd_ex": -21.0779,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 36.43,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 51.0133,
+     "excess_ci": [
+      -32.675,
+      60.842
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 14.9501,
+     "ret": 9.6334,
+     "hodl": -5.3167,
+     "hedged_apr": -37.8962,
+     "mdd_ex": -18.5058,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 85.6222,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 41.4031,
+     "excess_ci": [
+      -27.898,
+      51.086
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -103.555,
+     "ret": -108.8717,
+     "hodl": -5.3167,
+     "hedged_apr": -397.1363,
+     "mdd_ex": -111.7508,
+     "rebals": 1132,
+     "actions": 3394,
+     "costs": 65.0442,
+     "inrange": 91.9785,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 261.1957,
+     "excess_ci": [
+      -159.251,
+      -55.576
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -59.5387,
+     "ret": -64.8554,
+     "hodl": -5.3167,
+     "hedged_apr": -331.5623,
+     "mdd_ex": -78.1031,
+     "rebals": 187,
+     "actions": 559,
+     "costs": 17.3675,
+     "inrange": 89.8455,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 291.1443,
+     "excess_ci": [
+      -115.84,
+      -16.443
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -36.9919,
+     "ret": -42.3086,
+     "hodl": -5.3167,
+     "hedged_apr": -159.3992,
+     "mdd_ex": -44.5512,
+     "rebals": 54,
+     "actions": 160,
+     "costs": 5.1829,
+     "inrange": 97.038,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 142.5986,
+     "excess_ci": [
+      -78.142,
+      -6.825
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -23.3314,
+     "ret": -28.6481,
+     "hodl": -5.3167,
+     "hedged_apr": -107.2357,
+     "mdd_ex": -38.8566,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 1.7847,
+     "inrange": 83.0499,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 117.4434,
+     "excess_ci": [
+      -71.803,
+      10.573
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -17.6919,
+     "ret": -23.0086,
+     "hodl": -5.3167,
+     "hedged_apr": -84.4468,
+     "mdd_ex": -29.9907,
+     "rebals": 15,
+     "actions": 43,
+     "costs": 1.4282,
+     "inrange": 99.1497,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 74.5955,
+     "excess_ci": [
+      -51.169,
+      8.558
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 8.6296,
+     "ret": 3.3129,
+     "hodl": -5.3167,
+     "hedged_apr": -4.8235,
+     "mdd_ex": -10.8768,
+     "rebals": 17,
+     "actions": 51,
+     "costs": 0.887,
+     "inrange": 6.002,
+     "active": 6.0445,
+     "in_market_days": 8.8854,
+     "fee_apr": 14.7014,
+     "excess_ci": [
+      -10.606,
+      28.756
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -1.6754,
+     "ret": -6.9921,
+     "hodl": -5.3167,
+     "hedged_apr": -11.9054,
+     "mdd_ex": -23.2267,
+     "rebals": 24,
+     "actions": 72,
+     "costs": 1.6207,
+     "inrange": 24.4048,
+     "active": 24.674,
+     "in_market_days": 36.2708,
+     "fee_apr": 39.4418,
+     "excess_ci": [
+      -42.145,
+      27.898
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-ORCA",
+    "start": 1783038600,
+    "end": 1795738500,
+    "days": 147.0,
+    "excess": 8.6296,
+    "ret": 3.3129,
+    "hodl": -5.3167,
+    "hedged_apr": -4.8235,
+    "mdd_ex": -10.8768,
+    "rebals": 17,
+    "actions": 51,
+    "costs": 0.887,
+    "inrange": 6.002,
+    "active": 6.0445,
+    "in_market_days": 8.8854,
+    "fee_apr": 14.7014,
+    "excess_ci": [
+     -10.606,
+     28.756
+    ],
+    "thirds_excess": [
+     2.525,
+     8.873,
+     -0.26
+    ],
+    "thirds_in_market": [
+     4.5,
+     3.68,
+     0.71
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 8.6296,
+     "ret": 3.3129,
+     "hodl": -5.3167,
+     "hedged_apr": -4.8235,
+     "mdd_ex": -10.8768,
+     "rebals": 17,
+     "actions": 51,
+     "costs": 0.887,
+     "inrange": 6.002,
+     "active": 6.0445,
+     "in_market_days": 8.8854,
+     "fee_apr": 14.7014,
+     "excess_ci": [
+      -10.606,
+      28.756
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      2.525,
+      8.873,
+      -0.26
+     ],
+     "thirds_in_market": [
+      4.5,
+      3.68,
+      0.71
+     ],
+     "thirds_hedged_apr": [
+      -9.97,
+      -2.73,
+      -1.49
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -23.738,
+      "total": 4.704,
+      "high": 35.643
+     }
+    },
+    {
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -1.6754,
+     "ret": -6.9921,
+     "hodl": -5.3167,
+     "hedged_apr": -11.9054,
+     "mdd_ex": -23.2267,
+     "rebals": 24,
+     "actions": 72,
+     "costs": 1.6207,
+     "inrange": 24.4048,
+     "active": 24.674,
+     "in_market_days": 36.2708,
+     "fee_apr": 39.4418,
+     "excess_ci": [
+      -42.145,
+      27.898
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      3.45,
+      -14.2,
+      0.899
+     ],
+     "thirds_in_market": [
+      20.84,
+      11.82,
+      3.6
+     ],
+     "thirds_hedged_apr": [
+      -15.45,
+      -15.09,
+      -4.03
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -52.798,
+      "total": -6.827,
+      "high": 31.215
+     }
+    },
+    {
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.0718,
+     "ret": -5.3885,
+     "hodl": -5.3167,
+     "hedged_apr": -2.8416,
+     "mdd_ex": -9.4745,
+     "rebals": 16,
+     "actions": 48,
+     "costs": 0.6316,
+     "inrange": 6.0445,
+     "active": 6.0445,
+     "in_market_days": 8.8854,
+     "fee_apr": 7.5788,
+     "excess_ci": [
+      -16.781,
+      14.019
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      1.127,
+      -4.953,
+      0.007
+     ],
+     "thirds_in_market": [
+      4.5,
+      3.68,
+      0.71
+     ],
+     "thirds_hedged_apr": [
+      -6.31,
+      -1.21,
+      -0.99
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -31.274,
+      "total": -4.444,
+      "high": 22.966
+     }
+    },
+    {
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -36.9919,
+     "ret": -42.3086,
+     "hodl": -5.3167,
+     "hedged_apr": -159.3992,
+     "mdd_ex": -44.5512,
+     "rebals": 54,
+     "actions": 160,
+     "costs": 5.1829,
+     "inrange": 97.038,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 142.5986,
+     "excess_ci": [
+      -78.142,
+      -6.825
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      4.357,
+      -21.035,
+      -17.735
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -86.12,
+      -272.61,
+      -189.74
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -87.027,
+      "total": -42.253,
+      "high": -3.007
+     }
+    },
+    {
+     "pool": "SOL-ORCA",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -11.9224,
+     "ret": -17.2391,
+     "hodl": -5.3167,
+     "hedged_apr": -101.182,
+     "mdd_ex": -21.8745,
+     "rebals": 15,
+     "actions": 43,
+     "costs": 1.4738,
+     "inrange": 99.1993,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 88.135,
+     "excess_ci": [
+      -43.362,
+      10.699
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      4.255,
+      -23.657,
+      -3.021
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -45.72,
+      -154.04,
+      -96.88
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -54.949,
+      "total": -17.147,
+      "high": 16.105
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 6.922,
+     "excess_ci": [
+      -10.63,
+      26.42
+     ],
+     "hedged_apr": -10.0,
+     "in_market_days": 19.2,
+     "thirds_excess": [
+      -0.13,
+      5.52,
+      -0.05
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 10.508,
+     "excess_ci": [
+      -1.75,
+      24.81
+     ],
+     "hedged_apr": -6.82,
+     "in_market_days": 8.9,
+     "thirds_excess": [
+      4.27,
+      5.9,
+      -0.52
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -0.002,
+     "excess_ci": [
+      -16.82,
+      13.97
+     ],
+     "hedged_apr": -1.84,
+     "in_market_days": 3.4,
+     "thirds_excess": [
+      2.7,
+      -6.16,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 6.876,
+     "excess_ci": [
+      -11.74,
+      29.51
+     ],
+     "hedged_apr": -6.12,
+     "in_market_days": 19.2,
+     "thirds_excess": [
+      2.27,
+      8.02,
+      0.01
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 8.63,
+     "excess_ci": [
+      -10.61,
+      28.76
+     ],
+     "hedged_apr": -4.82,
+     "in_market_days": 8.9,
+     "thirds_excess": [
+      2.52,
+      8.87,
+      -0.26
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.509,
+     "excess_ci": [
+      -8.39,
+      7.89
+     ],
+     "hedged_apr": -1.32,
+     "in_market_days": 3.4,
+     "thirds_excess": [
+      1.79,
+      -3.7,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -0.834,
+     "excess_ci": [
+      -18.68,
+      16.23
+     ],
+     "hedged_apr": -3.47,
+     "in_market_days": 19.2,
+     "thirds_excess": [
+      -0.95,
+      -5.47,
+      0.17
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -0.072,
+     "excess_ci": [
+      -16.78,
+      14.02
+     ],
+     "hedged_apr": -2.84,
+     "in_market_days": 8.9,
+     "thirds_excess": [
+      1.13,
+      -4.95,
+      0.01
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 0.719,
+     "excess_ci": [
+      -2.26,
+      3.31
+     ],
+     "hedged_apr": -0.91,
+     "in_market_days": 3.4,
+     "thirds_excess": [
+      0.93,
+      -1.86,
+      0.0
+     ]
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-JitoSOL": {
+   "summary": "SOL-JitoSOL: SOL/JitoSOL fee 0.01% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 0.777172 -> 0.758825, liquidity defillama-tvl",
+   "pair": "SOL/JitoSOL",
+   "fee_pct": 0.01,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": true,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 0.6318649581655841,
+   "tvl_now_usd": 2847790,
+   "tvl_tune_min_usd": 130797,
+   "tvl_tune_max_usd": 8322906,
+   "liq_clamped_pct_of_tune_bars": 0.7,
+   "zero_volume_bars_pct": 6.6,
+   "fees_over_lvr_15m": 0.0013964508371838446,
+   "days_fees_ahead_15m": 0,
+   "days": 147,
+   "ann_vol_pct_15m": 12.016564771078558,
+   "fullrange_fee_apr_15m": 0.00025205558631434993,
+   "lvr_apr_15m": 0.18049728612190769,
+   "fees_over_lvr_native": 0.0013964508371838446,
+   "days_fees_ahead_native": 0,
+   "ann_vol_pct_native": 12.016564771078558,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.1969,
+     "ret": -1.1518,
+     "hodl": -0.9549,
+     "hedged_apr": -7.4439,
+     "mdd_ex": -0.3269,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0101,
+     "excess_ci": [
+      -0.269,
+      -0.104
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.0617,
+     "ret": -1.0166,
+     "hodl": -0.9549,
+     "hedged_apr": -2.059,
+     "mdd_ex": -0.0977,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0028,
+     "excess_ci": [
+      -0.079,
+      -0.03
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -3.9141,
+     "ret": -4.869,
+     "hodl": -0.9549,
+     "hedged_apr": -35.83,
+     "mdd_ex": -4.0825,
+     "rebals": 12,
+     "actions": 34,
+     "costs": 0.4471,
+     "inrange": 99.915,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0475,
+     "excess_ci": [
+      -8.293,
+      -0.905
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.4673,
+     "ret": -1.4222,
+     "hodl": -0.9549,
+     "hedged_apr": -16.3459,
+     "mdd_ex": -0.7517,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.915,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0246,
+     "excess_ci": [
+      -0.653,
+      -0.251
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.1969,
+     "ret": -1.1518,
+     "hodl": -0.9549,
+     "hedged_apr": -7.4439,
+     "mdd_ex": -0.3269,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0101,
+     "excess_ci": [
+      -0.269,
+      -0.104
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.1969,
+     "ret": -1.1518,
+     "hodl": -0.9549,
+     "hedged_apr": -7.4439,
+     "mdd_ex": -0.3269,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0101,
+     "excess_ci": [
+      -0.269,
+      -0.104
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.5502,
+     "ret": -1.5051,
+     "hodl": -0.9549,
+     "hedged_apr": -35.0763,
+     "mdd_ex": -0.8872,
+     "rebals": 4,
+     "actions": 10,
+     "costs": 0.1297,
+     "inrange": 99.263,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0985,
+     "excess_ci": [
+      -0.763,
+      -0.351
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-JitoSOL",
+    "start": 1783038600,
+    "end": 1795738500,
+    "days": 147.0,
+    "excess": 0.0,
+    "ret": -0.9549,
+    "hodl": -0.9549,
+    "hedged_apr": -0.0,
+    "mdd_ex": 0.0,
+    "rebals": 0,
+    "actions": 0,
+    "costs": 0.0,
+    "inrange": 0.0,
+    "active": 0.0,
+    "in_market_days": 0.0,
+    "fee_apr": 0.0,
+    "excess_ci": [
+     0.0,
+     0.0
+    ],
+    "thirds_excess": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "thirds_in_market": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      -0.0,
+      -0.0,
+      -0.0
+     ],
+     "vs_all_B_pct": -0.9548943717539449,
+     "vs_all_A_pct": 0.9734858958117876,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      -0.0,
+      -0.0,
+      -0.0
+     ],
+     "vs_all_B_pct": -0.9548943717539449,
+     "vs_all_A_pct": 0.9734858958117876,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.9549,
+     "hodl": -0.9549,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_in_market": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "thirds_hedged_apr": [
+      -0.0,
+      -0.0,
+      -0.0
+     ],
+     "vs_all_B_pct": -0.9548943717539449,
+     "vs_all_A_pct": 0.9734858958117876,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.1969,
+     "ret": -1.1518,
+     "hodl": -0.9549,
+     "hedged_apr": -7.4439,
+     "mdd_ex": -0.3269,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0101,
+     "excess_ci": [
+      -0.269,
+      -0.104
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.03,
+      -0.032,
+      -0.03
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -13.0,
+      -2.68,
+      -6.7
+     ],
+     "vs_all_B_pct": -1.1518311841234197,
+     "vs_all_A_pct": 0.7727147792581546,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.1068,
+     "ret": -1.0617,
+     "hodl": -0.9549,
+     "hedged_apr": -3.8549,
+     "mdd_ex": -0.1741,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 99.9929,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0052,
+     "excess_ci": [
+      -0.143,
+      -0.055
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.02,
+      -0.021,
+      -0.021
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -6.73,
+      -1.39,
+      -3.47
+     ],
+     "vs_all_B_pct": -1.0617017237725568,
+     "vs_all_A_pct": 0.8645990347779797,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -1.0178,
+     "ret": -1.9727,
+     "hodl": -0.9549,
+     "hedged_apr": -63.2187,
+     "mdd_ex": -1.3289,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 0.6883,
+     "inrange": 97.3427,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.4449,
+     "excess_ci": [
+      -1.398,
+      -0.657
+     ],
+     "strategy": "ungated \u00b10.1% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.001,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.369,
+      -0.378,
+      -0.432
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -120.31,
+      -41.44,
+      -47.02
+     ],
+     "vs_all_B_pct": -1.9726736920964827,
+     "vs_all_A_pct": -0.06410930079880917,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -1.6406,
+     "ret": -2.5955,
+     "hodl": -0.9549,
+     "hedged_apr": -48.6538,
+     "mdd_ex": -1.9581,
+     "rebals": 9,
+     "actions": 25,
+     "costs": 0.3286,
+     "inrange": 98.7174,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.1884,
+     "excess_ci": [
+      -3.86,
+      -0.434
+     ],
+     "strategy": "ungated \u00b10.25% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.0025,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -1.183,
+      -0.23,
+      -0.206
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -94.33,
+      -25.6,
+      -28.62
+     ],
+     "vs_all_B_pct": -2.595478387744665,
+     "vs_all_A_pct": -0.6990398281881638,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.5572,
+     "ret": -1.5121,
+     "hodl": -0.9549,
+     "hedged_apr": -36.6513,
+     "mdd_ex": -0.8968,
+     "rebals": 4,
+     "actions": 10,
+     "costs": 0.1298,
+     "inrange": 99.1142,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0966,
+     "excess_ci": [
+      -0.783,
+      -0.341
+     ],
+     "strategy": "ungated \u00b10.5% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.005,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.175,
+      -0.181,
+      -0.167
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -68.84,
+      -17.53,
+      -27.53
+     ],
+     "vs_all_B_pct": -1.512124683315197,
+     "vs_all_A_pct": 0.40540646727005303,
+     "B_over_A_apr_pct": 4.787858377862589
+    },
+    {
+     "pool": "SOL-JitoSOL",
+     "start": 1783038600,
+     "end": 1795738500,
+     "days": 147.0,
+     "excess": -0.4973,
+     "ret": -1.4522,
+     "hodl": -0.9549,
+     "hedged_apr": -30.4593,
+     "mdd_ex": -0.7832,
+     "rebals": 2,
+     "actions": 4,
+     "costs": 0.0499,
+     "inrange": 98.3348,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 0.0487,
+     "excess_ci": [
+      -0.698,
+      -0.276
+     ],
+     "strategy": "ungated \u00b11% 24h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.01,
+      "wait_h": 24.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -0.108,
+      -0.117,
+      -0.109
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -58.06,
+      -12.24,
+      -29.64
+     ],
+     "vs_all_B_pct": -1.4522204164394537,
+     "vs_all_A_pct": 0.4664770533238549,
+     "B_over_A_apr_pct": 4.787858377862589
+    }
+   ],
+   "why": "core"
+  },
+  "SOL-PUMP": {
+   "summary": "SOL-PUMP: SOL/PUMP fee 0.16% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 50397.9 -> 19228.4, liquidity defillama-tvl",
+   "pair": "SOL/PUMP",
+   "fee_pct": 0.16,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 16006.755560679674,
+   "tvl_now_usd": 3570858,
+   "tvl_tune_min_usd": 534410,
+   "tvl_tune_max_usd": 2867258,
+   "liq_clamped_pct_of_tune_bars": 20.1,
+   "zero_volume_bars_pct": 0.3,
+   "fees_over_lvr_15m": 0.8216452092635845,
+   "days_fees_ahead_15m": 78,
+   "days": 147,
+   "ann_vol_pct_15m": 129.44620238859218,
+   "fullrange_fee_apr_15m": 17.209686860345386,
+   "lvr_apr_15m": 20.945399141035463,
+   "fees_over_lvr_native": 0.8216452092635845,
+   "days_fees_ahead_native": 78,
+   "ann_vol_pct_native": 129.44620238859218,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -24.2638,
+     "hodl": -24.2638,
+     "hedged_apr": -0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -9.5412,
+     "ret": -33.805,
+     "hodl": -24.2638,
+     "hedged_apr": 1.4807,
+     "mdd_ex": -32.8012,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 6.3705,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 35.003,
+     "excess_ci": [
+      -45.7,
+      25.213
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -13.5029,
+     "ret": -37.7667,
+     "hodl": -24.2638,
+     "hedged_apr": 3.3673,
+     "mdd_ex": -29.678,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 11.1465,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 20.6449,
+     "excess_ci": [
+      -50.454,
+      19.917
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -182.2747,
+     "ret": -206.5385,
+     "hodl": -24.2638,
+     "hedged_apr": -443.9563,
+     "mdd_ex": -195.2545,
+     "rebals": 2289,
+     "actions": 6865,
+     "costs": 143.5326,
+     "inrange": 83.7798,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 381.1055,
+     "excess_ci": [
+      -250.103,
+      -123.207
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 32.6833,
+     "ret": 8.4194,
+     "hodl": -24.2638,
+     "hedged_apr": -250.6775,
+     "mdd_ex": -52.1664,
+     "rebals": 345,
+     "actions": 1033,
+     "costs": 37.6168,
+     "inrange": 81.7815,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 1190.6253,
+     "excess_ci": [
+      -37.676,
+      94.341
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 29.8636,
+     "ret": 5.5997,
+     "hodl": -24.2638,
+     "hedged_apr": -102.1163,
+     "mdd_ex": -22.005,
+     "rebals": 104,
+     "actions": 310,
+     "costs": 10.3667,
+     "inrange": 94.3452,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 532.9245,
+     "excess_ci": [
+      -8.858,
+      67.308
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 9.209,
+     "ret": -15.0548,
+     "hodl": -24.2638,
+     "hedged_apr": -39.1647,
+     "mdd_ex": -21.7479,
+     "rebals": 32,
+     "actions": 94,
+     "costs": 2.7089,
+     "inrange": 63.8605,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 280.9795,
+     "excess_ci": [
+      -30.018,
+      42.495
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 16.8194,
+     "ret": -7.4444,
+     "hodl": -24.2638,
+     "hedged_apr": -27.8414,
+     "mdd_ex": -15.93,
+     "rebals": 15,
+     "actions": 43,
+     "costs": 1.3293,
+     "inrange": 99.2418,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 175.548,
+     "excess_ci": [
+      -13.32,
+      42.087
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 41.2107,
+     "ret": 16.9469,
+     "hodl": -24.2638,
+     "hedged_apr": 32.8882,
+     "mdd_ex": -21.8498,
+     "rebals": 47,
+     "actions": 141,
+     "costs": 4.5693,
+     "inrange": 37.9535,
+     "active": 39.8597,
+     "in_market_days": 58.5938,
+     "fee_apr": 222.6056,
+     "excess_ci": [
+      -2.249,
+      85.415
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 19.6652,
+     "ret": -4.5986,
+     "hodl": -24.2638,
+     "hedged_apr": -8.2614,
+     "mdd_ex": -21.6337,
+     "rebals": 89,
+     "actions": 266,
+     "costs": 7.8665,
+     "inrange": 65.54,
+     "active": 69.2602,
+     "in_market_days": 101.8125,
+     "fee_apr": 398.8888,
+     "excess_ci": [
+      -15.756,
+      50.532
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-PUMP",
+    "start": 1783039500,
+    "end": 1795739400,
+    "days": 147.0,
+    "excess": 41.2107,
+    "ret": 16.9469,
+    "hodl": -24.2638,
+    "hedged_apr": 32.8882,
+    "mdd_ex": -21.8498,
+    "rebals": 47,
+    "actions": 141,
+    "costs": 4.5693,
+    "inrange": 37.9535,
+    "active": 39.8597,
+    "in_market_days": 58.5938,
+    "fee_apr": 222.6056,
+    "excess_ci": [
+     -2.249,
+     85.415
+    ],
+    "thirds_excess": [
+     9.499,
+     15.178,
+     23.062
+    ],
+    "thirds_in_market": [
+     19.84,
+     1.93,
+     36.68
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 41.2107,
+     "ret": 16.9469,
+     "hodl": -24.2638,
+     "hedged_apr": 32.8882,
+     "mdd_ex": -21.8498,
+     "rebals": 47,
+     "actions": 141,
+     "costs": 4.5693,
+     "inrange": 37.9535,
+     "active": 39.8597,
+     "in_market_days": 58.5938,
+     "fee_apr": 222.6056,
+     "excess_ci": [
+      -2.249,
+      85.415
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      9.499,
+      15.178,
+      23.062
+     ],
+     "thirds_in_market": [
+      19.84,
+      1.93,
+      36.68
+     ],
+     "thirds_hedged_apr": [
+      38.96,
+      -8.86,
+      83.73
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -6.143,
+      "total": 35.722,
+      "high": 80.871
+     }
+    },
+    {
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 19.6652,
+     "ret": -4.5986,
+     "hodl": -24.2638,
+     "hedged_apr": -8.2614,
+     "mdd_ex": -21.6337,
+     "rebals": 89,
+     "actions": 266,
+     "costs": 7.8665,
+     "inrange": 65.54,
+     "active": 69.2602,
+     "in_market_days": 101.8125,
+     "fee_apr": 398.8888,
+     "excess_ci": [
+      -15.756,
+      50.532
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      8.177,
+      -11.173,
+      21.23
+     ],
+     "thirds_in_market": [
+      37.97,
+      16.72,
+      46.17
+     ],
+     "thirds_hedged_apr": [
+      5.78,
+      -101.7,
+      80.82
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -24.559,
+      "total": 14.746,
+      "high": 51.442
+     }
+    },
+    {
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 49.8972,
+     "ret": 25.6333,
+     "hodl": -24.2638,
+     "hedged_apr": 20.1344,
+     "mdd_ex": -14.9977,
+     "rebals": 25,
+     "actions": 75,
+     "costs": 2.0412,
+     "inrange": 39.5408,
+     "active": 39.8597,
+     "in_market_days": 58.5938,
+     "fee_apr": 130.6761,
+     "excess_ci": [
+      14.762,
+      86.419
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      12.759,
+      13.49,
+      13.383
+     ],
+     "thirds_in_market": [
+      19.84,
+      1.93,
+      36.68
+     ],
+     "thirds_hedged_apr": [
+      20.99,
+      -5.5,
+      46.89
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": 4.506,
+      "total": 43.929,
+      "high": 87.879
+     }
+    },
+    {
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 29.8636,
+     "ret": 5.5997,
+     "hodl": -24.2638,
+     "hedged_apr": -102.1163,
+     "mdd_ex": -22.005,
+     "rebals": 104,
+     "actions": 310,
+     "costs": 10.3667,
+     "inrange": 94.3452,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 532.9245,
+     "excess_ci": [
+      -8.858,
+      67.308
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      8.301,
+      -4.417,
+      22.295
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -113.49,
+      -316.87,
+      80.91
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -14.705,
+      "total": 23.902,
+      "high": 65.321
+     }
+    },
+    {
+     "pool": "SOL-PUMP",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 22.925,
+     "ret": -1.3388,
+     "hodl": -24.2638,
+     "hedged_apr": -59.6941,
+     "mdd_ex": -19.4607,
+     "rebals": 35,
+     "actions": 103,
+     "costs": 3.2489,
+     "inrange": 98.1434,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 284.6408,
+     "excess_ci": [
+      -12.253,
+      53.892
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      2.931,
+      -3.948,
+      12.278
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -98.38,
+      -152.46,
+      54.68
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -21.932,
+      "total": 17.532,
+      "high": 54.228
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 9.901,
+     "excess_ci": [
+      -30.88,
+      48.83
+     ],
+     "hedged_apr": 15.42,
+     "in_market_days": 80.8,
+     "thirds_excess": [
+      -0.35,
+      -1.72,
+      26.49
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 47.722,
+     "excess_ci": [
+      5.2,
+      92.88
+     ],
+     "hedged_apr": 43.14,
+     "in_market_days": 58.6,
+     "thirds_excess": [
+      26.7,
+      4.52,
+      9.59
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 17.033,
+     "excess_ci": [
+      -11.63,
+      47.03
+     ],
+     "hedged_apr": 33.79,
+     "in_market_days": 33.9,
+     "thirds_excess": [
+      0.79,
+      0.85,
+      17.06
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 22.233,
+     "excess_ci": [
+      -15.98,
+      58.08
+     ],
+     "hedged_apr": 10.75,
+     "in_market_days": 80.8,
+     "thirds_excess": [
+      -3.58,
+      6.27,
+      26.45
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 41.211,
+     "excess_ci": [
+      -2.25,
+      85.41
+     ],
+     "hedged_apr": 32.89,
+     "in_market_days": 58.6,
+     "thirds_excess": [
+      9.5,
+      15.18,
+      23.06
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -7.617,
+     "excess_ci": [
+      -49.65,
+      28.71
+     ],
+     "hedged_apr": 17.66,
+     "in_market_days": 33.9,
+     "thirds_excess": [
+      -12.45,
+      0.79,
+      18.09
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 17.554,
+     "excess_ci": [
+      -17.26,
+      48.68
+     ],
+     "hedged_apr": 10.23,
+     "in_market_days": 80.8,
+     "thirds_excess": [
+      1.4,
+      3.55,
+      15.55
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 49.897,
+     "excess_ci": [
+      14.76,
+      86.42
+     ],
+     "hedged_apr": 20.13,
+     "in_market_days": 58.6,
+     "thirds_excess": [
+      12.76,
+      13.49,
+      13.38
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -11.924,
+     "excess_ci": [
+      -43.22,
+      14.59
+     ],
+     "hedged_apr": 10.34,
+     "in_market_days": 33.9,
+     "thirds_excess": [
+      -14.24,
+      0.44,
+      12.08
+     ]
+    }
+   ],
+   "why": "screen: hourly fees/LVR 0.94"
+  },
+  "SOL-PENGU": {
+   "summary": "SOL-PENGU: SOL/PENGU fee 0.30% prot 13%, 17279 x 15m bars (180 d), tune 147 d, holdout 30 d, price 12129.6 -> 18317.8, liquidity defillama-tvl",
+   "pair": "SOL/PENGU",
+   "fee_pct": 0.3,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 15247.608072995063,
+   "tvl_now_usd": 1815341,
+   "tvl_tune_min_usd": 2117652,
+   "tvl_tune_max_usd": 4269370,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 13.5,
+   "fees_over_lvr_15m": 0.5335524645728069,
+   "days_fees_ahead_15m": 8,
+   "days": 146,
+   "ann_vol_pct_15m": 90.216576224927,
+   "fullrange_fee_apr_15m": 5.451102562306593,
+   "lvr_apr_15m": 10.216619590860784,
+   "fees_over_lvr_native": 0.5335524645728069,
+   "days_fees_ahead_native": 8,
+   "ann_vol_pct_native": 90.216576224927,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 0.0,
+     "ret": 13.5054,
+     "hodl": 13.5054,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 19.748,
+     "ret": 33.2534,
+     "hodl": 13.5054,
+     "hedged_apr": -67.2369,
+     "mdd_ex": -14.0565,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 43.5618,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 79.5326,
+     "excess_ci": [
+      -11.465,
+      48.755
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 13.4957,
+     "ret": 27.0011,
+     "hodl": 13.5054,
+     "hedged_apr": -47.1249,
+     "mdd_ex": -9.4953,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 91.2905,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 55.2227,
+     "excess_ci": [
+      -7.47,
+      31.39
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -140.1937,
+     "ret": -126.6883,
+     "hodl": 13.5054,
+     "hedged_apr": -400.5343,
+     "mdd_ex": -141.533,
+     "rebals": 1216,
+     "actions": 3646,
+     "costs": 79.8938,
+     "inrange": 91.3826,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 64.2054,
+     "excess_ci": [
+      -179.724,
+      -96.728
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -44.0689,
+     "ret": -30.5635,
+     "hodl": 13.5054,
+     "hedged_apr": -374.9529,
+     "mdd_ex": -45.2277,
+     "rebals": 175,
+     "actions": 523,
+     "costs": 24.3018,
+     "inrange": 89.7668,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 294.1475,
+     "excess_ci": [
+      -74.278,
+      -12.376
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -7.4134,
+     "ret": 6.092,
+     "hodl": 13.5054,
+     "hedged_apr": -187.7201,
+     "mdd_ex": -20.5195,
+     "rebals": 44,
+     "actions": 130,
+     "costs": 7.2734,
+     "inrange": 97.385,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 190.072,
+     "excess_ci": [
+      -33.378,
+      16.305
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 4.9702,
+     "ret": 18.4755,
+     "hodl": 13.5054,
+     "hedged_apr": -139.5751,
+     "mdd_ex": -17.537,
+     "rebals": 18,
+     "actions": 52,
+     "costs": 3.0852,
+     "inrange": 72.2486,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 144.9671,
+     "excess_ci": [
+      -18.059,
+      26.677
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -7.7795,
+     "ret": 5.7259,
+     "hodl": 13.5054,
+     "hedged_apr": -87.3304,
+     "mdd_ex": -20.5356,
+     "rebals": 12,
+     "actions": 34,
+     "costs": 1.8715,
+     "inrange": 99.2984,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 89.5905,
+     "excess_ci": [
+      -32.693,
+      13.471
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 0.0135,
+     "ret": 13.5189,
+     "hodl": 13.5054,
+     "hedged_apr": -3.2346,
+     "mdd_ex": -12.43,
+     "rebals": 6,
+     "actions": 18,
+     "costs": 0.5151,
+     "inrange": 1.6441,
+     "active": 1.6441,
+     "in_market_days": 2.4167,
+     "fee_apr": 4.6457,
+     "excess_ci": [
+      -17.158,
+      19.245
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -0.5792,
+     "ret": 12.9261,
+     "hodl": 13.5054,
+     "hedged_apr": -18.5965,
+     "mdd_ex": -9.4571,
+     "rebals": 17,
+     "actions": 51,
+     "costs": 2.0102,
+     "inrange": 10.1056,
+     "active": 10.3536,
+     "in_market_days": 15.2188,
+     "fee_apr": 33.9916,
+     "excess_ci": [
+      -13.263,
+      12.584
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "SOL-PENGU",
+    "start": 1783039500,
+    "end": 1795738500,
+    "days": 146.9896,
+    "excess": 0.0135,
+    "ret": 13.5189,
+    "hodl": 13.5054,
+    "hedged_apr": -3.2346,
+    "mdd_ex": -12.43,
+    "rebals": 6,
+    "actions": 18,
+    "costs": 0.5151,
+    "inrange": 1.6441,
+    "active": 1.6441,
+    "in_market_days": 2.4167,
+    "fee_apr": 4.6457,
+    "excess_ci": [
+     -17.158,
+     19.245
+    ],
+    "thirds_excess": [
+     -0.116,
+     0.837,
+     -0.776
+    ],
+    "thirds_in_market": [
+     0.27,
+     0.86,
+     1.28
+    ]
+   },
+   "variants": [
+    {
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": 0.0135,
+     "ret": 13.5189,
+     "hodl": 13.5054,
+     "hedged_apr": -3.2346,
+     "mdd_ex": -12.43,
+     "rebals": 6,
+     "actions": 18,
+     "costs": 0.5151,
+     "inrange": 1.6441,
+     "active": 1.6441,
+     "in_market_days": 2.4167,
+     "fee_apr": 4.6457,
+     "excess_ci": [
+      -17.158,
+      19.245
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -0.116,
+      0.837,
+      -0.776
+     ],
+     "thirds_in_market": [
+      0.27,
+      0.86,
+      1.28
+     ],
+     "thirds_hedged_apr": [
+      -0.98,
+      -4.15,
+      -3.8
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -31.048,
+      "total": -4.74,
+      "high": 23.412
+     }
+    },
+    {
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -0.5792,
+     "ret": 12.9261,
+     "hodl": 13.5054,
+     "hedged_apr": -18.5965,
+     "mdd_ex": -9.4571,
+     "rebals": 17,
+     "actions": 51,
+     "costs": 2.0102,
+     "inrange": 10.1056,
+     "active": 10.3536,
+     "in_market_days": 15.2188,
+     "fee_apr": 33.9916,
+     "excess_ci": [
+      -13.263,
+      12.584
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      0.743,
+      -3.064,
+      2.705
+     ],
+     "thirds_in_market": [
+      1.19,
+      4.61,
+      9.16
+     ],
+     "thirds_hedged_apr": [
+      -2.88,
+      -29.47,
+      -24.67
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -31.178,
+      "total": -5.364,
+      "high": 23.126
+     }
+    },
+    {
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -0.0453,
+     "ret": 13.46,
+     "hodl": 13.5054,
+     "hedged_apr": -1.8822,
+     "mdd_ex": -6.5647,
+     "rebals": 6,
+     "actions": 18,
+     "costs": 0.352,
+     "inrange": 1.6441,
+     "active": 1.6441,
+     "in_market_days": 2.4167,
+     "fee_apr": 2.3969,
+     "excess_ci": [
+      -9.064,
+      10.031
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -0.078,
+      0.362,
+      -0.231
+     ],
+     "thirds_in_market": [
+      0.27,
+      0.86,
+      1.28
+     ],
+     "thirds_hedged_apr": [
+      -0.62,
+      -2.38,
+      -2.28
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -26.547,
+      "total": -4.794,
+      "high": 19.969
+     }
+    },
+    {
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -7.4134,
+     "ret": 6.092,
+     "hodl": 13.5054,
+     "hedged_apr": -187.7201,
+     "mdd_ex": -20.5195,
+     "rebals": 44,
+     "actions": 130,
+     "costs": 7.2734,
+     "inrange": 97.385,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 190.072,
+     "excess_ci": [
+      -33.378,
+      16.305
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -1.827,
+      -7.135,
+      12.472
+     ],
+     "thirds_in_market": [
+      48.98,
+      48.98,
+      48.98
+     ],
+     "thirds_hedged_apr": [
+      -205.01,
+      -281.01,
+      -97.07
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -42.657,
+      "total": -12.512,
+      "high": 17.872
+     }
+    },
+    {
+     "pool": "SOL-PENGU",
+     "start": 1783039500,
+     "end": 1795738500,
+     "days": 146.9896,
+     "excess": -2.7484,
+     "ret": 10.757,
+     "hodl": 13.5054,
+     "hedged_apr": -103.0131,
+     "mdd_ex": -14.6036,
+     "rebals": 16,
+     "actions": 46,
+     "costs": 2.6452,
+     "inrange": 99.2417,
+     "active": 99.9929,
+     "in_market_days": 146.9792,
+     "fee_apr": 110.6878,
+     "excess_ci": [
+      -22.687,
+      14.942
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      2.04,
+      -4.247,
+      12.928
+     ],
+     "thirds_in_market": [
+      48.98,
+      48.98,
+      48.98
+     ],
+     "thirds_hedged_apr": [
+      -105.21,
+      -152.08,
+      -45.8
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -33.485,
+      "total": -7.803,
+      "high": 19.12
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -6.117,
+     "excess_ci": [
+      -20.21,
+      6.53
+     ],
+     "hedged_apr": -10.71,
+     "in_market_days": 6.8,
+     "thirds_excess": [
+      0.1,
+      -2.67,
+      -3.98
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -0.402,
+     "excess_ci": [
+      -20.34,
+      21.56
+     ],
+     "hedged_apr": -4.43,
+     "in_market_days": 2.4,
+     "thirds_excess": [
+      -0.17,
+      1.08,
+      -1.57
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -8.525,
+     "excess_ci": [
+      -33.03,
+      13.72
+     ],
+     "hedged_apr": -0.68,
+     "in_market_days": 0.3,
+     "thirds_excess": [
+      0.0,
+      -0.45,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -6.407,
+     "excess_ci": [
+      -26.87,
+      15.4
+     ],
+     "hedged_apr": -7.94,
+     "in_market_days": 6.8,
+     "thirds_excess": [
+      0.04,
+      1.36,
+      -7.31
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 0.014,
+     "excess_ci": [
+      -17.16,
+      19.24
+     ],
+     "hedged_apr": -3.23,
+     "in_market_days": 2.4,
+     "thirds_excess": [
+      -0.12,
+      0.84,
+      -0.78
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -5.305,
+     "excess_ci": [
+      -20.5,
+      8.48
+     ],
+     "hedged_apr": -0.45,
+     "in_market_days": 0.3,
+     "thirds_excess": [
+      0.0,
+      -0.32,
+      0.0
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -2.546,
+     "excess_ci": [
+      -17.33,
+      11.8
+     ],
+     "hedged_apr": -3.63,
+     "in_market_days": 6.8,
+     "thirds_excess": [
+      0.0,
+      0.72,
+      -2.95
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -0.045,
+     "excess_ci": [
+      -9.06,
+      10.03
+     ],
+     "hedged_apr": -1.88,
+     "in_market_days": 2.4,
+     "thirds_excess": [
+      -0.08,
+      0.36,
+      -0.23
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -2.89,
+     "excess_ci": [
+      -11.08,
+      4.55
+     ],
+     "hedged_apr": -0.27,
+     "in_market_days": 0.3,
+     "thirds_excess": [
+      0.0,
+      -0.21,
+      0.0
+     ]
+    }
+   ],
+   "why": "screen: hourly fees/LVR 1.02"
+  },
+  "JTO-JitoSOL": {
+   "summary": "JTO-JitoSOL: JTO/JitoSOL fee 0.30% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 0.00764571 -> 0.00211277, liquidity defillama-tvl",
+   "pair": "JTO/JitoSOL",
+   "fee_pct": 0.3,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 0.6318094692329496,
+   "tvl_now_usd": 502664,
+   "tvl_tune_min_usd": 640762,
+   "tvl_tune_max_usd": 1866462,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 9.4,
+   "fees_over_lvr_15m": 0.39914941984982366,
+   "days_fees_ahead_15m": 3,
+   "days": 147,
+   "ann_vol_pct_15m": 101.30844923904858,
+   "fullrange_fee_apr_15m": 5.120788636212258,
+   "lvr_apr_15m": 12.829252359026121,
+   "fees_over_lvr_native": 0.39914941984982366,
+   "days_fees_ahead_native": 3,
+   "ann_vol_pct_native": 101.30844923904858,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -32.5811,
+     "hodl": -32.5811,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -26.6889,
+     "ret": -59.27,
+     "hodl": -32.5811,
+     "hedged_apr": -14.9905,
+     "mdd_ex": -32.7568,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 3.4084,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 13.5871,
+     "excess_ci": [
+      -59.272,
+      1.664
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -23.7489,
+     "ret": -56.33,
+     "hodl": -32.5811,
+     "hedged_apr": -10.6941,
+     "mdd_ex": -29.8784,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 16.4683,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 17.8271,
+     "excess_ci": [
+      -55.332,
+      4.79
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -87.6366,
+     "ret": -120.2177,
+     "hodl": -32.5811,
+     "hedged_apr": -287.7957,
+     "mdd_ex": -92.396,
+     "rebals": 1768,
+     "actions": 5302,
+     "costs": 102.0409,
+     "inrange": 87.4717,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 73.5272,
+     "excess_ci": [
+      -139.135,
+      -29.365
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -59.8244,
+     "ret": -92.4055,
+     "hodl": -32.5811,
+     "hedged_apr": -310.6303,
+     "mdd_ex": -62.7266,
+     "rebals": 267,
+     "actions": 799,
+     "costs": 24.3394,
+     "inrange": 85.1332,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 176.1066,
+     "excess_ci": [
+      -83.962,
+      -36.989
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -37.5827,
+     "ret": -70.1639,
+     "hodl": -32.5811,
+     "hedged_apr": -190.8433,
+     "mdd_ex": -40.5951,
+     "rebals": 71,
+     "actions": 211,
+     "costs": 8.3583,
+     "inrange": 95.8688,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 112.8264,
+     "excess_ci": [
+      -56.526,
+      -20.685
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -23.3354,
+     "ret": -55.9165,
+     "hodl": -32.5811,
+     "hedged_apr": -154.9093,
+     "mdd_ex": -31.1325,
+     "rebals": 21,
+     "actions": 61,
+     "costs": 2.6326,
+     "inrange": 70.146,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 95.2874,
+     "excess_ci": [
+      -49.975,
+      -1.353
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -14.486,
+     "ret": -47.0672,
+     "hodl": -32.5811,
+     "hedged_apr": -90.4168,
+     "mdd_ex": -18.2136,
+     "rebals": 13,
+     "actions": 37,
+     "costs": 1.6267,
+     "inrange": 99.3906,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 58.2288,
+     "excess_ci": [
+      -36.112,
+      3.192
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -7.915,
+     "ret": -40.4961,
+     "hodl": -32.5811,
+     "hedged_apr": -4.8306,
+     "mdd_ex": -10.0724,
+     "rebals": 5,
+     "actions": 15,
+     "costs": 0.333,
+     "inrange": 2.3597,
+     "active": 2.4022,
+     "in_market_days": 3.5312,
+     "fee_apr": 3.8304,
+     "excess_ci": [
+      -16.542,
+      -0.081
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -15.7807,
+     "ret": -48.3618,
+     "hodl": -32.5811,
+     "hedged_apr": -4.6725,
+     "mdd_ex": -21.4903,
+     "rebals": 6,
+     "actions": 18,
+     "costs": 0.5157,
+     "inrange": 3.5147,
+     "active": 3.5431,
+     "in_market_days": 5.2083,
+     "fee_apr": 9.9411,
+     "excess_ci": [
+      -42.753,
+      10.345
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "JTO-JitoSOL",
+    "start": 1783039500,
+    "end": 1795739400,
+    "days": 147.0,
+    "excess": -7.915,
+    "ret": -40.4961,
+    "hodl": -32.5811,
+    "hedged_apr": -4.8306,
+    "mdd_ex": -10.0724,
+    "rebals": 5,
+    "actions": 15,
+    "costs": 0.333,
+    "inrange": 2.3597,
+    "active": 2.4022,
+    "in_market_days": 3.5312,
+    "fee_apr": 3.8304,
+    "excess_ci": [
+     -16.542,
+     -0.081
+    ],
+    "thirds_excess": [
+     -3.114,
+     0.0,
+     1.864
+    ],
+    "thirds_in_market": [
+     1.86,
+     0.0,
+     1.67
+    ]
+   },
+   "variants": [
+    {
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -7.915,
+     "ret": -40.4961,
+     "hodl": -32.5811,
+     "hedged_apr": -4.8306,
+     "mdd_ex": -10.0724,
+     "rebals": 5,
+     "actions": 15,
+     "costs": 0.333,
+     "inrange": 2.3597,
+     "active": 2.4022,
+     "in_market_days": 3.5312,
+     "fee_apr": 3.8304,
+     "excess_ci": [
+      -16.542,
+      -0.081
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -3.114,
+      0.0,
+      1.864
+     ],
+     "thirds_in_market": [
+      1.86,
+      0.0,
+      1.67
+     ],
+     "thirds_hedged_apr": [
+      -9.11,
+      0.0,
+      -7.61
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -32.467,
+      "total": -12.991,
+      "high": 8.288
+     }
+    },
+    {
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -15.7807,
+     "ret": -48.3618,
+     "hodl": -32.5811,
+     "hedged_apr": -4.6725,
+     "mdd_ex": -21.4903,
+     "rebals": 6,
+     "actions": 18,
+     "costs": 0.5157,
+     "inrange": 3.5147,
+     "active": 3.5431,
+     "in_market_days": 5.2083,
+     "fee_apr": 9.9411,
+     "excess_ci": [
+      -42.753,
+      10.345
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      -4.626,
+      0.0,
+      1.232
+     ],
+     "thirds_in_market": [
+      3.2,
+      0.0,
+      2.01
+     ],
+     "thirds_hedged_apr": [
+      -8.35,
+      0.0,
+      -8.52
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -49.633,
+      "total": -20.811,
+      "high": 8.506
+     }
+    },
+    {
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -16.5143,
+     "ret": -49.0954,
+     "hodl": -32.5811,
+     "hedged_apr": -2.3959,
+     "mdd_ex": -18.7029,
+     "rebals": 4,
+     "actions": 12,
+     "costs": 0.1939,
+     "inrange": 2.4022,
+     "active": 2.4022,
+     "in_market_days": 3.5312,
+     "fee_apr": 1.9058,
+     "excess_ci": [
+      -35.849,
+      0.886
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -5.982,
+      0.0,
+      0.764
+     ],
+     "thirds_in_market": [
+      1.86,
+      0.0,
+      1.67
+     ],
+     "thirds_hedged_apr": [
+      -4.26,
+      0.0,
+      -4.06
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -42.622,
+      "total": -21.431,
+      "high": -0.221
+     }
+    },
+    {
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -37.5827,
+     "ret": -70.1639,
+     "hodl": -32.5811,
+     "hedged_apr": -190.8433,
+     "mdd_ex": -40.5951,
+     "rebals": 71,
+     "actions": 211,
+     "costs": 8.3583,
+     "inrange": 95.8688,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 112.8264,
+     "excess_ci": [
+      -56.526,
+      -20.685
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -15.583,
+      -29.979,
+      -5.594
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -245.16,
+      -328.94,
+      -226.23
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -69.103,
+      "total": -42.388,
+      "high": -16.87
+     }
+    },
+    {
+     "pool": "JTO-JitoSOL",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -19.694,
+     "ret": -52.2751,
+     "hodl": -32.5811,
+     "hedged_apr": -120.1769,
+     "mdd_ex": -23.4756,
+     "rebals": 21,
+     "actions": 61,
+     "costs": 2.6995,
+     "inrange": 98.8875,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 76.932,
+     "excess_ci": [
+      -40.948,
+      -1.351
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -4.275,
+      -18.921,
+      -6.034
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -130.9,
+      -194.75,
+      -110.69
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -50.39,
+      "total": -24.518,
+      "high": 2.209
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -3.399,
+     "excess_ci": [
+      -9.36,
+      1.51
+     ],
+     "hedged_apr": -8.79,
+     "in_market_days": 4.0,
+     "thirds_excess": [
+      -0.94,
+      0.0,
+      0.12
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -2.493,
+     "excess_ci": [
+      -7.45,
+      1.62
+     ],
+     "hedged_apr": -8.42,
+     "in_market_days": 3.5,
+     "thirds_excess": [
+      -0.95,
+      0.0,
+      1.19
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -1.735,
+     "excess_ci": [
+      -8.74,
+      3.06
+     ],
+     "hedged_apr": -5.05,
+     "in_market_days": 2.2,
+     "thirds_excess": [
+      -2.34,
+      0.0,
+      -1.1
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -8.333,
+     "excess_ci": [
+      -17.37,
+      -0.28
+     ],
+     "hedged_apr": -4.95,
+     "in_market_days": 4.0,
+     "thirds_excess": [
+      -3.08,
+      0.0,
+      1.23
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -7.915,
+     "excess_ci": [
+      -16.54,
+      -0.08
+     ],
+     "hedged_apr": -4.83,
+     "in_market_days": 3.5,
+     "thirds_excess": [
+      -3.11,
+      0.0,
+      1.86
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -9.031,
+     "excess_ci": [
+      -18.71,
+      -0.94
+     ],
+     "hedged_apr": -2.97,
+     "in_market_days": 2.2,
+     "thirds_excess": [
+      -3.91,
+      0.0,
+      0.55
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": -16.557,
+     "excess_ci": [
+      -36.04,
+      0.8
+     ],
+     "hedged_apr": -2.45,
+     "in_market_days": 4.0,
+     "thirds_excess": [
+      -5.96,
+      0.0,
+      0.46
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": -16.514,
+     "excess_ci": [
+      -35.85,
+      0.89
+     ],
+     "hedged_apr": -2.4,
+     "in_market_days": 3.5,
+     "thirds_excess": [
+      -5.98,
+      0.0,
+      0.76
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": -21.033,
+     "excess_ci": [
+      -41.21,
+      -3.02
+     ],
+     "hedged_apr": -1.41,
+     "in_market_days": 2.2,
+     "thirds_excess": [
+      -6.34,
+      0.0,
+      0.21
+     ]
+    }
+   ],
+   "why": "screen: hourly fees/LVR 1.10"
+  },
+  "JLP-USDC": {
+   "summary": "JLP-USDC: JLP/USDC fee 0.02% prot 13%, 17280 x 15m bars (180 d), tune 147 d, holdout 30 d, price 3.49494 -> 3.33828, liquidity defillama-tvl",
+   "pair": "JLP/USDC",
+   "fee_pct": 0.02,
+   "adaptive": false,
+   "approximate": false,
+   "pegged": false,
+   "liq_source": "defillama-tvl",
+   "bar_minutes": 15,
+   "cap_token_b": 50.0,
+   "tvl_now_usd": 443269,
+   "tvl_tune_min_usd": 412290,
+   "tvl_tune_max_usd": 626801,
+   "liq_clamped_pct_of_tune_bars": 0.0,
+   "zero_volume_bars_pct": 0.0,
+   "fees_over_lvr_15m": 0.6911136430780691,
+   "days_fees_ahead_15m": 33,
+   "days": 147,
+   "ann_vol_pct_15m": 34.24730936012407,
+   "fullrange_fee_apr_15m": 1.0132401557357786,
+   "lvr_apr_15m": 1.4660977480100499,
+   "fees_over_lvr_native": 0.6911136430780691,
+   "days_fees_ahead_native": 33,
+   "ann_vol_pct_native": 34.24730936012407,
+   "baseline_strategies": [
+    {
+     "strategy": "hold 50/50",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 0.0,
+     "ret": -0.2209,
+     "hodl": -0.2209,
+     "hedged_apr": 0.0,
+     "mdd_ex": 0.0,
+     "rebals": 0,
+     "actions": 0,
+     "costs": 0.0,
+     "inrange": 0.0,
+     "active": 0.0,
+     "in_market_days": 0.0,
+     "fee_apr": 0.0,
+     "excess_ci": [
+      0.0,
+      0.0
+     ]
+    },
+    {
+     "strategy": "static \u00b15%",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 5.2858,
+     "ret": 5.0648,
+     "hodl": -0.2209,
+     "hedged_apr": -8.386,
+     "mdd_ex": -16.2919,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 41.2557,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 13.1746,
+     "excess_ci": [
+      -16.807,
+      25.414
+     ]
+    },
+    {
+     "strategy": "static \u00b120%",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 2.7762,
+     "ret": 2.5553,
+     "hodl": -0.2209,
+     "hedged_apr": -4.4484,
+     "mdd_ex": -12.2722,
+     "rebals": 1,
+     "actions": 1,
+     "costs": 0.01,
+     "inrange": 60.8348,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 6.9251,
+     "excess_ci": [
+      -14.609,
+      19.556
+     ]
+    },
+    {
+     "strategy": "recenter \u00b11% at once",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -37.6889,
+     "ret": -37.9098,
+     "hodl": -0.2209,
+     "hedged_apr": -94.7437,
+     "mdd_ex": -40.0353,
+     "rebals": 302,
+     "actions": 904,
+     "costs": 12.6611,
+     "inrange": 97.86,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 149.3188,
+     "excess_ci": [
+      -57.187,
+      -22.375
+     ]
+    },
+    {
+     "strategy": "recenter \u00b12% after 1 h",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -12.5418,
+     "ret": -12.7628,
+     "hodl": -0.2209,
+     "hedged_apr": -42.3596,
+     "mdd_ex": -14.7992,
+     "rebals": 63,
+     "actions": 187,
+     "costs": 2.764,
+     "inrange": 96.7758,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 90.0744,
+     "excess_ci": [
+      -27.989,
+      -0.142
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 1 h",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -3.6147,
+     "ret": -3.8356,
+     "hodl": -0.2209,
+     "hedged_apr": -19.9296,
+     "mdd_ex": -8.2838,
+     "rebals": 13,
+     "actions": 37,
+     "costs": 0.5534,
+     "inrange": 99.3339,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 42.3173,
+     "excess_ci": [
+      -16.293,
+      6.428
+     ]
+    },
+    {
+     "strategy": "recenter \u00b15% after 24 h",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -3.0735,
+     "ret": -3.2945,
+     "hodl": -0.2209,
+     "hedged_apr": -15.2655,
+     "mdd_ex": -8.635,
+     "rebals": 7,
+     "actions": 19,
+     "costs": 0.2807,
+     "inrange": 92.4674,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 36.362,
+     "excess_ci": [
+      -18.552,
+      9.62
+     ]
+    },
+    {
+     "strategy": "vol-scaled 2\u03c3 (1 h)",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -6.7608,
+     "ret": -6.9817,
+     "hodl": -0.2209,
+     "hedged_apr": -22.7642,
+     "mdd_ex": -13.9338,
+     "rebals": 23,
+     "actions": 67,
+     "costs": 0.9954,
+     "inrange": 99.015,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 46.8214,
+     "excess_ci": [
+      -19.965,
+      4.382
+     ]
+    },
+    {
+     "strategy": "gated 1.3/1.0 + recenter \u00b15% (1 h)",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 6.1163,
+     "ret": 5.8954,
+     "hodl": -0.2209,
+     "hedged_apr": -2.3697,
+     "mdd_ex": -2.8733,
+     "rebals": 27,
+     "actions": 80,
+     "costs": 0.8966,
+     "inrange": 15.0227,
+     "active": 15.0227,
+     "in_market_days": 22.0833,
+     "fee_apr": 9.5412,
+     "excess_ci": [
+      0.31,
+      11.87
+     ]
+    },
+    {
+     "strategy": "gated 1.0/0.7 + recenter \u00b15% (1 h)",
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 2.7631,
+     "ret": 2.5422,
+     "hodl": -0.2209,
+     "hedged_apr": -5.0467,
+     "mdd_ex": -3.4556,
+     "rebals": 34,
+     "actions": 101,
+     "costs": 1.18,
+     "inrange": 33.3333,
+     "active": 33.3759,
+     "in_market_days": 49.0625,
+     "fee_apr": 17.8458,
+     "excess_ci": [
+      -5.18,
+      9.373
+     ]
+    }
+   ],
+   "fallback_15m": {
+    "pool": "JLP-USDC",
+    "start": 1783039500,
+    "end": 1795739400,
+    "days": 147.0,
+    "excess": 6.1163,
+    "ret": 5.8954,
+    "hodl": -0.2209,
+    "hedged_apr": -2.3697,
+    "mdd_ex": -2.8733,
+    "rebals": 27,
+    "actions": 80,
+    "costs": 0.8966,
+    "inrange": 15.0227,
+    "active": 15.0227,
+    "in_market_days": 22.0833,
+    "fee_apr": 9.5412,
+    "excess_ci": [
+     0.31,
+     11.87
+    ],
+    "thirds_excess": [
+     0.034,
+     3.286,
+     1.413
+    ],
+    "thirds_in_market": [
+     2.61,
+     7.8,
+     11.67
+    ]
+   },
+   "variants": [
+    {
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 6.1163,
+     "ret": 5.8954,
+     "hodl": -0.2209,
+     "hedged_apr": -2.3697,
+     "mdd_ex": -2.8733,
+     "rebals": 27,
+     "actions": 80,
+     "costs": 0.8966,
+     "inrange": 15.0227,
+     "active": 15.0227,
+     "in_market_days": 22.0833,
+     "fee_apr": 9.5412,
+     "excess_ci": [
+      0.31,
+      11.87
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      0.034,
+      3.286,
+      1.413
+     ],
+     "thirds_in_market": [
+      2.61,
+      7.8,
+      11.67
+     ],
+     "thirds_hedged_apr": [
+      -1.48,
+      -3.18,
+      -2.41
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -20.346,
+      "total": 0.855,
+      "high": 23.221
+     }
+    },
+    {
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 2.7631,
+     "ret": 2.5422,
+     "hodl": -0.2209,
+     "hedged_apr": -5.0467,
+     "mdd_ex": -3.4556,
+     "rebals": 34,
+     "actions": 101,
+     "costs": 1.18,
+     "inrange": 33.3333,
+     "active": 33.3759,
+     "in_market_days": 49.0625,
+     "fee_apr": 17.8458,
+     "excess_ci": [
+      -5.18,
+      9.373
+     ],
+     "strategy": "fallback 1.0/0.7 \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.0,
+      "off": 0.7
+     },
+     "thirds_excess": [
+      -0.845,
+      0.619,
+      1.498
+     ],
+     "thirds_in_market": [
+      4.5,
+      18.3,
+      26.26
+     ],
+     "thirds_hedged_apr": [
+      -2.3,
+      -5.28,
+      -6.9
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -26.339,
+      "total": -2.476,
+      "high": 21.196
+     }
+    },
+    {
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": 3.1944,
+     "ret": 2.9735,
+     "hodl": -0.2209,
+     "hedged_apr": -2.1904,
+     "mdd_ex": -1.2412,
+     "rebals": 27,
+     "actions": 80,
+     "costs": 0.8503,
+     "inrange": 15.0227,
+     "active": 15.0227,
+     "in_market_days": 22.0833,
+     "fee_apr": 4.8647,
+     "excess_ci": [
+      0.513,
+      5.833
+     ],
+     "strategy": "fallback 1.3/1.0 \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "thirds_excess": [
+      -0.002,
+      1.562,
+      0.319
+     ],
+     "thirds_in_market": [
+      2.61,
+      7.8,
+      11.67
+     ],
+     "thirds_hedged_apr": [
+      -1.2,
+      -2.72,
+      -2.63
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -23.425,
+      "total": -1.811,
+      "high": 21.302
+     }
+    },
+    {
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -3.6147,
+     "ret": -3.8356,
+     "hodl": -0.2209,
+     "hedged_apr": -19.9296,
+     "mdd_ex": -8.2838,
+     "rebals": 13,
+     "actions": 37,
+     "costs": 0.5534,
+     "inrange": 99.3339,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 42.3173,
+     "excess_ci": [
+      -16.293,
+      6.428
+     ],
+     "strategy": "ungated \u00b15% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -1.347,
+      -5.646,
+      -1.75
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -19.36,
+      -27.51,
+      -12.34
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -30.726,
+      "total": -8.876,
+      "high": 11.861
+     }
+    },
+    {
+     "pool": "JLP-USDC",
+     "start": 1783039500,
+     "end": 1795739400,
+     "days": 147.0,
+     "excess": -2.2185,
+     "ret": -2.4394,
+     "hodl": -0.2209,
+     "hedged_apr": -10.4597,
+     "mdd_ex": -7.3746,
+     "rebals": 5,
+     "actions": 13,
+     "costs": 0.1898,
+     "inrange": 99.7662,
+     "active": 99.9929,
+     "in_market_days": 146.9896,
+     "fee_apr": 22.3401,
+     "excess_ci": [
+      -13.663,
+      7.886
+     ],
+     "strategy": "ungated \u00b110% 1h",
+     "fn": "fallback_like",
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "gate": false
+     },
+     "thirds_excess": [
+      -1.998,
+      -0.15,
+      -1.257
+     ],
+     "thirds_in_market": [
+      48.99,
+      48.99,
+      48.99
+     ],
+     "thirds_hedged_apr": [
+      -10.85,
+      -13.72,
+      -5.88
+     ],
+     "vs_solusdc_fallback_same_dates": {
+      "days": 146,
+      "low": -29.263,
+      "total": -7.239,
+      "high": 14.027
+     }
+    }
+   ],
+   "grid": [
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 11.987,
+     "excess_ci": [
+      -1.31,
+      24.2
+     ],
+     "hedged_apr": -2.73,
+     "in_market_days": 33.2,
+     "thirds_excess": [
+      -0.1,
+      7.29,
+      3.19
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 8.087,
+     "excess_ci": [
+      -0.73,
+      16.83
+     ],
+     "hedged_apr": -1.92,
+     "in_market_days": 22.1,
+     "thirds_excess": [
+      0.08,
+      5.59,
+      1.2
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.03,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 2.676,
+     "excess_ci": [
+      -8.09,
+      12.1
+     ],
+     "hedged_apr": 0.23,
+     "in_market_days": 14.3,
+     "thirds_excess": [
+      -0.94,
+      5.3,
+      -1.22
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 8.657,
+     "excess_ci": [
+      -0.32,
+      17.13
+     ],
+     "hedged_apr": -2.78,
+     "in_market_days": 33.2,
+     "thirds_excess": [
+      -0.08,
+      5.02,
+      2.22
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 6.116,
+     "excess_ci": [
+      0.31,
+      11.87
+     ],
+     "hedged_apr": -2.37,
+     "in_market_days": 22.1,
+     "thirds_excess": [
+      0.03,
+      3.29,
+      1.41
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.05,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 2.964,
+     "excess_ci": [
+      -4.06,
+      9.13
+     ],
+     "hedged_apr": -0.78,
+     "in_market_days": 14.3,
+     "thirds_excess": [
+      -0.59,
+      3.13,
+      0.02
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.2,
+      "off": 0.8
+     },
+     "excess": 4.507,
+     "excess_ci": [
+      0.27,
+      8.38
+     ],
+     "hedged_apr": -2.37,
+     "in_market_days": 33.2,
+     "thirds_excess": [
+      -0.06,
+      2.45,
+      0.76
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.3,
+      "off": 1.0
+     },
+     "excess": 3.194,
+     "excess_ci": [
+      0.51,
+      5.83
+     ],
+     "hedged_apr": -2.19,
+     "in_market_days": 22.1,
+     "thirds_excess": [
+      -0.0,
+      1.56,
+      0.32
+     ]
+    },
+    {
+     "kwargs": {
+      "w": 0.1,
+      "wait_h": 1.0,
+      "on": 1.5,
+      "off": 1.2
+     },
+     "excess": 1.76,
+     "excess_ci": [
+      -1.66,
+      4.81
+     ],
+     "hedged_apr": -1.01,
+     "in_market_days": 14.3,
+     "thirds_excess": [
+      -0.33,
+      1.51,
+      -0.26
+     ]
+    }
+   ],
+   "why": "screen: hourly fees/LVR 1.13"
+  }
+ },
+ "pairs": {
+  "SOL-ZEC": {
+   "legs": [
+    "SOL",
+    "ZEC"
+   ],
+   "bars": 14112,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 88.65027213239676,
+    "leg1_usd_vol": 58.93290222270085,
+    "leg2_usd_vol": 110.98816799420783,
+    "leg_corr": 0.6064149634740879
+   },
+   "daily": {
+    "ratio_vol": 91.93591006918439,
+    "leg1_usd_vol": 55.8026819187066,
+    "leg2_usd_vol": 115.88655872898399,
+    "leg_corr": 0.6293012658550796
+   }
+  },
+  "SOL-whETH": {
+   "legs": [
+    "SOL",
+    "whETH"
+   ],
+   "bars": 14111,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 33.369103859306975,
+    "leg1_usd_vol": 58.93498340217826,
+    "leg2_usd_vol": 52.952376624504936,
+    "leg_corr": 0.8273351036052623
+   },
+   "daily": {
+    "ratio_vol": 30.488980765172307,
+    "leg1_usd_vol": 56.43528748043906,
+    "leg2_usd_vol": 54.40596962718537,
+    "leg_corr": 0.8496870686142568
+   }
+  },
+  "SOL-JLP": {
+   "legs": [
+    "SOL",
+    "JLP"
+   ],
+   "bars": 14111,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 27.17688571243781,
+    "leg1_usd_vol": 58.93498340217826,
+    "leg2_usd_vol": 35.91448525766951,
+    "leg_corr": 0.9507171075464201
+   },
+   "daily": {
+    "ratio_vol": 23.713170386986118,
+    "leg1_usd_vol": 56.43528748043906,
+    "leg2_usd_vol": 33.660894585809004,
+    "leg_corr": 0.9888966886885409
+   }
+  },
+  "SOL-ORCA": {
+   "legs": [
+    "SOL",
+    "ORCA"
+   ],
+   "bars": 14109,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 92.24606281725923,
+    "leg1_usd_vol": 58.936766314911345,
+    "leg2_usd_vol": 105.0429966556281,
+    "leg_corr": 0.48444173026025955
+   },
+   "daily": {
+    "ratio_vol": 88.522541987791,
+    "leg1_usd_vol": 59.044131979027846,
+    "leg2_usd_vol": 104.533049502049,
+    "leg_corr": 0.5329216066062299
+   }
+  },
+  "SOL-JitoSOL": {
+   "legs": [
+    "SOL",
+    "JitoSOL"
+   ],
+   "bars": 14109,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 12.018159779032525,
+    "leg1_usd_vol": 58.936766314911345,
+    "leg2_usd_vol": 59.915946639413285,
+    "leg_corr": 0.9796845938357934
+   },
+   "daily": {
+    "ratio_vol": 0.7906700288306185,
+    "leg1_usd_vol": 59.044131979027846,
+    "leg2_usd_vol": 59.030572915962274,
+    "leg_corr": 0.9999189979212265
+   }
+  },
+  "SOL-PUMP": {
+   "legs": [
+    "SOL",
+    "PUMP"
+   ],
+   "bars": 14108,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 129.45659146308842,
+    "leg1_usd_vol": 58.93847750797784,
+    "leg2_usd_vol": 148.84981648730053,
+    "leg_corr": 0.5056077205444832
+   },
+   "daily": {
+    "ratio_vol": 108.82804449025076,
+    "leg1_usd_vol": 58.105773737534584,
+    "leg2_usd_vol": 126.67820679363875,
+    "leg_corr": 0.5175932242967678
+   }
+  },
+  "SOL-PENGU": {
+   "legs": [
+    "SOL",
+    "PENGU"
+   ],
+   "bars": 14108,
+   "source": "pool price vs SOL-USDC",
+   "15m": {
+    "ratio_vol": 90.2195774596261,
+    "leg1_usd_vol": 58.93847750797784,
+    "leg2_usd_vol": 114.18832054123902,
+    "leg_corr": 0.622064093546864
+   },
+   "daily": {
+    "ratio_vol": 66.57384834241417,
+    "leg1_usd_vol": 58.105773737534584,
+    "leg2_usd_vol": 97.06987120581147,
+    "leg_corr": 0.7414707833520426
+   }
+  },
+  "JTO-JitoSOL": {
+   "legs": [
+    "JTO",
+    "JitoSOL"
+   ],
+   "bars": 14108,
+   "source": "pool price vs SOL-USDC and SOL-JitoSOL",
+   "15m": {
+    "ratio_vol": 101.32453238374055,
+    "leg1_usd_vol": 119.09566333156228,
+    "leg2_usd_vol": 59.917801495842724,
+    "leg_corr": 0.5260312409436334
+   },
+   "daily": {
+    "ratio_vol": 81.02862150719955,
+    "leg1_usd_vol": 103.34138514086939,
+    "leg2_usd_vol": 58.21016148976126,
+    "leg_corr": 0.6270204758878086
+   }
+  },
+  "SOL-cbBTC (synthetic)": {
+   "legs": [
+    "SOL",
+    "cbBTC"
+   ],
+   "bars": 14109,
+   "source": "SOL-USDC / cbBTC-USDC (no pool downloaded)",
+   "15m": {
+    "ratio_vol": 50.99681475907687,
+    "leg1_usd_vol": 58.936766314911345,
+    "leg2_usd_vol": 53.1785478518481,
+    "leg_corr": 0.5904008535349508
+   },
+   "daily": {
+    "ratio_vol": 32.08379621758259,
+    "leg1_usd_vol": 59.044131979027846,
+    "leg2_usd_vol": 40.50414878902606,
+    "leg_corr": 0.8569252781113814
+   }
+  }
+ },
+ "pair_finding": {
+  "rows": [
+   {
+    "pool": "SOL-USDC",
+    "ratio_vol_daily": 56.008077395416024,
+    "fees_over_lvr_15m": 0.8592352946505474,
+    "fullrange_fee_apr_15m": 3.7299901291489057,
+    "lvr_apr_15m": 4.341057859670324,
+    "fallback_excess": 4.7415,
+    "ungated5_excess": 4.1282,
+    "fallback_hedged_apr": 0.4542
+   },
+   {
+    "pool": "SOL-ZEC",
+    "ratio_vol_daily": 91.93591006918439,
+    "fees_over_lvr_15m": 0.38717904533698155,
+    "fullrange_fee_apr_15m": 3.8032180710892387,
+    "lvr_apr_15m": 9.82289232047438,
+    "fallback_excess": 0.0,
+    "ungated5_excess": -47.3787,
+    "fallback_hedged_apr": 0.0
+   },
+   {
+    "pool": "SOL-whETH",
+    "ratio_vol_daily": 30.488980765172307,
+    "fees_over_lvr_15m": 0.8223262434616099,
+    "fullrange_fee_apr_15m": 1.1444640546921991,
+    "lvr_apr_15m": 1.391739669981271,
+    "fallback_excess": 0.6617,
+    "ungated5_excess": -3.1999,
+    "fallback_hedged_apr": 0.0405
+   },
+   {
+    "pool": "SOL-JLP",
+    "ratio_vol_daily": 23.713170386986118,
+    "fees_over_lvr_15m": 1.2958085876682772,
+    "fullrange_fee_apr_15m": 1.1962070629111587,
+    "lvr_apr_15m": 0.9231356191763286,
+    "fallback_excess": 5.8325,
+    "ungated5_excess": 6.7586,
+    "fallback_hedged_apr": 7.3285
+   },
+   {
+    "pool": "cbBTC-USDC",
+    "ratio_vol_daily": 40.50414878902606,
+    "fees_over_lvr_15m": 0.6157616566057899,
+    "fullrange_fee_apr_15m": 2.176082131225831,
+    "lvr_apr_15m": 3.533968229234769,
+    "fallback_excess": 4.9028,
+    "ungated5_excess": 11.4677,
+    "fallback_hedged_apr": -1.6871
+   },
+   {
+    "pool": "SOL-ORCA",
+    "ratio_vol_daily": 88.522541987791,
+    "fees_over_lvr_15m": 0.4304652509743392,
+    "fullrange_fee_apr_15m": 4.577755762392321,
+    "lvr_apr_15m": 10.634437395424538,
+    "fallback_excess": 8.6296,
+    "ungated5_excess": -36.9919,
+    "fallback_hedged_apr": -4.8235
+   },
+   {
+    "pool": "SOL-PUMP",
+    "ratio_vol_daily": 108.82804449025076,
+    "fees_over_lvr_15m": 0.8216452092635845,
+    "fullrange_fee_apr_15m": 17.209686860345386,
+    "lvr_apr_15m": 20.945399141035463,
+    "fallback_excess": 41.2107,
+    "ungated5_excess": 29.8636,
+    "fallback_hedged_apr": 32.8882
+   },
+   {
+    "pool": "SOL-PENGU",
+    "ratio_vol_daily": 66.57384834241417,
+    "fees_over_lvr_15m": 0.5335524645728069,
+    "fullrange_fee_apr_15m": 5.451102562306593,
+    "lvr_apr_15m": 10.216619590860784,
+    "fallback_excess": 0.0135,
+    "ungated5_excess": -7.4134,
+    "fallback_hedged_apr": -3.2346
+   },
+   {
+    "pool": "JTO-JitoSOL",
+    "ratio_vol_daily": 81.02862150719955,
+    "fees_over_lvr_15m": 0.39914941984982366,
+    "fullrange_fee_apr_15m": 5.120788636212258,
+    "lvr_apr_15m": 12.829252359026121,
+    "fallback_excess": -7.915,
+    "ungated5_excess": -37.5827,
+    "fallback_hedged_apr": -4.8306
+   },
+   {
+    "pool": "JLP-USDC",
+    "ratio_vol_daily": 34.4533566810991,
+    "fees_over_lvr_15m": 0.6911136430780691,
+    "fullrange_fee_apr_15m": 1.0132401557357786,
+    "lvr_apr_15m": 1.4660977480100499,
+    "fallback_excess": 6.1163,
+    "ungated5_excess": -3.6147,
+    "fallback_hedged_apr": -2.3697
+   }
+  ],
+  "spearman_vs_ratio_vol": {
+   "fees_over_lvr_15m": -0.6363636363636364,
+   "fullrange_fee_apr_15m": 0.8303030303030303,
+   "fallback_excess": 0.006060606060606061,
+   "ungated5_excess": -0.3090909090909091,
+   "fallback_hedged_apr": -0.15151515151515152
+  }
+ },
+ "n_variants": 751,
+ "seconds": 59,
+ "top3": [
+  {
+   "rank": 1,
+   "pool": "SOL-JLP",
+   "fn": "fallback_like",
+   "kwargs": {
+    "w": 0.05,
+    "wait_h": 1.0,
+    "on": 1.3,
+    "off": 1.0
+   },
+   "why": "the live fallback unchanged, moved to SOL-JLP: CI above zero, hedged APR positive, all 9 grid neighbours positive",
+   "cap_token_b": 14.989555379072542,
+   "tuning": {
+    "pool": "SOL-JLP",
+    "start": 1783037400,
+    "end": 1795737900,
+    "days": 147.0,
+    "excess": 5.8325,
+    "ret": 0.1265,
+    "hodl": -5.7059,
+    "hedged_apr": 7.3285,
+    "mdd_ex": -1.8396,
+    "rebals": 17,
+    "actions": 49,
+    "costs": 0.6571,
+    "inrange": 44.7114,
+    "active": 44.7869,
+    "in_market_days": 65.8368,
+    "fee_apr": 27.7918,
+    "excess_ci": [
+     1.104,
+     10.097
+    ]
+   },
+   "thirds_excess": [
+    3.354,
+    2.71,
+    -0.299
+   ],
+   "thirds_in_market": [
+    43.17,
+    21.54,
+    1.12
+   ],
+   "thirds_hedged_apr": [
+    14.53,
+    8.55,
+    -0.59
+   ]
+  },
+  {
+   "rank": 2,
+   "pool": "SOL-JLP",
+   "fn": "volscaled_h",
+   "kwargs": {
+    "k": 2.0,
+    "wait_h": 1.0
+   },
+   "why": "ungated control: the pool, not the gate, carries the result (but hedged APR ~0: the excess is the ratio's path)",
+   "cap_token_b": 14.989555379072542,
+   "tuning": {
+    "pool": "SOL-JLP",
+    "start": 1783037400,
+    "end": 1795737900,
+    "days": 147.0,
+    "excess": 16.344,
+    "ret": 10.638,
+    "hodl": -5.7059,
+    "hedged_apr": 0.0481,
+    "mdd_ex": -4.7178,
+    "rebals": 13,
+    "actions": 37,
+    "costs": 0.697,
+    "inrange": 99.3103,
+    "active": 99.9976,
+    "in_market_days": 146.9965,
+    "fee_apr": 79.3906,
+    "excess_ci": [
+     7.135,
+     24.01
+    ]
+   },
+   "thirds_excess": [
+    8.785,
+    2.96,
+    0.089
+   ],
+   "thirds_in_market": [
+    49.0,
+    49.0,
+    49.0
+   ],
+   "thirds_hedged_apr": [
+    31.56,
+    5.77,
+    -33.4
+   ]
+  },
+  {
+   "rank": 3,
+   "pool": "SOL-PUMP",
+   "fn": "fallback_like",
+   "kwargs": {
+    "w": 0.1,
+    "wait_h": 1.0,
+    "on": 1.3,
+    "off": 1.0
+   },
+   "why": "the largest tuning excess with its CI above zero and every third positive; NOT a first live pool (memecoin, 129% vol, 15-minute bars only)",
+   "cap_token_b": 16006.755560679674,
+   "tuning": {
+    "pool": "SOL-PUMP",
+    "start": 1783039500,
+    "end": 1795739400,
+    "days": 147.0,
+    "excess": 49.8972,
+    "ret": 25.6333,
+    "hodl": -24.2638,
+    "hedged_apr": 20.1344,
+    "mdd_ex": -14.9977,
+    "rebals": 25,
+    "actions": 75,
+    "costs": 2.0412,
+    "inrange": 39.5408,
+    "active": 39.8597,
+    "in_market_days": 58.5938,
+    "fee_apr": 130.6761,
+    "excess_ci": [
+     14.762,
+     86.419
+    ]
+   },
+   "thirds_excess": [
+    12.759,
+    13.49,
+    13.383
+   ],
+   "thirds_in_market": [
+    19.84,
+    1.93,
+    36.68
+   ],
+   "thirds_hedged_apr": [
+    20.99,
+    -5.5,
+    46.89
+   ]
+  }
+ ],
+ "notes": {
+  "answer_q4": "SOL-JLP is the only pool where the unchanged fallback is reliably positive on tuning: excess +5.8% [1.1, 10.1], hedged +7.3% APR, 66 days in market, thirds +3.4/+2.7/-0.3 (the last third is ~1 day in market), and all 9 grid neighbours (w 3-10%, gates 1.2/0.8-1.5/1.2) positive with positive hedged APR. Day by day against the SOL-USDC fallback on the same dates it is +1.1 [-20.7, 25.0]: better in reliability, not significantly in size. SOL-USDC stays the safer first live pool for product reasons (deep, the tokens the user already holds, no JLP issuer/perp-counterparty risk); SOL-JLP is the best second pool.",
+  "pair_finding": "Across 10 non-pegged pools, lower ratio volatility goes with higher fees/LVR (Spearman -0.64) only because fee yield falls with it (+0.83: volume scales with volatility); it does not carry over to results (fallback excess +0.01, ungated -0.31, fallback hedged APR -0.15). SOL-JLP (24% daily ratio vol, legs 56%/34%, corr 0.99) is the one case where it works; SOL-whETH (30%, corr 0.85) and synthetic SOL/cbBTC (32%) do not earn more than SOL-USDC. JLP is ~half SOL by construction, so its low ratio vol is structural.",
+  "staked_sol": "SOL-JitoSOL: the position's fee APR is 0.0-0.4% at any width (pool fee 0.01%, liquidity stacked at the peg); JitoSOL drifted +4.8%/yr against SOL over the tuning window, so LP loses to holding JitoSOL by 1.0-2.6% in 147 days (half the staking yield given up, plus costs). Never worth it; depeg risk on top. JTO-JitoSOL is not low-volatility (81% ratio vol) and loses.",
+  "caveats": [
+   "Pool selection used the holdout: the screen (data/screen.json) measured hourly fees/LVR over the last 30 days, which is the held-out window. SOL-JLP (screen 3.28), SOL-PUMP, SOL-PENGU, JTO-JitoSOL and JLP-USDC are in data/ because they scored well there, so a holdout pass on them is biased upward.",
+   "Position size $50 (cap_for(p)); the harness default cap of 10,000 token B is $33k on SOL-JLP and cuts its fallback to +4.3% / hedged +3.3%. Pass cap=f.cap_for(p).",
+   "15-minute-only pools (cbBTC-USDC, SOL-ORCA, SOL-PUMP, SOL-PENGU, JTO-JitoSOL, JLP-USDC, SOL-JitoSOL) run the gate on 15-minute variance, which is looser than SOL-USDC's 5-minute gate (SOL-USDC fallback on 15-minute bars: +0.5%, 63 days in market).",
+   "cbBTC-USDC's 15-minute vol (53%) is well above its daily-close vol (41%): bar noise; its fees/LVR is understated.",
+   "Liquidity clamp (0.2x-5x of today) binds on 52% of SOL-ZEC's and 20% of SOL-PUMP's tuning bars (TVL grew from $74k and $534k): fees understated early there. SOL-JLP's TVL fell from $1.0-2.6M (tuning) to $0.46M now.",
+   "No pool in data/ is adaptive-fee, so no number here is approximate for that reason. Meteora SOL-USDC skipped (family 5).",
+   "Excess includes the path of the ratio (re-centring rebalances to 50/50): SOL-PUMP's +41-50% is mostly that, from a 129%-vol memecoin pair, and swings from -12% to +50% across the grid."
+  ]
+ }
+}
