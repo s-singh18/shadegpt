@@ -40,7 +40,9 @@ export type Cond =
   /** The last trade of `a` was one of these (none: no trade of `a` yet). */
   | { k: "last"; a: Coin; is: (Side | "none")[] }
   /** v7: lo <= the metric <= hi, both ends included, each bound checked on its own line. */
-  | { k: "range"; m: Metric; lo: number; hi: number };
+  | { k: "range"; m: Metric; lo: number; hi: number }
+  /** v8: an exception ("..., except when ETH is above $3000"): met when `c` does not hold, the negated check written out. */
+  | { k: "except"; c: Cond };
 /**
  * usd: a fixed amount. pct: percent of spendable USDC (buy) or of the holding's value (sell).
  * max: the most the limits allow: min(max trade, spendable USDC, room under the allocation cap)
@@ -186,6 +188,8 @@ export function ruleText(c: Cond): string {
       const both = `at or above ${m.k === "px" ? "$" : ""}${c.lo}${m.k === "alloc" ? "%" : ""} and at or below ${m.k === "px" ? "$" : ""}${c.hi}${m.k === "alloc" ? "%" : ""}`;
       return m.k === "fg" ? `Fear & Greed ${both}` : m.k === "chg" ? `Fear & Greed change1d ${both}` : m.k === "px" ? `${m.a} price ${both}` : m.k === "pnl" ? `${m.a} pnl_pct ${both}` : `${m.a} allocation ${both}`;
     }
+    case "except":
+      return `not blocked by: ${ruleText(c.c)}`;
   }
 }
 
@@ -238,6 +242,12 @@ function checkText(c: Cond, s: Shown): { ok: boolean; text: string } {
       const side = sideOf(last, c.a)!;
       const ok = c.is.includes(side);
       return { ok, text: `Last ${c.a} trade: ${last.from} → ${last.to}, a ${side} ${done(ok)}` };
+    }
+    case "except": {
+      // "ETH price is $2800. 2800 > 3000 is false → not blocked → met."
+      const r = checkText(c.c, s);
+      const head = r.text.replace(/ → (met|not met)\.$/, "");
+      return { ok: !r.ok, text: `${head} → ${r.ok ? "blocked → not met" : "not blocked → met"}.` };
     }
   }
 }

@@ -1,9 +1,11 @@
 export * from "./assets";
 export * from "./attestation";
+export * from "./chat";
 export * from "./decision";
 export * from "./envelope";
 export * from "./guardrails";
 export * from "./lp";
+export * from "./perpStrategy";
 export * from "./clmm";
 export * from "./levers";
 export * from "./models";
@@ -21,3 +23,4 @@ export * from "./memory";
 export * from "./jcs";
 export * from "./phalaE2ee";
 export * from "./pythPull";
+export * from "./perps";

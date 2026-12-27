@@ -1,186 +1,234 @@
 [
   {
-    "step": "settle_epoch (seed)",
-    "seconds": 2.999,
-    "queueCu": 118561,
-    "callbackCu": 23577
+    "step": "settle_epoch",
+    "seconds": 4.166,
+    "queueCu": 116240,
+    "callbackCu": 23328
   },
   {
     "step": "deposit quote",
-    "seconds": 7.536,
-    "queueCu": 148774,
-    "callbackCu": 24476
+    "seconds": 3.985,
+    "queueCu": 131716,
+    "callbackCu": 24193
   },
   {
     "step": "deposit quote",
-    "seconds": 3.479,
-    "queueCu": 152878,
-    "callbackCu": 24497
+    "seconds": 4.075,
+    "queueCu": 135433,
+    "callbackCu": 24174
   },
   {
     "step": "deposit base",
-    "seconds": 3.563,
-    "queueCu": 152889,
-    "callbackCu": 24479
+    "seconds": 3.974,
+    "queueCu": 135435,
+    "callbackCu": 24174
   },
   {
     "step": "deposit base",
-    "seconds": 3.452,
-    "queueCu": 148382,
-    "callbackCu": 24476
+    "seconds": 3.905,
+    "queueCu": 130945,
+    "callbackCu": 24174
   },
   {
     "step": "3 swaps queued concurrently (wall clock)",
-    "seconds": 8.54
+    "seconds": 8.587
   },
   {
     "step": "settle_epoch",
-    "seconds": 2.9,
-    "queueCu": 119769,
-    "callbackCu": 23574
+    "seconds": 3.895,
+    "queueCu": 113297,
+    "callbackCu": 23347
   },
   {
     "step": "swap",
-    "seconds": 3.499,
-    "queueCu": 134418,
-    "callbackCu": 25920
+    "seconds": 7.068,
+    "queueCu": 132108,
+    "callbackCu": 25525
   },
   {
     "step": "swap",
-    "seconds": 3,
-    "queueCu": 129918,
-    "callbackCu": 25920
+    "seconds": 8.16,
+    "queueCu": 127618,
+    "callbackCu": 25506
   },
   {
     "step": "settle_epoch",
-    "seconds": 3.01,
-    "queueCu": 128735,
-    "callbackCu": 23574
+    "seconds": 4.229,
+    "queueCu": 126273,
+    "callbackCu": 23328
   },
   {
     "step": "settle_epoch",
-    "seconds": 2.935,
-    "queueCu": 115269,
-    "callbackCu": 23574
+    "seconds": 3.954,
+    "queueCu": 140033,
+    "callbackCu": 23328
   },
   {
     "step": "provide (remove base)",
-    "seconds": 3.998,
-    "queueCu": 136461,
-    "callbackCu": 26231
+    "seconds": 5.073,
+    "queueCu": 132998,
+    "callbackCu": 25806
   },
   {
     "step": "provide (refused: shares)",
-    "seconds": 3.488,
-    "queueCu": 136461,
-    "callbackCu": 26231
+    "seconds": 8.477,
+    "queueCu": 137134,
+    "callbackCu": 25787
   },
   {
     "step": "settle_epoch",
-    "seconds": 2.968,
-    "queueCu": 115235,
-    "callbackCu": 23574
+    "seconds": 3.935,
+    "queueCu": 112795,
+    "callbackCu": 23328
   },
   {
     "step": "swap (refused: balance)",
-    "seconds": 3.499,
-    "queueCu": 134438,
-    "callbackCu": 25920
+    "seconds": 8.966,
+    "queueCu": 132306,
+    "callbackCu": 25506
   },
   {
     "step": "swap (refused: dust)",
-    "seconds": 2.99,
-    "queueCu": 129928,
-    "callbackCu": 25920
+    "seconds": 9.257,
+    "queueCu": 132272,
+    "callbackCu": 25506
   },
   {
     "step": "swap (zero)",
-    "seconds": 3.506,
-    "queueCu": 129938,
-    "callbackCu": 25920
+    "seconds": 7.267,
+    "queueCu": 127602,
+    "callbackCu": 25506
   },
   {
     "step": "deposit quote",
-    "seconds": 3.54,
-    "queueCu": 148508,
-    "callbackCu": 24476
-  },
-  {
-    "step": "swap (refused: overflow)",
-    "seconds": 3.024,
-    "queueCu": 143428,
-    "callbackCu": 25920
-  },
-  {
-    "step": "settle_epoch",
-    "seconds": 2.99,
-    "queueCu": 128735,
-    "callbackCu": 23574
-  },
-  {
-    "step": "withdraw",
-    "seconds": 3.006,
-    "queueCu": 130661,
-    "callbackCu": 24623
-  },
-  {
-    "step": "deposit quote",
-    "seconds": 3.529,
-    "queueCu": 153008,
-    "callbackCu": 24476
+    "seconds": 4.01,
+    "queueCu": 131222,
+    "callbackCu": 24174
   },
   {
     "step": "swap (refused: reserve)",
-    "seconds": 4.398,
-    "queueCu": 129928,
-    "callbackCu": 25920
+    "seconds": 7.144,
+    "queueCu": 127926,
+    "callbackCu": 25506
   },
   {
     "step": "swap (delegate)",
-    "seconds": 4.039,
-    "queueCu": 139254,
-    "callbackCu": 25920
+    "seconds": 7.527,
+    "queueCu": 128083,
+    "callbackCu": 25506
   },
   {
     "step": "swap (delegate, over cap)",
-    "seconds": 3.746,
-    "queueCu": 130209,
-    "callbackCu": 25920
+    "seconds": 7.341,
+    "queueCu": 127869,
+    "callbackCu": 25525
   },
   {
     "step": "swap (delegate)",
-    "seconds": 3.479,
-    "queueCu": 139187,
-    "callbackCu": 25920
+    "seconds": 10.396,
+    "queueCu": 132643,
+    "callbackCu": 25525
   },
   {
     "step": "provide (delegate)",
-    "seconds": 5.028,
-    "queueCu": 132254,
-    "callbackCu": 26231
+    "seconds": 5.35,
+    "queueCu": 133689,
+    "callbackCu": 25806
   },
   {
     "step": "settle_epoch",
-    "seconds": 3.551,
-    "queueCu": 115257,
-    "callbackCu": 23574
+    "seconds": 4.033,
+    "queueCu": 122385,
+    "callbackCu": 23328
   },
   {
     "step": "withdraw",
-    "seconds": 3.035,
-    "queueCu": 130663,
-    "callbackCu": 24623
+    "seconds": 3.957,
+    "queueCu": 116245,
+    "callbackCu": 24350
   },
   {
     "step": "withdraw (refused)",
-    "seconds": 2.971,
-    "queueCu": 130663,
-    "callbackCu": 24623
+    "seconds": 4.194,
+    "queueCu": 116233,
+    "callbackCu": 24350
   },
   {
-    "step": "swap",
-    "seconds": 3.009,
-    "queueCu": 134450,
-    "callbackCu": 25920
+    "step": "provide (end of run)",
+    "seconds": 5.084,
+    "queueCu": 132730,
+    "callbackCu": 25787
+  },
+  {
+    "step": "settle_epoch",
+    "seconds": 3.755,
+    "queueCu": 130757,
+    "callbackCu": 23328
+  },
+  {
+    "step": "provide (end of run)",
+    "seconds": 5.424,
+    "queueCu": 137112,
+    "callbackCu": 25806
+  },
+  {
+    "step": "settle_epoch",
+    "seconds": 4.006,
+    "queueCu": 112773,
+    "callbackCu": 23328
+  },
+  {
+    "step": "provide (end of run)",
+    "seconds": 5.183,
+    "queueCu": 146168,
+    "callbackCu": 25787
+  },
+  {
+    "step": "settle_epoch",
+    "seconds": 3.994,
+    "queueCu": 121745,
+    "callbackCu": 23328
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 3.861,
+    "queueCu": 116261,
+    "callbackCu": 24350
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 4.135,
+    "queueCu": 116246,
+    "callbackCu": 24369
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 3.83,
+    "queueCu": 116253,
+    "callbackCu": 24350
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 4.203,
+    "queueCu": 129732,
+    "callbackCu": 24369
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 4.118,
+    "queueCu": 116259,
+    "callbackCu": 24350
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 3.941,
+    "queueCu": 116222,
+    "callbackCu": 24350
+  },
+  {
+    "step": "withdraw (end of run)",
+    "seconds": 3.78,
+    "queueCu": 116231,
+    "callbackCu": 24350
   }
 ]

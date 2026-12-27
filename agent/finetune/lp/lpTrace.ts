@@ -214,6 +214,7 @@ export function traceLp(spec: LpSpec, input: LpPromptInput, opts: { swapImpactBp
       outOfRangeSince: input.state.outOfRangeSince,
       pendingTx: input.state.pendingSignature !== null,
       oracleDeviationPct: 0, // replays have no oracle reading: it agrees
+      solUsd: null, // replays quote no rent, so it is never weighed
     });
     if (!g.ok) {
       lines.push(`Limits: ${g.violations.map((v) => v.message).join(" ")}`);

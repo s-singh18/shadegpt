@@ -311,6 +311,31 @@ describe("LP strategies in tick()", () => {
     expect(keys.solanaLpWalletFor(ACCOUNT).publicKey).toBe(keys.solanaLpWalletFor(ACCOUNT).publicKey);
   });
 
+  it("an open that needs rent never refunded sizes itself to keep that rent back, and the receipt passes", async () => {
+    addLpStrategy();
+    // A wallet under the cap: sized from everything it may spend. Two bin arrays' worth of rent.
+    const rent = 0.1;
+    venue.quoteOpenRent = async () => rent;
+    venue.fund(wallet(), { a: 0.6, b: 14, sol: 0.6 });
+    await tick(deps());
+    const [r] = receipts(app.last);
+    expect(r!.status, r!.note ?? "").toBe("submitted");
+    expect(r!.lp!.action).toBe("OPEN");
+    // What is left in the wallet still pays the fee reserve and the rent.
+    const left = await venue.balances(wallet());
+    expect(left.a).toBeGreaterThanOrEqual(LP_FEE_RESERVE_SOL + rent);
+  });
+
+  it("refuses an open whose rent never refunded is too big a share of the position", async () => {
+    addLpStrategy();
+    venue.quoteOpenRent = async () => 0.1; // $6 at $60, against a position of about $20
+    venue.fund(wallet(), { a: 0.3, b: 5, sol: 0.3 });
+    await tick(deps());
+    const [r] = receipts(app.last);
+    expect(r!.status).toBe("blocked");
+    expect(r!.note).toMatch(/never refunded.*% of the position/);
+  });
+
   it("opens when funded and the gate is open, holds quietly in range, recentres after the wait, closes when the gate falls", async () => {
     const id = addLpStrategy();
     // Unfunded: one hold receipt saying so.

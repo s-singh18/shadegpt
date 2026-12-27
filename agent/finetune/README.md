@@ -87,10 +87,27 @@ where it applies: that sell-back's conditions hold and the holding is under the 
 eval-v4 keeps its bytes. Rows whose trace quotes an allocation over 100% (a double violation's
 guardrail message, "USDC would be 101.0% of the portfolio") stay out of the mix: v6 copied them.
 
+No v7 checkpoint beat v6-1000, so **v8 resumes v6-1000** (`resume_adapter_file`, lr 3e-5, 800
+steps) on a smaller mix: all of v8, 1,200 v7 rows without `first_trade`, and a replay of 2,000
+original, v4, v5 and v6 rows (5,600 rows; the v7 mix is kept in `data/mlx-v7/`). `scenarios-v8.ts`
+adds (`scenarios-eval-v6.jsonl`, held-out frame 3):
+
+| family | thesis | the skill |
+|---|---|---|
+| `sellback_short` | alternation (v3's "Alternate between …" wording included) and round trips whose last trade was a buy, sizes $15–150, never $55 | the clause, `85 × 0.95 = 80.75`, then sell the fee-shaved holding whole; under 95% hold; a bigger holding sells the size |
+| `except` | a condition plus an exception: "except when", "but not if", "except if", "skip it if", "as long as X is not above", never "unless" | `(2) Not blocked by: ETH price above $3000` checked as `3100 > 3000 is true → blocked → not met.` |
+| `alt_side` | alternation buy-first and sell-first 50/50, rule order reversed in half | pick the rule by the last trade's side, not its position |
+| `first_trade` | v7's first trade at 50/50 buy-first and sell-first | as v7 |
+
+From v8 the sell-all clause is back on every sell-back rule, as v6-1000 trained (`Spec.allIfShortWhenShort`
+is off for v6's and v7's training rows; eval-v4 and eval-v5 keep their bytes). v8's tick filter
+(`tickClashV8`) blocks only a range's "between N and M": v7's blocked every "between", so it never
+trained v3's alternation wording.
+
 **Frozen eval files.** `scenarios-eval.jsonl` (sha256 `1be25383…`) and `scenarios-eval-v2.jsonl`
 keep their bytes: each set comes from its own seed, and `ft:build` only checks eval-v2 against the
-regenerated set once it exists. eval-v3, eval-v4 and eval-v5 are written once, then byte-checked on
-every build. Check the hash after every build.
+regenerated set once it exists. eval-v3, eval-v4, eval-v5 and eval-v6 are written once, then
+byte-checked on every build. Check the hash after every build.
 
 **Held out of every training set:** the tick test's theses and numbers, and six tick shapes
 (`unless`, `two_assets`, `daily_cap`: an "unless" exception, a condition on two assets at once, a
@@ -98,7 +115,9 @@ cap per day in the thesis; v6's `round_trip`, `fg_range`, `near_cap`: a sell-bac
 the asset, a range on the index, repeated buys up to a tight allocation cap on a down day), and v7's
 four (`first_buy`, `short_gap`, `px_range`, `tight_cap`: alternation from no trades in new wording,
 a 2-hour gap crossed on half-hour ticks, a price "window" with ticks on both ends, buys up to a 9%
-cap). The tests fail if a training thesis comes close. The tick test counts a trade in the opposite direction of the
+cap), and v8's three (`sell_back`, `hold_off`, `sell_first`: a sell-back of the fee-shaved first
+buy in "rotate" wording, an exception worded "hold off if", alternation that starts with a sell).
+The tests fail if a training thesis comes close. The tick test counts a trade in the opposite direction of the
 one wanted as a false swap, and `ft:eval` keeps each answer's reasoning in its run file.
 
 ## Run it
@@ -132,10 +151,10 @@ pnpm ft:eval --compare ollama-qwen3-4b,mlx-4b-base,mlx-4b-lora
 # app seals them (frequency fields on); --no-freq reproduces the prompts of runs before v5.
 ENGINE=local LOCAL_BASE_URL=http://127.0.0.1:8090/v1 LOCAL_MODEL=default_model pnpm ft:ticktest --name mlx-4b-lora
 
-# Train v7 and score its checkpoints on all five evals and the tick test, detached
-# (runs/train-score-v7.sh runs runs/score-v7.sh when training ends). MARKET=mock EXECUTION_ENABLED=0
+# Train v8 and score its checkpoints on all six evals and the tick test, detached
+# (runs/train-score-v8.sh runs runs/score-v8.sh when training ends). MARKET=mock EXECUTION_ENABLED=0
 # are exported by the scripts; set them for any ft command run by hand (agent/.env enables execution).
-cd finetune && nohup caffeinate -ims zsh runs/train-score-v7.sh > runs/train-score-v7.log 2>&1 < /dev/null &
+cd finetune && nohup caffeinate -ims zsh runs/train-score-v8.sh > runs/train-score-v8.log 2>&1 < /dev/null &
 ```
 
 Train and score on AC power with the lid open: on battery the Mac throttles until requests time out.

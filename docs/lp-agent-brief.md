@@ -19,7 +19,7 @@ Every 5 minutes the agent reads the pool, its own position and its wallet from t
 - open or recentre while the pool's price is more than **1% from Pyth's**, or while Pyth has no fresh price;
 - swap with more than **50 bps** of price impact;
 - spend SOL below the **0.015 SOL** it keeps for fees;
-- spend more than **0.002 SOL** of rent that is never refunded;
+- spend rent that is never refunded (new tick or bin arrays) above **15% of the position** (the strategy can set 0–25%), or above **0.12 SOL** whatever the strategy says. The SOL to pay it is kept back like the fee reserve;
 - act while an earlier transaction is still unconfirmed (up to 3 minutes);
 - swap when **you** press Exit position: your exit closes the position and leaves the tokens where they are, ready for the sweep.
 

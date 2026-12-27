@@ -69,6 +69,12 @@ export interface EnclaveKeys {
    * transit, and LP funds there could be spent by one.
    */
   solanaLpWalletFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
+  /**
+   * Per-account ed25519 key for a perp strategy's own wallet (dev custody only: config refuses
+   * PERP_VENUE=jupiter outside ATTESTATION=dev). It owns the Jupiter position and holds what the
+   * user sends it. Never the LP wallet or the vault delegate.
+   */
+  solanaPerpWalletFor(accountId: string): { secretKey: Uint8Array; publicKey: string };
 }
 
 function derive(root: Uint8Array, label: string): Uint8Array {
@@ -133,6 +139,17 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
       let k = solanaCache.get(id);
       if (!k) {
         const secretKey = derive(root, `agent-solana-lp-wallet-ed25519:${accountId}`);
+        k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
+        solanaCache.set(id, k);
+      }
+      return k;
+    },
+    solanaPerpWalletFor(accountId) {
+      // Its own label namespace and cache key: never the LP wallet's or the vault delegate's key.
+      const id = `\u0000perp:${accountId}`;
+      let k = solanaCache.get(id);
+      if (!k) {
+        const secretKey = derive(root, `agent-solana-perp-wallet-ed25519:${accountId}`);
         k = { secretKey, publicKey: solanaAddress(ed25519.getPublicKey(secretKey)) };
         solanaCache.set(id, k);
       }

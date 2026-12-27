@@ -144,6 +144,15 @@ export interface AgentConfig {
     /** LP_ENGINE=model: the local model id (an LP adapter); defaults to LOCAL_MODEL. */
     model: string | null;
   };
+  /**
+   * Perp strategies. venue mock: an in-memory perp venue (sample data). jupiter: Jupiter Perps on
+   * mainnet, the position owned by a per-account local wallet (dev custody: ATTESTATION=dev only).
+   */
+  perp: {
+    venue: "mock" | "jupiter";
+    /** Execution off only: read and simulate as this funded address, for a dry run before funding. */
+    simulateAs: string | null;
+  };
   accountKeyCheck: "rpc" | "off";
   healthPort: number;
   codeVersion: string;
@@ -328,6 +337,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       engine: oneOf(env, "LP_ENGINE", ["rules", "model"] as const, "rules"),
       model: env.LP_MODEL || null,
     },
+    perp: {
+      venue: oneOf(env, "PERP_VENUE", ["mock", "jupiter"] as const, "mock"),
+      simulateAs: env.PERP_SIMULATE_AS || null,
+    },
     accountKeyCheck: oneOf(env, "ACCOUNT_KEY_CHECK", ["rpc", "off"] as const, production ? "rpc" : "off"),
     healthPort: num(env, "AGENT_PORT", 8080),
     codeVersion: env.CODE_VERSION || "dev",
@@ -354,9 +367,21 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   }
   const badHash = cfg.phala.composeHashes.find((h) => !/^sha256:[0-9a-f]{64}$/.test(h));
   if (badHash) throw new Error(`PHALA_COMPOSE_HASHES entries must be sha256:<64 lowercase hex> (got "${badHash}")`);
-  // With MARKET=mock, swaps stay on the mock ledger whatever the flag says; LP_VENUE=orca is then the only real chain write.
-  if (cfg.executionEnabled && cfg.market === "mock" && cfg.lp.venue !== "orca") {
-    throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana or MARKET=shadepool) or LP_VENUE=orca");
+  // With MARKET=mock, swaps stay on the mock ledger whatever the flag says; LP_VENUE=orca and
+  // PERP_VENUE=jupiter are then the only real chain writes.
+  if (cfg.executionEnabled && cfg.market === "mock" && cfg.lp.venue !== "orca" && cfg.perp.venue !== "jupiter") {
+    throw new Error("EXECUTION_ENABLED=1 needs a real market (MARKET=solana or MARKET=shadepool), LP_VENUE=orca or PERP_VENUE=jupiter");
+  }
+  if (cfg.perp.venue === "jupiter") {
+    // Like the LP wallet, the perp wallet is a key the agent derives and holds: dev custody only.
+    if (cfg.attestation !== "dev") throw new Error("PERP_VENUE=jupiter uses a local perp wallet (dev custody): it needs ATTESTATION=dev");
+    if (cfg.chain !== "solana") throw new Error("PERP_VENUE=jupiter needs CHAIN=solana");
+    if (cfg.solana.cluster !== "mainnet-beta") throw new Error("PERP_VENUE=jupiter needs SOLANA_CLUSTER=mainnet-beta: Jupiter Perps runs on mainnet only");
+  }
+  if (cfg.perp.simulateAs) {
+    if (cfg.perp.venue !== "jupiter") throw new Error("PERP_SIMULATE_AS is for the Jupiter dry run: it needs PERP_VENUE=jupiter");
+    if (!isSolanaAddress(cfg.perp.simulateAs)) throw new Error("PERP_SIMULATE_AS is not a Solana address");
+    if (cfg.executionEnabled) throw new Error("PERP_SIMULATE_AS is for a dry run: it needs EXECUTION_ENABLED=0");
   }
   if (cfg.lp.venue === "orca") {
     // The LP wallet is a key the agent derives and holds: a funded wallet only the enclave can sign

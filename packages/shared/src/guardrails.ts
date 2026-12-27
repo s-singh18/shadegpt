@@ -14,7 +14,8 @@ import {
   LP_LOCAL_WALLET_CAP_USD,
   LP_MAX_DLMM_BINS,
   LP_MAX_ORACLE_DEVIATION_PCT,
-  LP_UNREFUNDED_RENT_ALLOWANCE_SOL,
+  LP_DEFAULT_UNREFUNDED_RENT_PCT,
+  LP_MAX_UNREFUNDED_RENT_SOL,
   type LpAction,
   type LpConfig,
   dlmmBinRange,
@@ -313,6 +314,8 @@ export interface LpGuardrailContext {
   pendingTx: boolean;
   /** Pool price against the price Pyth implies, percent; null when Pyth has no fresh price. */
   oracleDeviationPct: number | null;
+  /** USD per SOL, to weigh rent against the position; null when unknown (then any rent is refused). */
+  solUsd: number | null;
 }
 
 export interface LpGuardrailResult {
@@ -381,8 +384,18 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
     if (ctx.rebalancesToday >= config.maxRebalancesPerDay) {
       v.push({ rule: "lp_daily_rebalance_limit", message: `${ctx.rebalancesToday} of ${config.maxRebalancesPerDay} opens and rebalances today already done.` });
     }
-    if (action.unrefundedRentSol > LP_UNREFUNDED_RENT_ALLOWANCE_SOL + EPS) {
-      v.push({ rule: "lp_unrefunded_rent", message: `The range needs ${action.unrefundedRentSol.toFixed(4)} SOL of rent that is never refunded.` });
+    // Rent that is never refunded is a sunk cost only fees pay back: capped in SOL, and as a share
+    // of the position (the strategy's maxUnrefundedRentPct).
+    const rentSol = action.unrefundedRentSol;
+    if (rentSol > EPS) {
+      const maxPct = config.maxUnrefundedRentPct ?? LP_DEFAULT_UNREFUNDED_RENT_PCT;
+      const pct = ctx.solUsd !== null && ctx.solUsd > 0 && action.valueUsd > 0 ? ((rentSol * ctx.solUsd) / action.valueUsd) * 100 : Number.POSITIVE_INFINITY;
+      if (!(rentSol <= LP_MAX_UNREFUNDED_RENT_SOL + EPS)) {
+        v.push({ rule: "lp_unrefunded_rent", message: `The range needs ${rentSol.toFixed(4)} SOL of rent that is never refunded, over the ${LP_MAX_UNREFUNDED_RENT_SOL} SOL limit.` });
+      } else if (!(pct <= maxPct + EPS)) {
+        const share = Number.isFinite(pct) ? `${pct.toFixed(1)}% of the position` : "an amount that can't be valued (no SOL price)";
+        v.push({ rule: "lp_unrefunded_rent", message: `The range needs ${rentSol.toFixed(4)} SOL of rent that is never refunded, ${share}, over the ${maxPct}% limit.` });
+      }
     }
     // A range is set from the pool price: refuse one the oracle can't vouch for. Never a close.
     if (ctx.oracleDeviationPct === null) {
@@ -398,11 +411,12 @@ export function validateLpAction(action: LpAction, ctx: LpGuardrailContext): LpG
     if (action.swapUsd > 0 && action.swapImpactBps > config.maxSwapSlippageBps + EPS) {
       v.push({ rule: "lp_slippage", message: `Swap impact ${action.swapImpactBps.toFixed(0)} bps is over the ${config.maxSwapSlippageBps} bps limit.` });
     }
-    // An open also pays the position's refundable rent out of what is left (Meteora: about 0.042 SOL).
+    // An open also pays the position's refundable rent (Meteora: about 0.042 SOL) and any rent that
+    // is never refunded out of what is left.
     const opening = action.kind === "OPEN" || action.kind === "REBALANCE";
-    const rent = opening && pool ? lpPositionRentSol(pool) : 0;
+    const rent = opening && pool ? lpPositionRentSol(pool) + (Number.isFinite(action.unrefundedRentSol) ? action.unrefundedRentSol : 0) : 0;
     if (action.solLeftAfter < LP_FEE_RESERVE_SOL + rent - EPS) {
-      const kept = rent ? `${LP_FEE_RESERVE_SOL} SOL kept for fees plus ${rent} SOL of position rent` : `${LP_FEE_RESERVE_SOL} SOL kept for fees`;
+      const kept = rent ? `${LP_FEE_RESERVE_SOL} SOL kept for fees plus ${+rent.toFixed(4)} SOL of rent` : `${LP_FEE_RESERVE_SOL} SOL kept for fees`;
       v.push({ rule: "lp_fee_reserve", message: `Would leave ${action.solLeftAfter.toFixed(4)} SOL, under the ${kept}.` });
     }
   }

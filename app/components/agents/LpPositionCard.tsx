@@ -78,7 +78,7 @@ export function LpPositionCard({ strategyId }: { strategyId: string }) {
         {lp.venue === "paper" ? (
           <>. Paper: this wallet is virtual, funded with sample tokens at the live price. Nothing is sent to it or from it.</>
         ) : (
-          <>. Send it the SOL and {pool?.symbolB ?? "tokens"} it should provide with, plus about {pool?.venue === "meteora" ? "0.1 SOL for fees and the position's rent (about 0.042, refunded on close)" : "0.05 SOL for fees and rent"} (it always keeps 0.015). The position and this wallet are public on chain; only the strategy is sealed.</>
+          <>. Send it the SOL and {pool?.symbolB ?? "tokens"} it should provide with, plus about {pool?.venue === "meteora" ? "0.1 SOL for fees and the position's rent (about 0.042, refunded on close), or about 0.22 SOL on a pool new enough to need bin arrays (up to 0.113 more, never refunded)" : "0.05 SOL for fees and rent"} (it always keeps 0.015). The position and this wallet are public on chain; only the strategy is sealed.</>
         )}
       </div>
     </Card>

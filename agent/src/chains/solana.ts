@@ -26,6 +26,10 @@ import { GeckoPoolStats, MockPoolStats } from "../adapters/poolStats";
 import { PaperLpVenue, orcaPaperReader } from "../adapters/paperLp";
 import { MockUsdOracle, PythUsdOracle } from "../adapters/usdOracle";
 import type { LpDeps } from "../lp/evaluate";
+import { BinanceCandles, MockCandles } from "../adapters/candles";
+import { JupiterPerpsVenue } from "../adapters/jupiterPerps";
+import { MockPerpVenue } from "../adapters/perpVenue";
+import type { PerpDeps } from "../perp/evaluate";
 
 /** Pyth on mainnet: the push accounts over RPC, then Hermes for whatever they couldn't give fresh. */
 export function lpOracle(cfg: AgentConfig, rpcUrl: string): PythUsdOracle {
@@ -77,6 +81,28 @@ export function lpDeps(cfg: AgentConfig): LpDeps {
   };
 }
 
+/** Perp strategies: Jupiter Perps on mainnet from a local wallet, or an in-memory market (the default). */
+export function perpDeps(cfg: AgentConfig): PerpDeps {
+  if (cfg.perp.venue === "jupiter") {
+    return {
+      venue: new JupiterPerpsVenue({ rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.perp.simulateAs }),
+      candles: new BinanceCandles(),
+      localWallet: true,
+    };
+  }
+  // Sample data: SOL rises about 0.4% a day into the agent's start, so the 7, 14 and 30-day trends
+  // agree and the rules open a long, with a small six-hour wiggle that puts the stop about 6.5% away.
+  // The venue's price swings ±8% around that every three hours, so a dev run also shows stop-outs.
+  // The app labels it with a PreviewNote.
+  const t0 = Date.now();
+  const trend = (t: number) => 60 * Math.exp((0.004 * (t - t0)) / 86_400_000) * (1 + 0.006 * Math.sin((2 * Math.PI * t) / 21_600_000));
+  return {
+    venue: new MockPerpVenue({ defaultBalances: { usdc: 100, sol: 0.1 }, pricePath: (t) => trend(t) * (1 + 0.08 * Math.sin((2 * Math.PI * t) / 10_800_000)) }),
+    candles: new MockCandles(trend),
+    localWallet: true,
+  };
+}
+
 /** How old a Pyth price may be for a shade_pool quote (an estimate; execution re-prices). */
 const QUOTE_PRICE_MAX_AGE_SECS = 120;
 
@@ -91,6 +117,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
     hasAccessKey: null,
     testnetReceivers: null,
     lp: lpDeps(cfg),
+    perp: perpDeps(cfg),
   };
   if (cfg.market === "solana") {
     const market = new SolanaVaultMarket(cfg);
@@ -129,7 +156,12 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
   if (cfg.market !== "mock") throw new Error(`CHAIN=solana takes MARKET=solana, MARKET=shadepool or MARKET=mock (got ${cfg.market})`);
   // Its own ledger file: Solana addresses and NEAR account ids must never share balances.
   const m = new MockMarket(path.join(cfg.dataDir, "mock-ledger-solana.json"));
-  return { ...common, market: m, executor: new MockExecutor(m), activator: new MockActivator(), describe: `solana ${cfg.solana.cluster}: mock ledger${lpDescribe(cfg)}` };
+  return { ...common, market: m, executor: new MockExecutor(m), activator: new MockActivator(), describe: `solana ${cfg.solana.cluster}: mock ledger${lpDescribe(cfg)}${perpDescribe(cfg)}` };
+}
+
+function perpDescribe(cfg: AgentConfig): string {
+  if (cfg.perp.venue === "mock") return "; perps: mock market (sample data)";
+  return `; perps: Jupiter SOL-PERP on mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.perp.simulateAs ? `simulated as ${cfg.perp.simulateAs.slice(0, 6)}…` : "simulated"}`;
 }
 
 function lpDescribe(cfg: AgentConfig): string {

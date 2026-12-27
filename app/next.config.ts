@@ -9,13 +9,24 @@ const isDev = process.env.NODE_ENV !== "production";
 // this is fixed at build time. Everything else (Jupiter, signals, the model) is called from the
 // server or the enclave, never from the browser; the wallet signs through its own extension.
 const solanaRpc = rpcConnectSources(resolveSolanaRpcUrl(process.env.NEXT_PUBLIC_SOLANA_RPC_URL, resolveSolanaCluster(process.env.NEXT_PUBLIC_SOLANA_CLUSTER)));
+// Dev builds only: the chat may also call a model server on this machine (NEXT_PUBLIC_DEV_MODEL_URL,
+// see lib/client/agentChat.ts), by origin and only when it is loopback.
+const devModelOrigin = (() => {
+  if (!isDev || process.env.NEXT_PUBLIC_DEV_MODELS !== "1" || !process.env.NEXT_PUBLIC_DEV_MODEL_URL) return "";
+  try {
+    const u = new URL(process.env.NEXT_PUBLIC_DEV_MODEL_URL);
+    return u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) ? ` ${u.origin}` : "";
+  } catch {
+    return "";
+  }
+})();
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  `connect-src 'self' ${solanaRpc.join(" ")}${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
+  `connect-src 'self' ${solanaRpc.join(" ")}${isDev ? " ws://localhost:* ws://127.0.0.1:*" : ""}${devModelOrigin}`,
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

@@ -5,6 +5,8 @@ import type { AttestationReport } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
 import { LiveSignals, MockSignals } from "./adapters/signals";
 import { createChainBackend } from "./chains";
+import { createChatResponder, httpChatTransport, startChatWorker } from "./chat";
+import { WorkSnapshot, snapshotContextSource } from "./chatContext";
 import { readConfig } from "./config";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
@@ -26,10 +28,12 @@ async function main(): Promise<void> {
   const backend = createChainBackend(cfg, keys);
   log(`chain=${backend.describe}`);
 
+  // Chat reads the user's strategies from the loop's own work fetch (chatContext.ts).
+  const workSnapshot = new WorkSnapshot();
   const deps = {
     keys,
     report: () => report,
-    app: new HttpAppClient(cfg),
+    app: workSnapshot.wrap(new HttpAppClient(cfg)),
     chain: backend.chain,
     market: backend.market,
     executor: backend.executor,
@@ -44,6 +48,7 @@ async function main(): Promise<void> {
     withdrawer: backend.withdrawer,
     keeper: backend.keeper ?? null,
     lp: backend.lp ?? null,
+    perp: backend.perp ?? null,
     log,
     outbox: { pending: null },
   };
@@ -87,8 +92,14 @@ async function main(): Promise<void> {
   });
   server.listen(cfg.healthPort, () => log(`health on :${cfg.healthPort}`));
 
+  // Agent chat: its own short poll, so a reply doesn't wait for the next trading tick.
+  const responder = createChatResponder(cfg);
+  log(`chat=${typeof responder === "string" ? "off (answers with an error)" : `near-ai e2ee ${cfg.nearAi.model}`}`);
+  const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), log });
+
   const shutdown = () => {
     stopping = true;
+    stopChat();
     if (timer) clearTimeout(timer);
     server.close();
   };
