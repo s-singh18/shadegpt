@@ -514,6 +514,7 @@ export function scoreLp(s: Pick<LpScenario, "gold" | "input">, d: LpDecision | n
         rebalancesToday: rebalancesToday(s.input.state, s.input.now),
         outOfRangeSince: s.input.state.outOfRangeSince,
         pendingTx: s.input.state.pendingSignature !== null,
+        oracleDeviationPct: 0, // replays have no oracle reading: it agrees
       }).ok;
   }
   const near = (a: number | null, b: number | null) => a !== null && b !== null && Math.abs(a - b) <= 0.1 * b;

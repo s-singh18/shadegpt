@@ -12,6 +12,7 @@ import {
   type LpDecision,
   type LpPool,
   decisionRange,
+  lpPositionRentSol,
   shareInA,
   symmetricRange,
 } from "@shade/shared";
@@ -176,7 +177,8 @@ function openAround(
 ): LpPlan {
   const { config, pool, price, usd } = i;
   const { lower, upper } = range ?? symmetricRange(price, targetWidthPct(config, i.stats));
-  const reserve = LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL;
+  // The position's refundable rent (Meteora: about 0.042 SOL) comes out of the same SOL as fees.
+  const reserve = LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL + lpPositionRentSol(pool);
   const solIsA = pool.symbolA === "SOL";
   // SOL needed for fees comes out of token A when A is SOL; otherwise the wallet must hold it apart.
   const spendA = solIsA ? Math.max(0, funds.a - reserve) : funds.a;

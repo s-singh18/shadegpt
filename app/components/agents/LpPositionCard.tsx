@@ -37,6 +37,7 @@ export function LpPositionCard({ strategyId }: { strategyId: string }) {
   return (
     <Card title="Position">
       {lp.venue === "mock" && <PreviewNote>Sample data: this agent runs on an in-memory pool (LP_VENUE=mock). No real position exists.</PreviewNote>}
+      {lp.venue === "paper" && <PreviewNote>Paper position on live Orca data. Nothing is on chain (LP_VENUE=paper).</PreviewNote>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className="font-pixel text-xs uppercase">{s.poolName}</span>
         {s.position ? <Pill tone={s.inRange ? "good" : "warn"}>{s.inRange ? "In range" : "Out of range"}</Pill> : <Pill tone="dim">Not providing</Pill>}
@@ -57,17 +58,28 @@ export function LpPositionCard({ strategyId }: { strategyId: string }) {
         />
         <Stat label="Costs" value={usd(s.costsUsd)} hint="Transaction fees and the pool fee on rebalance swaps." />
         <Stat label="Against holding" value={vsHold === null ? "—" : `${vsHold >= 0 ? "+" : ""}${usd(vsHold)}`} hint="Wallet plus position, against holding the first funded balance untouched." />
+        {s.oracleDeviationPct !== undefined && (
+          <Stat
+            label="Pool vs Pyth"
+            value={s.oracleDeviationPct === null ? "no price" : `${s.oracleDeviationPct >= 0 ? "+" : ""}${s.oracleDeviationPct.toFixed(2)}%`}
+            hint="The pool's price against the price Pyth implies. Further than 1%, or no fresh Pyth price, and the agent refuses to open or recentre. Closing is never blocked."
+          />
+        )}
       </div>
       <div className="mt-4 border-t border-line pt-3 text-xs text-faint">
         LP wallet{" "}
-        {lp.venue === "orca" ? (
+        {lp.venue === "orca" || lp.venue === "meteora" || lp.venue === "mainnet" ? (
           <a href={`https://explorer.solana.com/address/${lp.wallet}`} target="_blank" rel="noopener noreferrer" className="text-accent underline">
             <Mono>{lp.wallet}</Mono>
           </a>
         ) : (
           <Mono>{lp.wallet}</Mono>
         )}
-        . Send it the SOL and {pool?.symbolB ?? "tokens"} it should provide with, plus about 0.02 SOL for fees. The position and this wallet are public on chain; only the strategy is sealed.
+        {lp.venue === "paper" ? (
+          <>. Paper: this wallet is virtual, funded with sample tokens at the live price. Nothing is sent to it or from it.</>
+        ) : (
+          <>. Send it the SOL and {pool?.symbolB ?? "tokens"} it should provide with, plus about {pool?.venue === "meteora" ? "0.1 SOL for fees and the position's rent (about 0.042, refunded on close)" : "0.05 SOL for fees and rent"} (it always keeps 0.015). The position and this wallet are public on chain; only the strategy is sealed.</>
+        )}
       </div>
     </Card>
   );

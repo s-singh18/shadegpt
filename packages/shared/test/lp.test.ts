@@ -20,7 +20,16 @@ import {
   shareInA,
   symmetricRange,
   tickToPrice,
+  oracleDeviationPct,
   validateLpAction,
+  LP_DLMM_POSITION_RENT_SOL,
+  LP_MAX_DLMM_BINS,
+  type MeteoraLpPool,
+  dlmmBinId,
+  dlmmBinPrice,
+  dlmmBinRange,
+  dlmmMaxRangePct,
+  lpPositionRentSol,
 } from "../src";
 
 const POOL = LP_POOLS[0]!.address;
@@ -52,6 +61,7 @@ const ctx = (over: Partial<LpGuardrailContext> = {}): LpGuardrailContext => ({
   rebalancesToday: 0,
   outOfRangeSince: null,
   pendingTx: false,
+  oracleDeviationPct: 0.1,
   ...over,
 });
 
@@ -98,6 +108,9 @@ describe("validateLpAction", () => {
       [open({ solLeftAfter: LP_FEE_RESERVE_SOL / 2 }), {}, "lp_fee_reserve"],
       [open({ unrefundedRentSol: 0.07 }), {}, "lp_unrefunded_rent"],
       [open(), { config: config({ mode: "exit" }) }, "lp_exit_mode"],
+      [open(), { oracleDeviationPct: 1.5 }, "lp_oracle_divergence"],
+      [open(), { oracleDeviationPct: -1.2 }, "lp_oracle_divergence"],
+      [open(), { oracleDeviationPct: null }, "lp_oracle_divergence"],
     ];
     for (const [a, c, rule] of cases) {
       const r = validateLpAction(a, ctx(c));
@@ -131,6 +144,22 @@ describe("validateLpAction", () => {
     expect(rules(close, ctx({ paused: true }))).toEqual(["paused"]);
     expect(validateLpAction(close, ctx({ paused: true, gateRatio: null, config: config({ mode: "exit" }) })).ok).toBe(true);
     expect(validateLpAction(close, ctx({ gateRatio: 0 })).ok).toBe(true); // the gate never traps a position
+  });
+
+  it("the oracle check refuses an open or rebalance off Pyth's price, never a close", () => {
+    expect(validateLpAction(open(), ctx({ oracleDeviationPct: -0.99 })).ok).toBe(true);
+    const reb = open({ kind: "REBALANCE" });
+    expect(rules(reb, ctx({ outOfRangeSince: now - 61 * 60_000, oracleDeviationPct: 3 }))).toEqual(["lp_oracle_divergence"]);
+    const close: LpAction = { ...HOLD_LP(POOL, "gate left", 0.2), kind: "CLOSE" };
+    expect(validateLpAction(close, ctx({ oracleDeviationPct: null })).ok).toBe(true);
+    expect(validateLpAction({ ...close, swapUsd: 20, swapImpactBps: 10 }, ctx({ oracleDeviationPct: 25 })).ok).toBe(true);
+  });
+
+  it("oracleDeviationPct compares the pool with Pyth's implied price, USDC at $1", () => {
+    expect(oracleDeviationPct({ symbolA: "SOL", symbolB: "USDC" }, 60.6, { SOL: 60 })).toBeCloseTo(1, 9);
+    expect(oracleDeviationPct({ symbolA: "SOL", symbolB: "JLP" }, 18, { SOL: 60, JLP: 3 })).toBeCloseTo(-10, 9);
+    expect(oracleDeviationPct({ symbolA: "SOL", symbolB: "JLP" }, 18, { SOL: 60 })).toBeNull();
+    expect(oracleDeviationPct({ symbolA: "SOL", symbolB: "USDC" }, 60, {})).toBeNull();
   });
 
   it("a close's swap back to the deposit mix is held to the impact limit and the fee reserve; a plain close never is", () => {
@@ -194,5 +223,59 @@ describe("clmm", () => {
     expect(priceToTick(tickToPrice(-28142, 9, 6), 9, 6)).toBe(-28142);
     expect(alignTick(-28142, 4, "lower")).toBe(-28144);
     expect(alignTick(-28142, 4, "upper")).toBe(-28140);
+  });
+});
+
+describe("Meteora DLMM", () => {
+  const METEORA = LP_POOLS.find((p) => p.venue === "meteora") as MeteoraLpPool;
+  // Meteora SOL/USDC, bin step 4: the SDK's own getPriceOfBinByBinId on mainnet, 2026-12-27.
+  const BS4: MeteoraLpPool = { ...METEORA, address: "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6", binStep: 4 };
+  const meteoraConfig = (over: Partial<LpConfig> = {}) => config({ venue: "meteora", pool: METEORA.address, rangeWidthPct: 3, ...over });
+  const meteoraOpen = (widthPct: number, over: Partial<LpAction> = {}) => {
+    const r = symmetricRange(60, widthPct);
+    return open({ pool: METEORA.address, lowerPrice: r.lower, upperPrice: r.upper, solLeftAfter: 0.06, ...over });
+  };
+
+  it("bin prices match the SDK, and a price maps back to its own bin", () => {
+    expect(dlmmBinPrice(BS4, -7010)).toBeCloseTo(60.60127481955487, 9);
+    expect(dlmmBinId(BS4, dlmmBinPrice(BS4, -7010), "down")).toBe(-7010);
+    expect(dlmmBinId(BS4, dlmmBinPrice(BS4, -7010), "up")).toBe(-7010);
+    expect(dlmmBinId(BS4, 60.62, "down")).toBe(-7010);
+    expect(dlmmBinId(BS4, 60.62, "up")).toBe(-7009);
+  });
+
+  it("a range covers its bins, never narrower; the probe's ±2% and ±5% bin counts reproduce", () => {
+    const P = dlmmBinPrice(BS4, -7010);
+    for (const [pct, bins] of [[2, 101], [5, 245]] as const) {
+      const r = dlmmBinRange(BS4, P / (1 + pct / 100), P * (1 + pct / 100));
+      expect(Math.abs(r.bins - bins)).toBeLessThanOrEqual(1);
+      expect(dlmmBinPrice(BS4, r.minBinId)).toBeLessThanOrEqual(P / (1 + pct / 100));
+      expect(dlmmBinPrice(BS4, r.maxBinId + 1)).toBeGreaterThanOrEqual(P * (1 + pct / 100));
+    }
+    expect(dlmmMaxRangePct(METEORA)).toBeCloseTo(3.46, 2);
+    const widest = symmetricRange(60, dlmmMaxRangePct(METEORA));
+    expect(dlmmBinRange(METEORA, widest.lower, widest.upper).bins).toBeLessThanOrEqual(LP_MAX_DLMM_BINS);
+  });
+
+  it("accepts a Meteora open that fits one position, and rejects a wider one", () => {
+    expect(validateLpAction(meteoraOpen(3), ctx({ config: meteoraConfig() })).ok).toBe(true);
+    const r = validateLpAction(meteoraOpen(5), ctx({ config: meteoraConfig({ rangeWidthPct: 5 }) }));
+    expect(r.violations.map((v) => v.rule)).toEqual(["lp_range_too_wide"]);
+    // An Orca range has no bin limit.
+    expect(validateLpAction(open(), ctx()).ok).toBe(true);
+  });
+
+  it("refuses a pool on another venue than the strategy's", () => {
+    const r = validateLpAction(meteoraOpen(3), ctx({ config: meteoraConfig({ venue: "orca" }) }));
+    expect(r.violations.map((v) => v.rule)).toEqual(["lp_pool_not_allowed"]);
+  });
+
+  it("an open keeps the position's rent on top of the fee reserve; a close's swap does not need it", () => {
+    expect(lpPositionRentSol(METEORA)).toBe(LP_DLMM_POSITION_RENT_SOL);
+    expect(lpPositionRentSol(LP_POOLS[0]!)).toBe(0);
+    const short = LP_FEE_RESERVE_SOL + LP_DLMM_POSITION_RENT_SOL - 0.001;
+    expect(validateLpAction(meteoraOpen(3, { solLeftAfter: short }), ctx({ config: meteoraConfig() })).violations.map((v) => v.rule)).toEqual(["lp_fee_reserve"]);
+    const closeSwap: LpAction = { ...HOLD_LP(METEORA.address, "gate left", short), kind: "CLOSE", swapUsd: 5, swapImpactBps: 5 };
+    expect(validateLpAction(closeSwap, ctx({ config: meteoraConfig() })).ok).toBe(true);
   });
 });

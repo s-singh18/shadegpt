@@ -105,6 +105,7 @@ describe("LP fine-tune scenarios (synthetic candles)", () => {
           rebalancesToday: rebalancesToday(s.input.state, s.input.now),
           outOfRangeSince: s.input.state.outOfRangeSince,
           pendingTx: s.input.state.pendingSignature !== null,
+          oracleDeviationPct: 0, // replays have no oracle reading: it agrees
         });
         expect(g.violations).toEqual([]);
       }
@@ -126,7 +127,7 @@ describe("LP fine-tune scenarios (synthetic candles)", () => {
   it("checks other pools on every numeric rule, as if allowed; the allow-listed pool exactly as live", () => {
     const s = all.find((x) => x.gold.action === "OPEN")!;
     const plan = planFromDecision(s.input, s.gold);
-    const ctx = { config: s.input.config, paused: false, localWallet: true, now: s.input.now, gateRatio: s.input.stats?.gateRatio ?? null, rebalancesToday: 0, outOfRangeSince: null, pendingTx: false };
+    const ctx = { config: s.input.config, paused: false, localWallet: true, now: s.input.now, gateRatio: s.input.stats?.gateRatio ?? null, rebalancesToday: 0, outOfRangeSince: null, pendingTx: false, oracleDeviationPct: 0 };
     expect(validateForTraining(plan.action, ctx)).toEqual(validateLpAction(plan.action, ctx));
     const other = "2TAgfogn8JRwwTnsGKUa6WUT5Xdv1iMEzfEDMor68X9C";
     const octx = { ...ctx, config: { ...ctx.config, pool: other } };

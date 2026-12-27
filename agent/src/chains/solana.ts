@@ -19,28 +19,59 @@ import { PythPullPriceSource, rpcOwnedAccountReader } from "../adapters/priceSou
 import { ConfidentialSwapExecutor, PoolKeeper, RpcShadePoolVenue, ShadePoolMarket } from "../adapters/shadePool";
 import type { EnclaveKeys } from "../enclave/keys";
 import type { ChainBackend } from "./types";
-import { MockLpVenue } from "../adapters/lpVenue";
+import { MainnetLpVenue, MockLpVenue } from "../adapters/lpVenue";
+import { MeteoraLpVenue } from "../adapters/meteora";
 import { OrcaLpVenue } from "../adapters/orca";
 import { GeckoPoolStats, MockPoolStats } from "../adapters/poolStats";
+import { PaperLpVenue, orcaPaperReader } from "../adapters/paperLp";
+import { MockUsdOracle, PythUsdOracle } from "../adapters/usdOracle";
 import type { LpDeps } from "../lp/evaluate";
 
-/** LP strategies: Orca on mainnet from a local wallet, or an in-memory pool (the default). */
+/** Pyth on mainnet: the push accounts over RPC, then Hermes for whatever they couldn't give fresh. */
+export function lpOracle(cfg: AgentConfig, rpcUrl: string): PythUsdOracle {
+  return new PythUsdOracle({ read: rpcOwnedAccountReader(rpcUrl), hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey });
+}
+
+/** Paper positions on live Orca mainnet reads (LP_VENUE=paper, and the tournament runner). */
+export function paperVenue(cfg: AgentConfig, oracle: PythUsdOracle, dir = path.join(cfg.dataDir, "lp-paper")): PaperLpVenue {
+  const orca = new OrcaLpVenue({ rpcUrl: cfg.lp.rpcUrl, executionEnabled: false, simulateAs: null, priorityFeeMicroLamports: cfg.lp.priorityFeeMicroLamports });
+  return new PaperLpVenue({
+    reader: orcaPaperReader(orca),
+    dir,
+    fundUsd: cfg.lp.paperFundUsd,
+    usdOf: async (symbol) => (await oracle.usd([symbol]))[symbol]?.price,
+  });
+}
+
+/**
+ * LP strategies: Orca and Meteora on mainnet from a local wallet (LP_VENUE=orca, each pool on its
+ * own venue), paper on live Orca reads, or an in-memory pool (the default).
+ */
 export function lpDeps(cfg: AgentConfig): LpDeps {
   if (cfg.lp.venue === "orca") {
+    const chain = { rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.lp.simulateAs, priorityFeeMicroLamports: cfg.lp.priorityFeeMicroLamports };
     return {
-      venue: new OrcaLpVenue({ rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.lp.simulateAs, priorityFeeMicroLamports: cfg.lp.priorityFeeMicroLamports }),
+      venue: new MainnetLpVenue({ orca: new OrcaLpVenue(chain), meteora: new MeteoraLpVenue(chain) }),
       stats: new GeckoPoolStats(),
+      oracle: lpOracle(cfg, cfg.solana.rpcUrl),
       localWallet: true,
       model: createLpModel(cfg),
     };
+  }
+  if (cfg.lp.venue === "paper") {
+    const oracle = lpOracle(cfg, cfg.lp.rpcUrl);
+    return { venue: paperVenue(cfg, oracle), stats: new GeckoPoolStats(), oracle, localWallet: true, model: createLpModel(cfg) };
   }
   // Sample data: a pool whose price swings ±6% over two hours, and whose fees/LVR cycles between
   // 0.70 and 1.60 over five hours (out of step with the price, so the gate opens and closes at
   // different prices), so a dev run shows opens, recentres, and gate closes with the swap back to
   // the deposit mix. The app labels it with a PreviewNote.
+  const pricePath = (t: number) => 60 * (1 + 0.06 * Math.sin((2 * Math.PI * t) / 7_200_000));
   return {
-    venue: new MockLpVenue({ defaultBalances: { a: 0.5, b: 30, sol: 0.5 }, pricePath: (t) => 60 * (1 + 0.06 * Math.sin((2 * Math.PI * t) / 7_200_000)), volumePerDayB: 30_000_000, activeLiquidity: 14_000_000 }),
+    venue: new MockLpVenue({ defaultBalances: { a: 0.5, b: 30, sol: 0.5 }, pricePath, volumePerDayB: 30_000_000, activeLiquidity: 14_000_000 }),
     stats: new MockPoolStats({ gateRatio: 1.5, dailySigma: 0.04 }, { gateRatioPath: (t) => 1.15 + 0.45 * Math.sin((2 * Math.PI * t) / 18_000_000) }),
+    // The sample oracle follows the sample pool, so the cross-check passes.
+    oracle: new MockUsdOracle(() => ({ SOL: pricePath(Date.now()) })),
     localWallet: true,
     model: createLpModel(cfg),
   };
@@ -103,5 +134,6 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
 
 function lpDescribe(cfg: AgentConfig): string {
   if (cfg.lp.venue === "mock") return "; LP: mock pool (sample data)";
-  return `; LP: Orca mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.lp.simulateAs ? `simulated as ${cfg.lp.simulateAs.slice(0, 6)}…` : "simulated"}`;
+  if (cfg.lp.venue === "paper") return `; LP: PAPER on live Orca mainnet reads (nothing sent${cfg.executionEnabled ? ", whatever EXECUTION_ENABLED says" : ""})`;
+  return `; LP: Orca and Meteora mainnet, local wallet, ${cfg.executionEnabled ? "LIVE" : cfg.lp.simulateAs ? `simulated as ${cfg.lp.simulateAs.slice(0, 6)}…` : "simulated"}`;
 }

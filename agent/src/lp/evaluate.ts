@@ -3,7 +3,6 @@
 // a rebalance that failed halfway leaves the funds in the wallet and the next evaluation starts
 // from there. A transaction sent but not confirmed blocks new actions until it resolves.
 import {
-  type Amounts,
   type LpConfig,
   type LpPool,
   type LpPositionSummary,
@@ -12,11 +11,13 @@ import {
   type Violation,
   lpPool,
   lvrEstimate,
+  oracleDeviationPct,
   positionValue,
   validateLpAction,
 } from "@shade/shared";
 import type { LpBalances, LpPositionState, LpSigner, LpTxResult, LpVenue } from "../adapters/lpVenue";
 import type { PoolStatsSource } from "../adapters/poolStats";
+import { type UsdOracle, usdPrices } from "../adapters/usdOracle";
 import { type LpState, type StrategyState, freshLpState, utcDay } from "../state";
 import { type SwapLeg, lpBrief } from "./brief";
 import { LP_LOOKBACKS_H, type LpPromptInput } from "../llm/lpPrompt";
@@ -26,6 +27,8 @@ import { type LpPlan, type PolicyInput, holdPlan, planFromDecision, proposeLpAct
 export interface LpDeps {
   venue: LpVenue;
   stats: PoolStatsSource;
+  /** Pyth USD prices: what the pool's tokens are worth, and the check on the pool's own price. */
+  oracle: UsdOracle;
   /** The position is owned by a local wallet (dev custody): the $50 hard cap applies. */
   localWallet: boolean;
   /** LP_ENGINE=model (dev-only): a local model follows the thesis. Absent: the rules choose. */
@@ -51,8 +54,6 @@ export interface LpEvalContext {
   /** The strategy's evaluation interval (the dev override applies), ms. */
   intervalMs: number;
   signer: LpSigner;
-  /** USD prices from the market (SOL's is the one an LP pool needs). */
-  prices: () => Promise<Amounts>;
   addReceipt: (r: LpReceiptFields) => void;
   /** Pause the strategy with one receipt saying why. */
   standDown: (reason: "blocked" | "failing", status: ReceiptStatus, note: string, valueUsd: number) => void;
@@ -68,13 +69,18 @@ export const LP_STAND_DOWN_AFTER_FAILED = 3;
 const SWAP_RULES = new Set<Violation["rule"]>(["lp_slippage", "lp_fee_reserve"]);
 
 
-/** USD per whole token A and B, from the pool price and the market's prices. null when neither side is priced. */
-export function usdFor(pool: LpPool, price: number, px: Amounts): { a: number; b: number } | null {
-  const known: Record<string, number | undefined> = { USDC: 1, SOL: px.SOL > 0 ? px.SOL : undefined, ETH: px.ETH > 0 ? px.ETH : undefined };
-  const a = known[pool.symbolA];
-  const b = known[pool.symbolB];
-  if (b !== undefined) return { a: a ?? price * b, b };
+/**
+ * USD per whole token A and B. A pool quoted in USDC is valued at its own price (USDC = $1), so
+ * sizing always matches the pool; otherwise token A's oracle price, and B through the pool price
+ * (SOL/JLP: SOL from Pyth, JLP = SOL ÷ price). null when neither side is priced.
+ */
+export function usdFor(pool: LpPool, price: number, oracle: Readonly<Record<string, number | undefined>>): { a: number; b: number } | null {
+  const known = (s: string) => (s === "USDC" ? 1 : (oracle[s] ?? 0) > 0 ? oracle[s] : undefined);
+  const a = known(pool.symbolA);
+  const b = known(pool.symbolB);
+  if (pool.symbolB === "USDC") return { a: price, b: 1 };
   if (a !== undefined) return { a, b: a / price };
+  if (b !== undefined) return { a: price * b, b };
   return null;
 }
 
@@ -108,13 +114,15 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
 
   const poolState = await deps.venue.pool(pool);
   const P = poolState.price;
-  const [position, balances, stats, px] = await Promise.all([
+  const [position, balances, stats, quotes] = await Promise.all([
     deps.venue.position(owner, pool, P),
     deps.venue.balances(owner, pool),
     deps.stats.stats(pool, poolState, config.gateLookbackH),
-    c.prices(),
+    deps.oracle.usd([...new Set([pool.symbolA, pool.symbolB, "SOL"])]).catch(() => ({})),
   ]);
-  const usd = usdFor(pool, P, px);
+  const oracle = usdPrices(quotes);
+  const usd = usdFor(pool, P, oracle);
+  const deviation = oracleDeviationPct(pool, P, oracle);
   if (!usd) {
     c.addReceipt({ status: "error", note: `No USD price for ${pool.name}; holding.`, intentHash: null, portfolioValueUsd: 0 });
     return true;
@@ -182,6 +190,7 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
     rebalancesToday: rebalancesToday(st, now),
     outOfRangeSince: st.outOfRangeSince,
     pendingTx: st.pendingSignature !== null,
+    oracleDeviationPct: deviation,
   };
   let g = validateLpAction(action, gctx);
   // A close whose only refusal is its swap back to the deposit mix still closes, without the swap.
@@ -206,12 +215,13 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
     costsUsd,
     signatures: sigs.slice(0, 6),
     brief: lpBrief(plan, pool, status, swap),
+    oracleDeviationPct: deviation,
     ...(deps.model ? { engine: "model" as const, ...(modelId ? { model: modelId } : {}) } : {}),
   });
 
   if (action.kind === "HOLD") {
     const brief = lpBrief(plan, pool, "hold");
-    st.summary = summarize(pool, P, position, balances, usd, st, stats?.gateRatio ?? null, brief);
+    st.summary = summarize(pool, P, position, balances, usd, st, stats?.gateRatio ?? null, brief, deviation);
     // A hold writes a receipt only when its reason changes: the log shows changes, not every tick.
     if (plan.code !== st.lastHoldCode) {
       st.lastHoldCode = plan.code;
@@ -224,7 +234,7 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
   if (!g.ok) {
     state.consecutiveBlocked++;
     const brief = lpBrief(plan, pool, "blocked");
-    st.summary = summarize(pool, P, position, balances, usd, st, stats?.gateRatio ?? null, brief);
+    st.summary = summarize(pool, P, position, balances, usd, st, stats?.gateRatio ?? null, brief, deviation);
     c.addReceipt({ status: "blocked", note: g.violations.map((v) => v.message).join(" "), intentHash: null, portfolioValueUsd: value0, lp: receiptLp("blocked", [], 0, 0), lpViolations: g.violations });
     if (state.consecutiveBlocked >= LP_STAND_DOWN_AFTER_BLOCKED) {
       c.standDown("blocked", "paused_blocked", `The limits refused ${state.consecutiveBlocked} LP actions in a row (latest: ${g.violations[0]!.rule}). Adjust the strategy, then resume.`, value0);
@@ -249,7 +259,8 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
   const closed = (action.kind === "CLOSE" || action.kind === "REBALANCE") && results[0]?.status === "submitted";
   const feesUsd = closed && position ? position.feesA * usd.a + position.feesB * usd.b : 0;
   const swapCost = swapLeg && swapLeg.status !== "failed" ? action.swapUsd * pool.feeRate : 0;
-  const costsUsd = sigs.length * TX_FEE_SOL * (px.SOL > 0 ? px.SOL : 0) + swapCost;
+  const solUsd = pool.symbolA === "SOL" ? usd.a : (oracle.SOL ?? 0);
+  const costsUsd = sigs.length * TX_FEE_SOL * solUsd + swapCost;
   if (status !== "simulated") {
     st.feesCollectedUsd += feesUsd;
     st.costsUsd += costsUsd;
@@ -294,7 +305,7 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
     : swapLeg.status === "failed" ? "failed"
     : "done";
   const brief = lpBrief(plan, pool, txStatus, swap);
-  st.summary = summarize(pool, P, pos2, bal2, usd, st, stats?.gateRatio ?? null, brief);
+  st.summary = summarize(pool, P, pos2, bal2, usd, st, stats?.gateRatio ?? null, brief, deviation);
   const notes = [
     ...results.map((r) => (r.status === "failed" && r.step === "swap" && exitSwapFailed ? `The swap back to the deposit mix failed: ${r.note ?? "no reason given"}` : r.note)),
     swapRefused.length ? `The swap back to the deposit mix was refused, so the tokens stay as the position left them: ${swapRefused.map((v) => v.message).join(" ")}` : null,
@@ -360,6 +371,7 @@ export function summarize(
   st: LpState,
   gateRatio: number | null,
   brief: string,
+  oracleDeviation: number | null = null,
 ): LpPositionSummary {
   const posValue = position ? positionValue(position.liquidity, price, position.lowerPrice, position.upperPrice) * usd.b : 0;
   const owed = position ? position.feesA * usd.a + position.feesB * usd.b : 0;
@@ -378,6 +390,7 @@ export function summarize(
     costsUsd: st.costsUsd,
     gateRatio,
     holdValueUsd: st.holdA !== null && st.holdB !== null ? st.holdA * usd.a + st.holdB * usd.b : null,
+    oracleDeviationPct: oracleDeviation,
     brief: brief.slice(0, 400),
   };
 }

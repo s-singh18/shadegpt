@@ -14,9 +14,36 @@ export const LP_LOCAL_WALLET_CAP_USD = 50;
 export const LP_FEE_RESERVE_SOL = 0.015;
 /** Rent the agent may spend on accounts that are never refunded (tick arrays), per action. */
 export const LP_UNREFUNDED_RENT_ALLOWANCE_SOL = 0.002;
+/**
+ * An open or rebalance is refused when the pool's price is further than this from the price Pyth
+ * implies, or when Pyth has no fresh price: a manipulated or stale pool price must never set a
+ * range. A close is never refused for it (lp_oracle_divergence in guardrails.ts).
+ */
+export const LP_MAX_ORACLE_DEVIATION_PCT = 1;
 
-export interface LpPool {
-  venue: "orca";
+/**
+ * Pyth USD feeds the LP path reads, by token symbol (USDC counts as $1; a depeg then shows as a
+ * deviation). Feed ids checked against Hermes /v2/price_feeds on 2026-12-26. The push account is
+ * the sponsored shard-0 `PriceUpdateV2` (`getPriceFeedAccountAddress(0, feed)`), the same address
+ * on every cluster; both were live on mainnet, about 18 s old, on 2026-12-26.
+ */
+export const PYTH_USD_FEEDS: Readonly<Record<string, { feedId: string; pushAccount: string }>> = {
+  SOL: { feedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", pushAccount: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE" },
+  JLP: { feedId: "c811abc82b4bad1f9bd711a2773ccaa935b03ecef974236942cec5e0eb845a3a", pushAccount: "2TTGSRSezqFzeLUH8JwRUbtN66XLLaymfYsWRTMjfiMw" },
+};
+
+/**
+ * The pool price against the one Pyth implies (USD of A ÷ USD of B), percent; positive when the
+ * pool is above. null when either side has no oracle price.
+ */
+export function oracleDeviationPct(pool: Pick<LpPool, "symbolA" | "symbolB">, price: number, usd: Readonly<Record<string, number | undefined>>): number | null {
+  const a = pool.symbolA === "USDC" ? 1 : usd[pool.symbolA];
+  const b = pool.symbolB === "USDC" ? 1 : usd[pool.symbolB];
+  if (!(a && a > 0) || !(b && b > 0) || !(price > 0)) return null;
+  return (price / (a / b) - 1) * 100;
+}
+
+interface LpPoolBase {
   address: string;
   name: string;
   mintA: string;
@@ -25,11 +52,82 @@ export interface LpPool {
   symbolB: string;
   decimalsA: number;
   decimalsB: number;
-  tickSpacing: number;
-  /** Pool fee as a fraction (0.0004 = 0.04%). */
+  /** Pool fee as a fraction (0.0004 = 0.04%). Meteora: the base fee; its dynamic fee comes on top. */
   feeRate: number;
   /** Shown beside the pool where it is chosen: why it is listed and what to weigh. */
   note?: string;
+}
+
+/** An Orca Whirlpool: a range is two ticks, aligned to the pool's tick spacing. */
+export interface OrcaLpPool extends LpPoolBase {
+  venue: "orca";
+  tickSpacing: number;
+}
+
+/**
+ * A Meteora DLMM pair: liquidity sits in discrete bins, each `binStep` basis points wide. A
+ * position holds at most LP_MAX_DLMM_BINS bins (adapters/meteora.ts opens it in one transaction).
+ * Token X is A and token Y is B.
+ */
+export interface MeteoraLpPool extends LpPoolBase {
+  venue: "meteora";
+  binStep: number;
+}
+
+export type LpPool = OrcaLpPool | MeteoraLpPool;
+export type LpVenueName = LpPool["venue"];
+
+/**
+ * The widest Meteora position the agent opens, in bins: what one position account holds without a
+ * resize, and what one transaction can create and fill. Measured 2026-12-27 by simulating on
+ * mainnet SOL/USDC: 69 bins took 545k compute units in a 908-byte transaction; 101 bins failed with
+ * InvalidRealloc. Wider ranges need a resize and chunked deposits over several transactions, which
+ * the adapter does not do yet.
+ */
+export const LP_MAX_DLMM_BINS = 70;
+
+/**
+ * Rent a Meteora position account holds while it is open, SOL: refunded on close, but the wallet
+ * must have it on top of the fee reserve (the SDK's POSITION_FEE, 70 bins). An Orca position's
+ * rent (about 0.002 SOL) already fits inside LP_FEE_RESERVE_SOL.
+ */
+export const LP_DLMM_POSITION_RENT_SOL = 0.0419;
+
+/**
+ * The widest ±% range that fits one Meteora position in this pool, with a bin to spare at each edge
+ * (a range rarely starts on a bin edge). ±3.46% at bin step 10.
+ */
+export function dlmmMaxRangePct(pool: MeteoraLpPool): number {
+  return ((1 + pool.binStep / 10_000) ** ((LP_MAX_DLMM_BINS - 2) / 2) - 1) * 100;
+}
+
+/** Refundable rent an open in this pool needs on top of the fee reserve, SOL. */
+export function lpPositionRentSol(pool: LpPool): number {
+  return pool.venue === "meteora" ? LP_DLMM_POSITION_RENT_SOL : 0;
+}
+
+/**
+ * The DLMM bin that holds `price` (token B per token A, whole tokens). Bin i spans
+ * [(1 + binStep/10⁴)^i, (1 + binStep/10⁴)^(i+1)) in raw units; the raw price is the human price
+ * scaled by 10^(decimalsB − decimalsA).
+ */
+export function dlmmBinId(pool: MeteoraLpPool, price: number, round: "down" | "up"): number {
+  const raw = price * 10 ** (pool.decimalsB - pool.decimalsA);
+  const id = Math.log(raw) / Math.log(1 + pool.binStep / 10_000);
+  // A hair of tolerance so a price computed from a bin id maps back to that bin.
+  return round === "down" ? Math.floor(id + 1e-9) : Math.ceil(id - 1e-9);
+}
+
+/** The price at the lower edge of bin `id`, token B per token A. */
+export function dlmmBinPrice(pool: MeteoraLpPool, id: number): number {
+  return (1 + pool.binStep / 10_000) ** id * 10 ** (pool.decimalsA - pool.decimalsB);
+}
+
+/** The bins a range [lower, upper] covers: the lower price's bin through the upper price's. */
+export function dlmmBinRange(pool: MeteoraLpPool, lower: number, upper: number): { minBinId: number; maxBinId: number; bins: number } {
+  const minBinId = dlmmBinId(pool, lower, "down");
+  const maxBinId = Math.max(minBinId, dlmmBinId(pool, upper, "up") - 1);
+  return { minBinId, maxBinId, bins: maxBinId - minBinId + 1 };
 }
 
 /** The pools an LP strategy may use. Anything else is refused by validateLpAction. */
@@ -64,6 +162,24 @@ export const LP_POOLS: readonly LpPool[] = [
     note:
       "Forward test. The backtests' best pool, but it was picked by a screen over the same month it was tested on, so that result is weak evidence. Shallow (about $0.5M), and JLP carries Jupiter perps counterparty risk.",
   },
+  // Meteora DLMM, bin step 10: 70 bins span about ±3.46%, so the range must be ±2% to ±3.4% (the 4 bp
+  // pair, Meteora's deepest, fits only ±1.4% in one position). Deep: about $2.3M TVL and $1.8M a
+  // day of volume on 2026-12-27. Untested by the backtests at this bin step.
+  {
+    venue: "meteora",
+    address: "BGm1tav58oGcsQJehL9WXBFXF7D27vZsKefj4xJKD5Y",
+    name: "SOL/USDC Meteora DLMM 0.1%",
+    mintA: "So11111111111111111111111111111111111111112",
+    mintB: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    symbolA: "SOL",
+    symbolB: "USDC",
+    decimalsA: 9,
+    decimalsB: 6,
+    binStep: 10,
+    feeRate: 0.001,
+    note:
+      "Meteora DLMM, bin step 10. A position holds at most 70 bins, so set the range between ±2% and ±3.4%. Its rent (about 0.042 SOL) comes back on close. Not backtested at this bin step: an engineering run.",
+  },
 ];
 
 export function lpPool(address: string): LpPool | undefined {
@@ -75,7 +191,7 @@ export type LpMode = z.infer<typeof LpMode>;
 
 export const LpConfig = z
   .object({
-    venue: z.literal("orca"),
+    venue: z.enum(["orca", "meteora"]),
     pool: SolanaAddress,
     /** run: manage the position by the rules. exit: close it and stay out. */
     mode: LpMode,
@@ -167,6 +283,8 @@ export const LpPositionSummary = z.object({
   gateRatio: z.number().nullable(),
   /** The deposit's value if it had been held, USD, for the result against holding. */
   holdValueUsd: z.number().nullable(),
+  /** Pool price against Pyth's, percent; null when Pyth had no fresh price. Absent on older snapshots. */
+  oracleDeviationPct: z.number().nullable().optional(),
   brief: z.string().max(400),
 });
 export type LpPositionSummary = z.infer<typeof LpPositionSummary>;
@@ -185,6 +303,8 @@ export const LpReceipt = z.object({
   /** Every transaction the action sent (or simulated), in order. */
   signatures: z.array(z.string().max(100)).max(6),
   brief: z.string().max(400),
+  /** Pool price against Pyth's at the evaluation, percent; null when Pyth had no fresh price. */
+  oracleDeviationPct: z.number().nullable().optional(),
   /** Who chose the action: the rules (default, absent on older receipts) or a local model (dev-only). */
   engine: z.enum(["rules", "model"]).optional(),
   model: z.string().max(120).optional(),

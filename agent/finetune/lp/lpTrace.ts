@@ -213,6 +213,7 @@ export function traceLp(spec: LpSpec, input: LpPromptInput, opts: { swapImpactBp
       rebalancesToday: rebalancesToday(input.state, input.now),
       outOfRangeSince: input.state.outOfRangeSince,
       pendingTx: input.state.pendingSignature !== null,
+      oracleDeviationPct: 0, // replays have no oracle reading: it agrees
     });
     if (!g.ok) {
       lines.push(`Limits: ${g.violations.map((v) => v.message).join(" ")}`);

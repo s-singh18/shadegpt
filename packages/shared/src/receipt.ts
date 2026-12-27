@@ -197,7 +197,7 @@ export const StrategyHealth = z.object({
     .object({
       summary: LpPositionSummary,
       wallet: z.string().max(44),
-      venue: z.enum(["orca", "mock", "paper"]),
+      venue: z.enum(["orca", "meteora", "mainnet", "mock", "paper"]),
     })
     .optional(),
   /** Perp strategies: the position, the agent's perp wallet, and which venue (mock is sample data). */
