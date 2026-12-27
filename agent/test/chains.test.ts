@@ -32,6 +32,16 @@ describe("chain backend", () => {
     expect(await b.activator.activate("anyone", null)).toBe("active");
   });
 
+  it("MARKET=solana on mainnet prices from Pyth only, and needs Hermes for ETH", () => {
+    const main = { NODE_ENV: "test", MARKET: "solana", SOLANA_CLUSTER: "mainnet-beta", SOLANA_VAULT_PROGRAM_ID: PROGRAM };
+    expect(() => readConfig(main)).toThrow(/needs PYTH_API_KEY/);
+    expect(readConfig({ ...main, PYTH_HERMES_URL: "http://hermes.internal:4200" }).solana.pythApiKey).toBeNull();
+    const b = createChainBackend(readConfig({ ...main, PYTH_API_KEY: "k" }), keys);
+    expect(b.describe).toMatch(/prices: Pyth \(push accounts, then Hermes\)/);
+    // Off mainnet nothing changes: Jupiter's price API stays a dev source.
+    expect(createChainBackend(readConfig({ NODE_ENV: "test", MARKET: "solana" }), keys).describe).toMatch(/prices: Jupiter \(dev only\)/);
+  });
+
   it("CHAIN=near still builds the deprecated NEAR backend", () => {
     const b = createChainBackend(readConfig({ NODE_ENV: "test", CHAIN: "near" }), keys);
     expect(b.chain).toBe("near");

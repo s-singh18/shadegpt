@@ -435,6 +435,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     if (cfg.executionEnabled && cfg.solana.cluster !== "mainnet-beta") {
       throw new Error(`EXECUTION_ENABLED=1 needs SOLANA_CLUSTER=mainnet-beta: there is no swap venue on ${cfg.solana.cluster}`);
     }
+    // Mainnet prices come from Pyth only. ETH's sponsored push account updates too rarely to pass
+    // the 60 s freshness check, so ETH needs Hermes; without it every tick would hold.
+    if (cfg.solana.cluster === "mainnet-beta" && !cfg.solana.pythApiKey && hermesNeedsKey(cfg.solana.hermesUrl)) {
+      throw new Error("MARKET=solana on mainnet-beta needs PYTH_API_KEY (or a self-hosted PYTH_HERMES_URL): ETH's sponsored Pyth account updates too rarely to be fresh, so ETH comes from Hermes");
+    }
   }
   cfg.nearRpcCheckUrls = rpcCheckUrls(env, cfg);
   return cfg;

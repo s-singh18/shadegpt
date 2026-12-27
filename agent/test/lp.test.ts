@@ -607,7 +607,7 @@ describe("LP config", () => {
     expect(() => readConfig({ ...env, LP_VENUE: "paper", LP_PAPER_FUND_USD: "0" })).toThrow(/LP_PAPER_FUND_USD/);
     expect(() => readConfig({ ...env, LP_VENUE: "paper", LP_SIMULATE_AS: ACCOUNT })).toThrow(/LP_VENUE=orca/);
     // Paper never writes: with a real market, EXECUTION_ENABLED=1 is allowed (it applies to the market only).
-    expect(readConfig({ ...env, LP_VENUE: "paper", MARKET: "solana", SOLANA_CLUSTER: "mainnet-beta", SOLANA_VAULT_PROGRAM_ID: ACCOUNT, EXECUTION_ENABLED: "1" }).lp.venue).toBe("paper");
+    expect(readConfig({ ...env, LP_VENUE: "paper", MARKET: "solana", SOLANA_CLUSTER: "mainnet-beta", SOLANA_VAULT_PROGRAM_ID: ACCOUNT, PYTH_API_KEY: "k", EXECUTION_ENABLED: "1" }).lp.venue).toBe("paper");
     // With MARKET=mock, EXECUTION_ENABLED=1 would write nothing at all: still refused.
     expect(() => readConfig({ ...env, LP_VENUE: "paper", EXECUTION_ENABLED: "1" })).toThrow(/needs a real market/);
   });

@@ -1,31 +1,12 @@
 // Pyth USD prices for the LP path: push accounts first, Hermes for what they couldn't give fresh.
-import { PRICE_UPDATE_V2, PYTH_RECEIVER_ID, PYTH_USD_FEEDS } from "@shade/shared";
+import { PYTH_RECEIVER_ID, PYTH_USD_FEEDS } from "@shade/shared";
 import { describe, expect, it } from "vitest";
 import type { ReadOwnedAccounts } from "../src/adapters/priceSource";
+import { accounts, update } from "./pythFixtures";
 import { MockUsdOracle, PythUsdOracle, usdPrices } from "../src/adapters/usdOracle";
 
 const NOW_S = 1_800_000_000;
 const now = () => NOW_S * 1000;
-
-/** A fully verified PriceUpdateV2 for a feed: price × 10^expo, published at publishTime. */
-function update(feedId: string, price: bigint, expo: number, publishTime: number): Uint8Array {
-  const L = PRICE_UPDATE_V2;
-  const d = new Uint8Array(L.MIN_LEN);
-  d.set(L.DISCRIMINATOR, 0);
-  d[L.VERIFICATION_LEVEL] = L.FULL;
-  d.set(Buffer.from(feedId, "hex"), L.FEED_ID);
-  const v = new DataView(d.buffer);
-  v.setBigInt64(L.PRICE, price, true);
-  v.setBigUint64(L.CONF, price / 1000n, true);
-  v.setInt32(L.EXPONENT, expo, true);
-  v.setBigInt64(L.PUBLISH_TIME, BigInt(publishTime), true);
-  return d;
-}
-
-const accounts = (byAccount: Record<string, Uint8Array | null>, calls: string[][] = []): ReadOwnedAccounts => async (addrs) => {
-  calls.push(addrs);
-  return addrs.map((a) => (byAccount[a] ? { owner: PYTH_RECEIVER_ID, data: byAccount[a]! } : null));
-};
 
 const SOL = PYTH_USD_FEEDS.SOL!;
 const JLP = PYTH_USD_FEEDS.JLP!;
@@ -40,6 +21,16 @@ describe("PythUsdOracle", () => {
     expect(q.SOL!.source).toBe("pyth-account");
     await o.usd(["SOL"]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("reads USDC and ETH, the vault's other mainnet assets, from their own push accounts", async () => {
+    const USDC = PYTH_USD_FEEDS.USDC!;
+    const ETH = PYTH_USD_FEEDS.ETH!;
+    const calls: string[][] = [];
+    const read = accounts({ [USDC.pushAccount]: update(USDC.feedId, 99_979_955n, -8, NOW_S - 19), [ETH.pushAccount]: update(ETH.feedId, 158_851_635_293n, -8, NOW_S - 30) }, calls);
+    const o = new PythUsdOracle({ read, hermesUrl: "https://hermes.pyth.network", apiKey: null, now });
+    expect(usdPrices(await o.usd(["USDC", "ETH"]))).toEqual({ USDC: 0.99979955, ETH: 1588.51635293 });
+    expect(calls).toEqual([[USDC.pushAccount, ETH.pushAccount]]);
   });
 
   it("leaves out a stale price, or one on the wrong feed or owner: never a guess", async () => {

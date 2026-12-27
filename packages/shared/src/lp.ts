@@ -39,10 +39,17 @@ export const LP_MAX_ORACLE_DEVIATION_PCT = 1;
  * deviation). Feed ids checked against Hermes /v2/price_feeds on 2026-12-26. The push account is
  * the sponsored shard-0 `PriceUpdateV2` (`getPriceFeedAccountAddress(0, feed)`), the same address
  * on every cluster; both were live on mainnet, about 18 s old, on 2026-12-26.
+ *
+ * USDC and ETH (the Solana vault's other mainnet assets, same feed ids as PYTH_FEEDS) added
+ * 2026-12-27; each account checked on mainnet: owned by PYTH_RECEIVER_ID, on its feed. USDC
+ * refreshes about every 30 s like SOL. ETH's account refreshed less often than every 6 minutes,
+ * so past the 60 s freshness limit it is normally stale and ETH comes from Hermes (PYTH_API_KEY).
  */
 export const PYTH_USD_FEEDS: Readonly<Record<string, { feedId: string; pushAccount: string }>> = {
   SOL: { feedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", pushAccount: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE" },
   JLP: { feedId: "c811abc82b4bad1f9bd711a2773ccaa935b03ecef974236942cec5e0eb845a3a", pushAccount: "2TTGSRSezqFzeLUH8JwRUbtN66XLLaymfYsWRTMjfiMw" },
+  USDC: { feedId: "eaa020c61cc479712813461ce153894a96a6c00b21ed0cfc2798d1f9a9e9c94a", pushAccount: "Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX" },
+  ETH: { feedId: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace", pushAccount: "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC" },
 };
 
 /**

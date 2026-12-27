@@ -1,9 +1,12 @@
 // Solana: the agent trades each user's vault (solana/programs/shade_vault) as its delegate.
 //
 //   SolanaVaultMarket: balances from the vault's own token accounts (public on chain, so
-//     balanceSource "vault-public"), prices from Pyth Hermes when there is a key for it (or a
-//     self-hosted Hermes) and from Jupiter's price API otherwise, quotes from Jupiter on mainnet
-//     and a price-derived dry quote elsewhere (Jupiter runs on mainnet only).
+//     balanceSource "vault-public"); quotes from Jupiter on mainnet and a price-derived dry quote
+//     elsewhere (Jupiter runs on mainnet only). Prices set every USD limit the guardrails use, so
+//     on mainnet they come from Pyth only, through a UsdOracle (the sponsored push accounts over
+//     RPC, then Hermes): an asset the deployment trades with no fresh Pyth price throws and the
+//     tick holds, never a DEX-derived fallback. Off mainnet, for dev: Hermes when there is a key
+//     (or a self-hosted Hermes), Jupiter's price API otherwise.
 //   VaultSwapExecutor: begin_swap → Jupiter's swap instructions → end_swap in one transaction,
 //     signed by the per-account delegate key (EnclaveKeys.solanaDelegateFor). The program checks
 //     the caps the owner set and that the output lands back in the vault. Behind EXECUTION_ENABLED,
@@ -21,6 +24,7 @@ import {
   endSwapIx,
   fromBaseUnits,
   priceImpactBps,
+  priceIsFresh,
   sha256Hex,
   solanaAssets,
   toBaseUnits,
@@ -51,6 +55,7 @@ import {
 import { getCreateAssociatedTokenIdempotentInstruction } from "@solana-program/token";
 import { type AgentConfig, hermesNeedsKey } from "../config";
 import type { ExecutionResult, Executor } from "./execution";
+import type { UsdOracle } from "./usdOracle";
 import { fetchJson } from "./http";
 import { chunks, MAX_ACCOUNTS_PER_RPC, type Market, type Quote, QUOTE_TTL_MS, type QuoteRequest } from "./market";
 
@@ -75,6 +80,8 @@ export const JUPITER_PRICE_MINTS: Record<Asset, string> = {
 
 /** How long a price read is reused within a tick (the loop reads prices, then quotes several trades). */
 const PRICE_TTL_MS = 10_000;
+/** A Hermes price older than this is refused (off mainnet; on mainnet the oracle applies its own 60 s). */
+const PRICE_MAX_AGE_SECS = 60;
 
 type Http = <T>(url: string, init?: Parameters<typeof fetchJson>[1]) => Promise<T>;
 /** Raw account data for each address, null where the account doesn't exist. Errors throw. */
@@ -102,10 +109,11 @@ export class SolanaVaultMarket implements Market {
 
   constructor(
     private readonly cfg: AgentConfig,
-    private readonly io: { readAccounts?: ReadAccounts; http?: Http; now?: () => number } = {},
+    private readonly io: { readAccounts?: ReadAccounts; http?: Http; now?: () => number; oracle?: UsdOracle } = {},
   ) {
     this.spl = solanaAssets(cfg.solana.cluster, cfg.solana.usdcMint);
     this.tradable = ASSETS.filter((a) => this.spl[a].mint !== null);
+    if (cfg.solana.cluster === "mainnet-beta" && !io.oracle) throw new Error("SolanaVaultMarket on mainnet-beta needs a Pyth UsdOracle: it never prices from Jupiter there");
   }
 
   private get http(): Http {
@@ -170,7 +178,7 @@ export class SolanaVaultMarket implements Market {
     return out;
   }
 
-  /** Pyth's hosted Hermes needs a key since 2026-08-26; without one, prices come from Jupiter. */
+  /** Off mainnet only. Pyth's hosted Hermes needs a key since 2026-08-26; without one, dev prices come from Jupiter. */
   private usesPyth(): boolean {
     return !!this.cfg.solana.pythApiKey || !hermesNeedsKey(this.cfg.solana.hermesUrl);
   }
@@ -185,7 +193,7 @@ export class SolanaVaultMarket implements Market {
     const px = zeroAmounts();
     for (const a of ASSETS) {
       const p = r.parsed?.find((x) => x.id.replace(/^0x/, "") === PYTH_FEEDS[a]);
-      if (p) px[a] = Number(p.price.price) * 10 ** p.price.expo;
+      if (p && priceIsFresh(Math.floor(this.now() / 1000), p.price.publish_time, PRICE_MAX_AGE_SECS)) px[a] = Number(p.price.price) * 10 ** p.price.expo;
     }
     return px;
   }
@@ -201,13 +209,23 @@ export class SolanaVaultMarket implements Market {
     return px;
   }
 
+  /** Mainnet: Pyth only, fresh, for the assets this deployment trades. */
+  private async oraclePrices(): Promise<Amounts> {
+    const q = await this.io.oracle!.usd(this.tradable);
+    const px = zeroAmounts();
+    for (const a of this.tradable) if (q[a]) px[a] = q[a].price;
+    return px;
+  }
+
   async prices(): Promise<Amounts> {
     const now = this.now();
     if (this.priceCache && now - this.priceCache.at < PRICE_TTL_MS) return this.priceCache.px;
-    const px = this.usesPyth() ? await this.pythPrices() : await this.jupiterPrices();
+    const mainnet = this.cfg.solana.cluster === "mainnet-beta";
+    const px = mainnet ? await this.oraclePrices() : this.usesPyth() ? await this.pythPrices() : await this.jupiterPrices();
     for (const a of this.tradable) {
       // A price the deployment can trade must be there; the others stay 0 (never held, never quoted).
-      if (!(px[a] > 0)) throw new Error(`no ${a} price from ${this.usesPyth() ? "Pyth" : "Jupiter"}`);
+      // Throwing holds the tick: the limits are never computed from a guess (rule 2).
+      if (!(px[a] > 0)) throw new Error(mainnet ? `no fresh Pyth price for ${a}` : `no ${a} price from ${this.usesPyth() ? "Pyth" : "Jupiter"}`);
     }
     this.priceCache = { at: now, px };
     return px;
@@ -223,6 +241,9 @@ export class SolanaVaultMarket implements Market {
     const j = await this.jupiterQuote(req);
     const outHuman = fromUnits(j.outAmount, this.spl[req.toAsset].decimals);
     const minHuman = fromUnits(j.otherAmountThreshold, this.spl[req.toAsset].decimals);
+    // Both sides at Pyth's prices, so priceImpactBps is also the cross-check of Jupiter against
+    // Pyth (the LP path's lp_oracle_divergence): a route paying less than Pyth implies reads as
+    // impact, and the guardrails refuse it past the strategy's limit.
     const outUsd = outHuman * px[req.toAsset];
     return {
       provider: "jupiter",

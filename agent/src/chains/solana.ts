@@ -31,7 +31,10 @@ import { JupiterPerpsVenue } from "../adapters/jupiterPerps";
 import { MockPerpVenue } from "../adapters/perpVenue";
 import type { PerpDeps } from "../perp/evaluate";
 
-/** Pyth on mainnet: the push accounts over RPC, then Hermes for whatever they couldn't give fresh. */
+/**
+ * Pyth on mainnet: the push accounts over RPC, then Hermes for whatever they couldn't give fresh.
+ * solanaBackend builds one per process, so the vault and the LP path share its cache.
+ */
 export function lpOracle(cfg: AgentConfig, rpcUrl: string): PythUsdOracle {
   return new PythUsdOracle({ read: rpcOwnedAccountReader(rpcUrl), hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey });
 }
@@ -51,19 +54,19 @@ export function paperVenue(cfg: AgentConfig, oracle: PythUsdOracle, dir = path.j
  * LP strategies: Orca and Meteora on mainnet from a local wallet (LP_VENUE=orca, each pool on its
  * own venue), paper on live Orca reads, or an in-memory pool (the default).
  */
-export function lpDeps(cfg: AgentConfig): LpDeps {
+export function lpDeps(cfg: AgentConfig, pyth?: PythUsdOracle): LpDeps {
   if (cfg.lp.venue === "orca") {
     const chain = { rpcUrl: cfg.solana.rpcUrl, executionEnabled: cfg.executionEnabled, simulateAs: cfg.lp.simulateAs, priorityFeeMicroLamports: cfg.lp.priorityFeeMicroLamports };
     return {
       venue: new MainnetLpVenue({ orca: new OrcaLpVenue(chain), meteora: new MeteoraLpVenue(chain) }),
       stats: new GeckoPoolStats(),
-      oracle: lpOracle(cfg, cfg.solana.rpcUrl),
+      oracle: pyth ?? lpOracle(cfg, cfg.solana.rpcUrl),
       localWallet: true,
       model: createLpModel(cfg),
     };
   }
   if (cfg.lp.venue === "paper") {
-    const oracle = lpOracle(cfg, cfg.lp.rpcUrl);
+    const oracle = pyth ?? lpOracle(cfg, cfg.lp.rpcUrl);
     return { venue: paperVenue(cfg, oracle), stats: new GeckoPoolStats(), oracle, localWallet: true, model: createLpModel(cfg) };
   }
   // Sample data: a pool whose price swings ±6% over two hours, and whose fees/LVR cycles between
@@ -110,23 +113,27 @@ const QUOTE_PRICE_MAX_AGE_SECS = 120;
 const noActivation: Activator = { activate: async () => "active" };
 
 export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend {
+  // Mainnet reads go through SOLANA_RPC_URL; elsewhere the push accounts are read on mainnet
+  // through LP_RPC_URL (the LP path's paper reads). Built only when something here reads it.
+  const mainnet = cfg.solana.cluster === "mainnet-beta";
+  const pyth = cfg.lp.venue !== "mock" || (cfg.market === "solana" && mainnet) ? lpOracle(cfg, mainnet ? cfg.solana.rpcUrl : cfg.lp.rpcUrl) : undefined;
   const common = {
     chain: "solana" as const,
     withdrawer: new MockWithdrawer(),
     // A Solana address is its own key, so a verified signature needs no on-chain key lookup.
     hasAccessKey: null,
     testnetReceivers: null,
-    lp: lpDeps(cfg),
+    lp: lpDeps(cfg, pyth),
     perp: perpDeps(cfg),
   };
   if (cfg.market === "solana") {
-    const market = new SolanaVaultMarket(cfg);
+    const market = new SolanaVaultMarket(cfg, mainnet ? { oracle: pyth } : {});
     return {
       ...common,
       market,
       executor: new VaultSwapExecutor(cfg, market),
       activator: noActivation,
-      describe: `solana ${cfg.solana.cluster}: vault ${cfg.solana.vaultProgramId}, ${cfg.solana.cluster === "mainnet-beta" ? `Jupiter${cfg.executionEnabled ? "" : " (execution off)"}` : "simulated swaps"}${lpDescribe(cfg)}`,
+      describe: `solana ${cfg.solana.cluster}: vault ${cfg.solana.vaultProgramId}, ${mainnet ? `Jupiter${cfg.executionEnabled ? "" : " (execution off)"}, prices: Pyth (push accounts, then Hermes)` : `simulated swaps, prices: ${cfg.solana.pythApiKey || !hermesNeedsKey(cfg.solana.hermesUrl) ? "Pyth Hermes" : "Jupiter (dev only)"}`}${lpDescribe(cfg)}`,
     };
   }
   if (cfg.market === "shadepool") {

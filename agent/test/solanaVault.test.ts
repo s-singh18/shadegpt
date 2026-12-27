@@ -1,10 +1,12 @@
 // The Solana vault market and executor against fake RPC, Hermes and Jupiter responses.
-import { ataAddress, vaultAddress } from "@shade/shared";
+import { PYTH_USD_FEEDS, ataAddress, vaultAddress } from "@shade/shared";
 import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PythUsdOracle, type PythUsdOracleOptions } from "../src/adapters/usdOracle";
 import { PYTH_FEEDS, SolanaVaultMarket, VaultSwapExecutor, buildVaultSwapInstructions, tokenAmount } from "../src/adapters/solanaVault";
 import { readConfig } from "../src/config";
 import { keysFromRoot } from "../src/enclave/keys";
+import { accounts, update } from "./pythFixtures";
 
 const PROGRAM = "CwM26Q7SXMuDoDzzoU8nW5qUuxZakr4VQTnbhHtBuo72";
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -21,9 +23,17 @@ function tokenAccount(amount: bigint): Uint8Array {
   return b;
 }
 
-const hermes = (prices: Partial<Record<keyof typeof PYTH_FEEDS, number>>) => ({
-  parsed: Object.entries(prices).map(([a, p]) => ({ id: `0x${PYTH_FEEDS[a as keyof typeof PYTH_FEEDS]}`, price: { price: String(Math.round(p! * 1e8)), expo: -8, publish_time: 0 } })),
+const hermes = (prices: Partial<Record<keyof typeof PYTH_FEEDS, number>>, publishTime = Math.floor(Date.now() / 1000)) => ({
+  parsed: Object.entries(prices).map(([a, p]) => ({ id: `0x${PYTH_FEEDS[a as keyof typeof PYTH_FEEDS]}`, price: { price: String(Math.round(p! * 1e8)), expo: -8, publish_time: publishTime } })),
 });
+
+const NOW_S = 1_800_000_000;
+const nowMs = () => NOW_S * 1000;
+const push = (sym: "USDC" | "SOL" | "ETH", price: number, age = 10) => ({ [PYTH_USD_FEEDS[sym]!.pushAccount]: update(PYTH_USD_FEEDS[sym]!.feedId, BigInt(Math.round(price * 1e8)), -8, NOW_S - age) });
+/** Fresh USDC, SOL and ETH push accounts, unless a symbol is overridden. */
+const freshPush = (over: Record<string, Uint8Array | null> = {}) => ({ ...push("USDC", 1), ...push("SOL", 150), ...push("ETH", 3000), ...over });
+const pythOracle = (byAccount: Record<string, Uint8Array | null>, http: PythUsdOracleOptions["http"], owner?: string) =>
+  new PythUsdOracle({ read: accounts(byAccount, [], owner), hermesUrl: "https://hermes.pyth.network", apiKey: "test-key", http, now: nowMs });
 
 describe("SolanaVaultMarket.balances", () => {
   it("reads the vault and its token accounts in one call, in registry order", async () => {
@@ -135,21 +145,82 @@ describe("SolanaVaultMarket prices and quotes", () => {
     await expect(m.quote({ accountId: OWNER, fromAsset: "USDC", toAsset: "ETH", amountIn: 1, slippageBps: 50, execution: "fast", dry: true })).rejects.toThrow(/no mint on devnet/);
   });
 
+  it("refuses a stale Hermes price off mainnet", async () => {
+    const m = new SolanaVaultMarket(cfg(), { http: async <T,>() => hermes({ USDC: 1, SOL: 150 }, Math.floor(Date.now() / 1000) - 120) as T });
+    await expect(m.prices()).rejects.toThrow(/no USDC price from Pyth/);
+  });
+
   it("on mainnet, quotes through Jupiter in SPL units and reports in the loop's units", async () => {
     const urls: string[] = [];
     const m = new SolanaVaultMarket(cfg({ SOLANA_CLUSTER: "mainnet-beta" }), {
+      now: nowMs,
+      oracle: pythOracle(freshPush(), async () => Promise.reject(new Error("no Hermes call expected"))),
       http: async <T,>(url: string) => {
         urls.push(url);
-        if (url.includes("hermes")) return hermes({ USDC: 1, SOL: 150, ETH: 3000, NEAR: 3 }) as T;
         return { inAmount: "10000000", outAmount: "66000000", otherAmountThreshold: "65670000", slippageBps: 50, priceImpactPct: "0.001", routePlan: [] } as T;
       },
     });
     const q = await m.quote({ accountId: OWNER, fromAsset: "USDC", toAsset: "SOL", amountIn: 10, slippageBps: 50, execution: "fast", dry: true });
-    expect(urls[1]).toContain(`inputMint=${USDC_MAIN}&outputMint=${WSOL}&amount=10000000&slippageBps=50`);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain(`inputMint=${USDC_MAIN}&outputMint=${WSOL}&amount=10000000&slippageBps=50`);
     expect(q.provider).toBe("jupiter");
     expect(q.amountOut).toBe("66000000");
     expect(q.minAmountOut).toBe("65670000");
     expect(q.amountOutUsd).toBeCloseTo(9.9);
+    // Valued at Pyth, the route's 1% shortfall is 100 bps of impact: the Jupiter-vs-Pyth cross-check.
+    expect(q.priceImpactBps).toBeCloseTo(100);
+  });
+});
+
+describe("SolanaVaultMarket on mainnet prices from Pyth only", () => {
+  const mainnet = () => cfg({ SOLANA_CLUSTER: "mainnet-beta" });
+  const noJupiter = (urls: string[]) => async <T,>(url: string): Promise<T> => {
+    urls.push(url);
+    throw new Error(`unexpected call ${url}`);
+  };
+
+  it("uses fresh push accounts, with no HTTP call at all", async () => {
+    const urls: string[] = [];
+    const m = new SolanaVaultMarket(mainnet(), { now: nowMs, http: noJupiter(urls), oracle: pythOracle(freshPush(), noJupiter(urls)) });
+    expect(await m.prices()).toEqual({ USDC: 1, SOL: 150, ETH: 3000, NEAR: 0 });
+    expect(urls).toEqual([]);
+  });
+
+  it("asks Hermes for a stale or wrong-owner account", async () => {
+    const asked: string[] = [];
+    const http = async <T,>(url: string): Promise<T> => {
+      asked.push(url);
+      const id = new URL(url).searchParams.get("ids[]")!;
+      return { parsed: [{ id, price: { price: id === PYTH_USD_FEEDS.ETH!.feedId ? "301000000000" : "15100000000", expo: -8, publish_time: NOW_S - 2 } }] } as T;
+    };
+    // ETH's account 300 s old, as its sponsored account usually is: Hermes prices ETH alone.
+    const stale = new SolanaVaultMarket(mainnet(), { now: nowMs, oracle: pythOracle(freshPush(push("ETH", 2900, 300)), http) });
+    expect(await stale.prices()).toEqual({ USDC: 1, SOL: 150, ETH: 3010, NEAR: 0 });
+    expect(asked.map((u) => new URL(u).searchParams.get("ids[]"))).toEqual([PYTH_USD_FEEDS.ETH!.feedId]);
+    // Every account owned by something other than the Pyth receiver: all three from Hermes.
+    asked.length = 0;
+    const forged = new SolanaVaultMarket(mainnet(), { now: nowMs, oracle: pythOracle(freshPush(), http, "11111111111111111111111111111111") });
+    expect((await forged.prices()).SOL).toBe(151);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("throws when neither source is fresh, and never calls Jupiter", async () => {
+    const urls: string[] = [];
+    const hermesStale = async <T,>(url: string): Promise<T> => {
+      urls.push(url);
+      return { parsed: [{ id: new URL(url).searchParams.get("ids[]")!, price: { price: "300000000000", expo: -8, publish_time: NOW_S - 600 } }] } as T;
+    };
+    const m = new SolanaVaultMarket(mainnet(), { now: nowMs, http: noJupiter(urls), oracle: pythOracle(freshPush(push("ETH", 2900, 600)), hermesStale) });
+    await expect(m.prices()).rejects.toThrow(/no fresh Pyth price for ETH/);
+    expect(urls.some((u) => u.includes("/price/v3"))).toBe(false);
+    expect(urls).toHaveLength(1); // the one Hermes request for ETH
+    const down = new SolanaVaultMarket(mainnet(), { now: nowMs, http: noJupiter(urls), oracle: pythOracle({}, hermesStale) });
+    await expect(down.prices()).rejects.toThrow(/no fresh Pyth price for USDC/);
+    expect(urls.some((u) => u.includes("/price/v3"))).toBe(false);
+  });
+
+  it("refuses to run on mainnet without an oracle", () => {
+    expect(() => new SolanaVaultMarket(mainnet())).toThrow(/needs a Pyth UsdOracle/);
   });
 });
 
@@ -177,7 +248,9 @@ describe("VaultSwapExecutor", () => {
     expect(c.executionEnabled).toBe(false);
     const jupQuote = { inAmount: "10000000", outAmount: "66000000", otherAmountThreshold: "65670000", slippageBps: 50, priceImpactPct: "0.001", routePlan: [] };
     const m = new SolanaVaultMarket(c, {
-      http: async <T,>(url: string) => (url.includes("hermes") ? hermes({ USDC: 1, SOL: 150, ETH: 3000, NEAR: 3 }) : jupQuote) as T,
+      now: nowMs,
+      oracle: pythOracle(freshPush(), async () => Promise.reject(new Error("no Hermes call expected"))),
+      http: async <T,>() => jupQuote as T,
     });
     const quote = await m.quote({ accountId: OWNER, fromAsset: "USDC", toAsset: "SOL", amountIn: 10, slippageBps: 50, execution: "fast", dry: true });
     const jupIx = (programId: string) => ({ programId, accounts: [{ pubkey: OWNER, isSigner: false, isWritable: true }], data: "AQID" });
