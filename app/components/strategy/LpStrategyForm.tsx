@@ -3,7 +3,10 @@
 // limits. The strategy is sealed in this browser exactly like a trading strategy; our server gets
 // ciphertext. The position itself is public on chain (anyone can see a wallet's positions).
 import {
+  LP_DEFAULT_UNREFUNDED_RENT_PCT,
   LP_LOCAL_WALLET_CAP_USD,
+  LP_MAX_UNREFUNDED_RENT_PCT,
+  LP_MAX_UNREFUNDED_RENT_SOL,
   LP_POOLS,
   LpConfig,
   dlmmMaxRangePct,
@@ -207,6 +210,19 @@ export function LpStrategyForm({ existing, template }: { existing: OpenedStrateg
           </Row>
           <Row label="Swap price impact" hint="The most any swap (a rebalance's, or the one back to the deposit mix) may lose to price impact.">
             <NumberInput label="Max swap slippage" value={lp.maxSwapSlippageBps} onChange={(v) => set("maxSwapSlippageBps", Math.round(v))} min={1} step={5} suffix="bps" />
+          </Row>
+          <Row
+            label="Rent never refunded"
+            hint={`Opening where the pool has no accounts for the range yet (a new Meteora pool's bin arrays, about 0.052 SOL each) costs rent you never get back. The most an open may spend, as a share of the position: up to ${LP_MAX_UNREFUNDED_RENT_PCT}%, and never more than ${LP_MAX_UNREFUNDED_RENT_SOL} SOL. Only fees pay it back.`}
+          >
+            <NumberInput
+              label="Max rent never refunded"
+              value={lp.maxUnrefundedRentPct ?? LP_DEFAULT_UNREFUNDED_RENT_PCT}
+              onChange={(v) => set("maxUnrefundedRentPct", v)}
+              min={0}
+              step={1}
+              suffix="%"
+            />
           </Row>
         </Card>
       </div>

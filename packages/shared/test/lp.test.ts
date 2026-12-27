@@ -23,6 +23,8 @@ import {
   oracleDeviationPct,
   validateLpAction,
   LP_DLMM_POSITION_RENT_SOL,
+  LP_DEFAULT_UNREFUNDED_RENT_PCT,
+  LP_MAX_UNREFUNDED_RENT_SOL,
   LP_MAX_DLMM_BINS,
   type MeteoraLpPool,
   dlmmBinId,
@@ -62,6 +64,7 @@ const ctx = (over: Partial<LpGuardrailContext> = {}): LpGuardrailContext => ({
   outOfRangeSince: null,
   pendingTx: false,
   oracleDeviationPct: 0.1,
+  solUsd: 60,
   ...over,
 });
 
@@ -106,7 +109,7 @@ describe("validateLpAction", () => {
       [open(), { rebalancesToday: 4 }, "lp_daily_rebalance_limit"],
       [open({ swapImpactBps: 80 }), {}, "lp_slippage"],
       [open({ solLeftAfter: LP_FEE_RESERVE_SOL / 2 }), {}, "lp_fee_reserve"],
-      [open({ unrefundedRentSol: 0.07 }), {}, "lp_unrefunded_rent"],
+      [open({ unrefundedRentSol: 0.13, solLeftAfter: 0.5 }), {}, "lp_unrefunded_rent"],
       [open(), { config: config({ mode: "exit" }) }, "lp_exit_mode"],
       [open(), { oracleDeviationPct: 1.5 }, "lp_oracle_divergence"],
       [open(), { oracleDeviationPct: -1.2 }, "lp_oracle_divergence"],
@@ -277,5 +280,31 @@ describe("Meteora DLMM", () => {
     expect(validateLpAction(meteoraOpen(3, { solLeftAfter: short }), ctx({ config: meteoraConfig() })).violations.map((v) => v.rule)).toEqual(["lp_fee_reserve"]);
     const closeSwap: LpAction = { ...HOLD_LP(METEORA.address, "gate left", short), kind: "CLOSE", swapUsd: 5, swapImpactBps: 5 };
     expect(validateLpAction(closeSwap, ctx({ config: meteoraConfig() })).ok).toBe(true);
+  });
+
+  it("allows rent that is never refunded up to the strategy's share of the position, and keeps it back", () => {
+    // Two bin arrays and the bitmap extension on a fresh pool: 0.1129 SOL, $6.77 at SOL $60.
+    const rent = 0.05214112 * 2 + 0.00865632;
+    expect(rent).toBeLessThanOrEqual(LP_MAX_UNREFUNDED_RENT_SOL);
+    const funded = LP_FEE_RESERVE_SOL + LP_DLMM_POSITION_RENT_SOL + rent;
+    const c = ctx({ config: meteoraConfig() });
+    // $49.5 position: 13.7%, under the 15% default.
+    expect(LP_DEFAULT_UNREFUNDED_RENT_PCT).toBe(15);
+    expect(validateLpAction(meteoraOpen(3, { valueUsd: 49.5, unrefundedRentSol: rent, solLeftAfter: funded }), c).ok).toBe(true);
+    // A smaller position makes the same rent a bigger share: refused, never shrunk.
+    const small = validateLpAction(meteoraOpen(3, { valueUsd: 30, unrefundedRentSol: rent, solLeftAfter: funded }), c);
+    expect(small.violations.map((v) => v.rule)).toEqual(["lp_unrefunded_rent"]);
+    expect(small.violations[0]!.message).toContain("22.6% of the position");
+    // The strategy can lower its own limit (or raise it, to 25%).
+    const strict = ctx({ config: meteoraConfig({ maxUnrefundedRentPct: 5 }) });
+    expect(rules(meteoraOpen(3, { valueUsd: 49.5, unrefundedRentSol: rent, solLeftAfter: funded }), strict)).toEqual(["lp_unrefunded_rent"]);
+    expect(LpConfig.safeParse({ ...meteoraConfig(), maxUnrefundedRentPct: 26 }).success).toBe(false);
+    // The wallet must hold the rent on top of the reserve and the position's refundable rent.
+    expect(rules(meteoraOpen(3, { valueUsd: 49.5, unrefundedRentSol: rent, solLeftAfter: funded - 0.01 }), c)).toEqual(["lp_fee_reserve"]);
+    // No SOL price: the rent can't be weighed, so it is refused. No rent needs no price.
+    expect(rules(meteoraOpen(3, { valueUsd: 49.5, unrefundedRentSol: rent, solLeftAfter: funded }), ctx({ config: meteoraConfig(), solUsd: null }))).toEqual(["lp_unrefunded_rent"]);
+    expect(validateLpAction(meteoraOpen(3), ctx({ config: meteoraConfig(), solUsd: null })).ok).toBe(true);
+    // A failed quote (Infinity) is refused.
+    expect(rules(meteoraOpen(3, { unrefundedRentSol: Number.POSITIVE_INFINITY, solLeftAfter: 1 }), c)).toEqual(["lp_unrefunded_rent"]);
   });
 });

@@ -1,21 +1,13 @@
 "use client";
 // Agent chat's state, shared by the launcher, the floating panel, the docked column and any page that
 // opens the chat with a prompt (the pool page's "Manage with agent"). Messages last for this visit
-// only: they are kept in memory, never stored or sent anywhere (the adapter is the mock, or in a dev
-// build a model on this machine over loopback; see lib/client/agentChat.ts). The floating or docked choice persists, like the sidebar's collapse.
+// only: they are kept in memory in this tab. Signed in with a verified enclave, each turn goes sealed
+// through the enclave to NEAR AI (lib/client/enclaveChat.ts); otherwise replies are the mock's.
+// The floating or docked choice persists, like the sidebar's collapse.
 import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { MODEL_CATALOG, modelInfo } from "@shade/shared";
-import { type ChatAdapter, type ChatMessage, devModelUrl, historyFor, localModelChatAdapter, mockChatAdapter, poolFromPath } from "@/lib/client/agentChat";
-
-/** Dev: the local models the chat can talk to, when the build offers a loopback model server. */
-const DEV_URL = devModelUrl();
-export const DEV_CHAT_MODELS = DEV_URL ? MODEL_CATALOG.filter((m) => m.host === "local") : [];
-
-function adapterFor(id: string | null, fallback: ChatAdapter): ChatAdapter {
-  const m = id ? modelInfo(id) : undefined;
-  return DEV_URL && m && m.host === "local" ? localModelChatAdapter(DEV_URL, m) : fallback;
-}
-
+import { type ChatAdapter, type ChatMessage, historyFor, mockChatAdapter, poolFromPath } from "@/lib/client/agentChat";
+import { enclaveChatAdapter } from "@/lib/client/enclaveChat";
+import { useApp } from "../Providers";
 
 export type ChatMode = "floating" | "docked";
 
@@ -32,13 +24,8 @@ function subscribeMode(onChange: () => void) {
 }
 
 interface AgentChatState {
-  /** The adapter behind the primary model: the mock unless a dev model is chosen. */
+  /** The enclave's adapter when live, else the mock. */
   adapter: ChatAdapter;
-  /** Dev: the catalog model replying (null: the default adapter), and a second one to compare against. */
-  chatModel: string | null;
-  setChatModel: (id: string | null) => void;
-  compareModel: string | null;
-  setCompareModel: (id: string | null) => void;
   open: boolean;
   mode: ChatMode;
   messages: ChatMessage[];
@@ -73,9 +60,12 @@ export function AgentChatProvider({ children, adapter = mockChatAdapter }: { chi
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [thinking, setThinking] = useState(false);
   const [draft, setDraft] = useState("");
-  const [chatModel, setChatModel] = useState<string | null>(null);
-  const [compareModel, setCompareModel] = useState<string | null>(null);
-  const primary = useMemo(() => adapterFor(chatModel, adapter), [chatModel, adapter]);
+  // Live when signed in and the enclave verified: enclavePubKey is null for an unverified one.
+  const { accountId, receiptKey, enclavePubKey } = useApp();
+  const base = useMemo(
+    () => (accountId && receiptKey && enclavePubKey ? enclaveChatAdapter({ accountId, receiptKey, enclavePubKey }) : adapter),
+    [accountId, receiptKey, enclavePubKey, adapter],
+  );
   const seq = useRef(0);
   const nextId = () => `m${++seq.current}`;
 
@@ -95,28 +85,21 @@ export function AgentChatProvider({ children, adapter = mockChatAdapter }: { chi
       setMessages(history);
       setDraft("");
       setThinking(true);
-      // One reply per model, one after another: a single local server swaps models between requests.
-      const targets = compareModel && compareModel !== chatModel ? [chatModel, compareModel] : [chatModel];
       try {
-        for (const target of targets) {
-          const model = target ?? undefined;
-          try {
-            const r = await adapterFor(target, adapter).reply(historyFor(history, target), { path, pool: poolFromPath(path) });
-            setMessages((m) => [...m, { id: nextId(), role: "assistant", text: r.text, actions: r.actions, model }]);
-          } catch (e) {
-            setMessages((m) => [...m, { id: nextId(), role: "assistant", text: `Couldn't answer: ${(e as Error).message}`, model }]);
-          }
-        }
+        const r = await base.reply(historyFor(history, null), { path, pool: poolFromPath(path) });
+        setMessages((m) => [...m, { id: nextId(), role: "assistant", text: r.text, actions: r.actions, ...(r.via ? { via: r.via } : {}) }]);
+      } catch (e) {
+        setMessages((m) => [...m, { id: nextId(), role: "assistant", text: `Couldn't answer: ${(e as Error).message}` }]);
       } finally {
         setThinking(false);
       }
     },
-    [adapter, messages, chatModel, compareModel],
+    [base, messages],
   );
 
   const value = useMemo(
-    () => ({ adapter: primary, chatModel, setChatModel, compareModel, setCompareModel, open, mode, messages, thinking, draft, setDraft, openChat, close, setMode, send, clear }),
-    [primary, chatModel, compareModel, open, mode, messages, thinking, draft, openChat, close, setMode, send, clear],
+    () => ({ adapter: base, open, mode, messages, thinking, draft, setDraft, openChat, close, setMode, send, clear }),
+    [base, open, mode, messages, thinking, draft, openChat, close, setMode, send, clear],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -154,7 +154,7 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
   }
 
   const input: PolicyInput = { config, pool, price: P, stats, position, balances, usd, state: st, localWallet: deps.localWallet, now };
-  let plan: LpPlan;
+  let makePlan: (i: PolicyInput) => LpPlan;
   let modelId: string | undefined;
   if (deps.model) {
     // The model sees the ratio over each lookback; the one the config gates on is already read.
@@ -167,19 +167,35 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
     }
     const r = await deps.model.decide({ ...input, thesis: c.thesis, ratios, sigma24 }).catch(() => null);
     modelId = r?.modelId;
-    plan = r?.decision ? planFromDecision(input, r.decision) : holdPlan(input, "model_invalid", "The model's answer was not a valid LP decision; holding.");
+    const decision = r?.decision;
+    makePlan = (i) => (decision ? planFromDecision(i, decision) : holdPlan(i, "model_invalid", "The model's answer was not a valid LP decision; holding."));
   } else {
-    plan = proposeLpAction(input);
+    makePlan = proposeLpAction;
+  }
+  const opens = (p: LpPlan) => (p.action.kind === "OPEN" || p.action.kind === "REBALANCE") && p.action.lowerPrice !== null && p.action.upperPrice !== null && p.budget !== null;
+  const quoteRent = (p: LpPlan) =>
+    deps.venue.quoteOpenRent(owner, pool, p.action.lowerPrice!, p.action.upperPrice!, p.budget!).catch(() => Number.POSITIVE_INFINITY);
+  let plan = makePlan(input);
+  if (opens(plan)) {
+    const rent = await quoteRent(plan);
+    if (Number.isFinite(rent) && rent > 0) {
+      // Rent that is never refunded is paid from the wallet's SOL: size the position again with it
+      // kept back. The range does not depend on the balances, so the quote still holds; re-quote
+      // only if it moved.
+      const first = plan.action;
+      plan = makePlan({ ...input, unrefundedRentSol: rent });
+      if (opens(plan)) {
+        const same = plan.action.lowerPrice === first.lowerPrice && plan.action.upperPrice === first.upperPrice;
+        plan.action.unrefundedRentSol = same ? rent : await quoteRent(plan);
+      }
+    } else {
+      plan.action.unrefundedRentSol = rent;
+    }
   }
   let action = plan.action;
   if (plan.swap) {
     const q = await deps.venue.quoteSwap(owner, pool, plan.swap.aToB, plan.swap.amountIn).catch(() => null);
     action.swapImpactBps = q ? q.impactBps : Number.POSITIVE_INFINITY;
-  }
-  if ((action.kind === "OPEN" || action.kind === "REBALANCE") && action.lowerPrice !== null && action.upperPrice !== null && plan.budget) {
-    action.unrefundedRentSol = await deps.venue
-      .quoteOpenRent(owner, pool, action.lowerPrice, action.upperPrice, plan.budget)
-      .catch(() => Number.POSITIVE_INFINITY);
   }
   const gctx = {
     config,
@@ -191,6 +207,7 @@ export async function evaluateLp(c: LpEvalContext, deps: LpDeps): Promise<boolea
     outOfRangeSince: st.outOfRangeSince,
     pendingTx: st.pendingSignature !== null,
     oracleDeviationPct: deviation,
+    solUsd: pool.symbolA === "SOL" ? usd.a : pool.symbolB === "SOL" ? usd.b : (oracle.SOL ?? null),
   };
   let g = validateLpAction(action, gctx);
   // A close whose only refusal is its swap back to the deposit mix still closes, without the swap.

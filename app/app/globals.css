@@ -145,6 +145,13 @@ input[type="range"] {
   outline-offset: 2px;
 }
 
+/* Text fields don't get the orange focus outline, including on click. Buttons, checkboxes,
+   sliders and selects keep it. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
 /* Gold glint sweeping across rating stars. */
 @keyframes star-shine {
   0%, 82%, 100% { filter: drop-shadow(0 0 2px rgb(255 210 63 / 0.5)); }

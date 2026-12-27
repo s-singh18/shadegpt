@@ -4,19 +4,21 @@
 model: mlx-community/Qwen3-4B-Instruct-2507-4bit
 train: true
 data: data/mlx
-adapter_path: adapters/qwen3-4b-v7
+adapter_path: adapters/qwen3-4b-v8
+# v8 resumes v6-1000 (still the best checkpoint) instead of a fresh LoRA: same rank, scale and
+# layers, so its weights load as they are.
+resume_adapter_file: adapters/qwen3-4b-v6-1000/adapters.safetensors
 fine_tune_type: lora
 seed: 7
 
-# v7: 15,560 examples (3,600 original + 3,150 v4 and 4,295 v5, each without its alternate family,
-# + 2,400 v6 with the sell-all fix + 2,400 v7, less 285 rows that quote an allocation over 100%)
-# / batch 4 = 3,890 steps per epoch. A fresh run from the base model with v6's settings (v6 was best
-# at 1,000 of 1,600); 1,600 is 0.41 epoch. Checkpoints every 100, so the good region can be scored
-# closely (v5 and v6 swung between checkpoints 200 apart). (v6's run: 13,445 examples,
-# adapters/qwen3-4b-v6, checkpoints every 200.)
-iters: 1600
+# v8: 5,600 examples (2,400 v8 + 1,200 v7 without first_trade + a replay of 500 original, 400 v4,
+# 600 v5 and 500 v6, the sell-all clause on every sell-back again) / batch 4 = 1,400 steps per
+# epoch. 800 steps (0.57 epoch) at a low learning rate, so v6-1000's skills stay and the new ones
+# stack on top. Checkpoints every 100. (v7: a fresh run, 15,560 examples, lr 1e-4, 1,600 steps;
+# no checkpoint beat v6-1000.)
+iters: 800
 batch_size: 4
-learning_rate: 1.0e-4
+learning_rate: 3.0e-5
 num_layers: 16
 lora_parameters:
   rank: 16
@@ -25,10 +27,10 @@ lora_parameters:
 
 # Train only on the assistant's decision, not on the (long, repeated) system prompt.
 mask_prompt: true
-max_seq_length: 1856  # v7 mix: median 1,203 tokens, p99 1,593, max 1,782 (v6: 1,189 / 1,592 / 1,782)
+max_seq_length: 1856  # v8 mix: median 1,305 tokens, p99 1,651, max 1,783 (v7: 1,203 / 1,593 / 1,782)
 grad_checkpoint: true
 
 steps_per_report: 10
-steps_per_eval: 200
+steps_per_eval: 100
 val_batches: 20
 save_every: 100

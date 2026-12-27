@@ -8,6 +8,7 @@ import type { Market } from "../adapters/market";
 import type { Activator } from "../adapters/tradingAccount";
 import type { Withdrawer } from "../adapters/withdraw";
 import type { LpDeps } from "../lp/evaluate";
+import type { PerpDeps } from "../perp/evaluate";
 
 export interface ChainBackend {
   chain: Chain;
@@ -23,6 +24,8 @@ export interface ChainBackend {
   keeper?: { tick(): Promise<string> } | null;
   /** LP strategies (Solana): the venue, the pool stats and the custody mode. */
   lp?: LpDeps | null;
+  /** Perp strategies (Solana): the venue, the hourly candles and the custody mode. */
+  perp?: PerpDeps | null;
   /** One line for the boot log. */
   describe: string;
 }

@@ -37,6 +37,12 @@ export interface PolicyInput {
   state: LpState;
   localWallet: boolean;
   now: number;
+  /**
+   * Rent the open would spend on accounts that are never refunded, SOL (the venue's quote): kept
+   * back from what the position is sized from. evaluateLp quotes it for the planned range, then
+   * plans again with it.
+   */
+  unrefundedRentSol?: number;
 }
 
 /** What to do, plus how to carry it out (the swap that reaches the range's ratio, and the budget). */
@@ -177,8 +183,9 @@ function openAround(
 ): LpPlan {
   const { config, pool, price, usd } = i;
   const { lower, upper } = range ?? symmetricRange(price, targetWidthPct(config, i.stats));
-  // The position's refundable rent (Meteora: about 0.042 SOL) comes out of the same SOL as fees.
-  const reserve = LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL + lpPositionRentSol(pool);
+  // The position's rent (Meteora: about 0.042 SOL, refunded on close) and any rent that is never
+  // refunded come out of the same SOL as fees.
+  const reserve = LP_FEE_RESERVE_SOL + SIZING_MARGIN_SOL + lpPositionRentSol(pool) + (i.unrefundedRentSol ?? 0);
   const solIsA = pool.symbolA === "SOL";
   // SOL needed for fees comes out of token A when A is SOL; otherwise the wallet must hold it apart.
   const spendA = solIsA ? Math.max(0, funds.a - reserve) : funds.a;

@@ -5,13 +5,16 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { type AgentListing, RISK_TONE, STATUS_LABEL, agentById, canHire } from "@/lib/catalog";
-import { type OpenedStrategy, useStrategies } from "@/lib/client/hooks";
+import type { PerpConfig } from "@shade/shared";
+import { type OpenedStrategy, useSnapshot, useStrategies } from "@/lib/client/hooks";
 import { Gate } from "../Gate";
 import { useApp } from "../Providers";
 import { AgentPortrait, PreviewNote, Stars } from "../game";
 import { FinancialStrategyForm, PreviewStrategyForm } from "../strategy/StrategyBuilder";
 import { LpStrategyForm } from "../strategy/LpStrategyForm";
+import { PerpStrategyForm } from "../strategy/PerpStrategyForm";
 import { LpPositionCard } from "./LpPositionCard";
+import { PerpPositionCard } from "./PerpPositionCard";
 import { Loading, Pill } from "../ui";
 import { TradingAccessLine } from "../account/TradingAccessLine";
 import { ActivityLog } from "./ActivityLog";
@@ -148,6 +151,8 @@ function ListingPage({ listing }: { listing: AgentListing }) {
       <Gate>
         {listing.id === "lp-manager" ? (
           <LpStrategyForm existing={null} template={listing} />
+        ) : listing.id === "leverage-trader" ? (
+          <PerpStrategyForm existing={null} template={listing} />
         ) : listing.type === "financial" ? (
           canHire(listing) ? (
             <FinancialStrategyForm existing={null} template={listing} />
@@ -187,9 +192,10 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
   // remount there would silently throw away edits the user hasn't saved yet.
   const formKey = useMemo(() => JSON.stringify(p), [p]);
   const isLp = !!p?.lp;
+  const isPerp = !!p?.perp;
   const sections = [
     { id: "metrics", label: "Metrics" },
-    ...(isLp
+    ...(isLp || isPerp
       ? [
           { id: "position", label: "Position" },
           { id: "activity", label: "Activity log" },
@@ -222,7 +228,15 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
               <ActivityLog strategyId={agent.id} />
             </>
           )}
-          {financial && !isLp && (
+          {p?.perp && (
+            <>
+              <section id="position" className="scroll-mt-20">
+                <PerpPosition strategyId={agent.id} config={p.perp} />
+              </section>
+              <ActivityLog strategyId={agent.id} />
+            </>
+          )}
+          {financial && !isLp && !isPerp && (
             <>
               <section id="trading-account" className="scroll-mt-20">
                 <TradingAccessLine />
@@ -238,6 +252,8 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
             <StrategyHeading>Re-brief your agent or tighten its levers. Saving re-seals it to the enclave.</StrategyHeading>
             {p?.lp ? (
               <LpStrategyForm key={formKey} existing={agent} template={listing} />
+            ) : p?.perp ? (
+              <PerpForm key={formKey} agent={agent} template={listing} />
             ) : p ? (
               <FinancialStrategyForm key={formKey} existing={agent} template={listing} />
             ) : (
@@ -247,5 +263,28 @@ function OwnedAgent({ agent }: { agent: OpenedStrategy }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The perp strategy form, previewing today's stop distance and borrow from the agent's last run. */
+function PerpForm({ agent, template }: { agent: OpenedStrategy; template: AgentListing | null }) {
+  const { data } = useSnapshot();
+  const s = data?.snapshot?.strategies.find((x) => x.id === agent.id)?.perp?.summary;
+  return <PerpStrategyForm existing={agent} template={template} dailySigma={s?.dailySigma ?? null} borrowPctPerHour={s?.borrowPctPerHour ?? null} />;
+}
+
+/** The perp position from the snapshot the enclave seals to this browser (mock until the first run says otherwise). */
+function PerpPosition({ strategyId, config }: { strategyId: string; config: PerpConfig }) {
+  const { data } = useSnapshot();
+  const health = data?.snapshot?.strategies.find((s) => s.id === strategyId);
+  return (
+    <PerpPositionCard
+      summary={health?.perp?.summary ?? null}
+      wallet={health?.perp?.wallet ?? null}
+      venue={health?.perp?.venue ?? "mock"}
+      lookbacksH={config.lookbacksH}
+      maxLossPct={config.maxLossPct}
+      checkedAt={health?.lastEvalAt ?? null}
+    />
   );
 }

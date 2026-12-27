@@ -12,8 +12,21 @@ const SolanaAddress = z.string().refine(isSolanaAddress, "not a Solana address")
 export const LP_LOCAL_WALLET_CAP_USD = 50;
 /** SOL the LP wallet always keeps for transaction fees and the position's refundable rent. */
 export const LP_FEE_RESERVE_SOL = 0.015;
-/** Rent the agent may spend on accounts that are never refunded (tick arrays), per action. */
-export const LP_UNREFUNDED_RENT_ALLOWANCE_SOL = 0.002;
+/**
+ * Rent an open may spend on accounts that are never refunded (Orca tick arrays, Meteora bin arrays
+ * and the bin-array bitmap extension), per action, whatever the strategy says. Two Meteora bin
+ * arrays plus the bitmap extension, the most a 70-bin open on a fresh pool needs, is 0.113 SOL.
+ */
+export const LP_MAX_UNREFUNDED_RENT_SOL = 0.12;
+/**
+ * The default for LpConfig.maxUnrefundedRentPct: rent never refunded, as a percent of the value
+ * the position opens with. 15% lets a $50 position on a fresh Meteora pool pay for two bin arrays
+ * while SOL is under about $65. It is a cost that only fees pay back: a pool earning 2–6% of TVL a
+ * day repays it in days, SOL/USDC (about 0.07% a day) never does.
+ */
+export const LP_DEFAULT_UNREFUNDED_RENT_PCT = 15;
+/** Highest maxUnrefundedRentPct a strategy may set. */
+export const LP_MAX_UNREFUNDED_RENT_PCT = 25;
 /**
  * An open or rebalance is refused when the pool's price is further than this from the price Pyth
  * implies, or when Pyth has no fresh price: a manipulated or stale pool price must never set a
@@ -222,6 +235,11 @@ export const LpConfig = z
      * position returned. Absent means "deposit". An exit the user asks for never swaps.
      */
     exitMix: z.enum(["deposit", "keep"]).optional(),
+    /**
+     * The most rent that is never refunded an open may cost, as a percent of the position's value.
+     * Absent means LP_DEFAULT_UNREFUNDED_RENT_PCT. LP_MAX_UNREFUNDED_RENT_SOL caps it in SOL too.
+     */
+    maxUnrefundedRentPct: z.number().min(0).max(LP_MAX_UNREFUNDED_RENT_PCT).optional(),
   })
   .refine((c) => c.gateLeave <= c.gateEnter, { message: "gateLeave must not be above gateEnter", path: ["gateLeave"] })
   .refine((c) => c.minRangeWidthPct <= c.rangeWidthPct, { message: "rangeWidthPct is under minRangeWidthPct", path: ["rangeWidthPct"] });

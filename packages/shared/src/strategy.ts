@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Levers } from "./levers";
 import { LpConfig } from "./lp";
 import { ModelId } from "./models";
+import { PerpConfig } from "./perpStrategy";
 import { isSolanaAddress } from "./solanaSign";
 
 /** Named NEAR account (alice.near, bob.tg) or a 64-hex implicit account. */
@@ -43,6 +44,8 @@ export const StrategyPayload = z.object({
   levers: Levers,
   /** An LP strategy: manage a concentrated-liquidity position by rules. Absent for swap strategies. */
   lp: LpConfig.optional(),
+  /** A perp strategy: trade one perpetual market by rules, with a stop on every position. Absent otherwise. */
+  perp: PerpConfig.optional(),
   /**
    * The decision model this agent runs on: a MODEL_CATALOG id. Missing means the agent's default.
    * A plain id here, not the catalog check, so the enclave still opens a strategy whose model was

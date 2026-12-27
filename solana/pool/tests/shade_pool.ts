@@ -196,7 +196,32 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     compDefAccount: getCompDefAccAddress(program.programId, Buffer.from(getCompDefAccOffset(circuit)).readUInt32LE()),
   });
 
-  const amount = async (acc: PublicKey) => (await getAccount(conn, acc, "confirmed")).amount;
+  // A load-balanced RPC (Helius on devnet) can answer a read from a node a slot or two behind the
+  // one that confirmed our last transaction. `readSlot` is the newest slot a transaction or callback
+  // we depend on landed in; reads that check results pass it as minContextSlot, so a lagging node
+  // errors (and we retry) rather than returning the account as it was before.
+  let readSlot = 0;
+  async function noteSlot(sig: string) {
+    for (let i = 0; i < 20; i++) {
+      const slot = (await conn.getSignatureStatuses([sig])).value[0]?.slot;
+      if (slot !== undefined) {
+        readSlot = Math.max(readSlot, slot);
+        return;
+      }
+      await sleep(500);
+    }
+  }
+  async function infoAt(pk: PublicKey) {
+    for (let i = 0; ; i++) {
+      try {
+        return await conn.getAccountInfo(pk, { commitment: "confirmed", minContextSlot: readSlot });
+      } catch (e) {
+        if (i >= 20) throw e;
+        await sleep(500);
+      }
+    }
+  }
+  const amount = async (acc: PublicKey) => (LOCALNET ? (await getAccount(conn, acc, "confirmed")).amount : AccountLayout.decode((await infoAt(acc))!.data).amount);
   const poolTokens = async () => ({
     custodyBase: await amount(custodyBase),
     custodyQuote: await amount(custodyQuote),
@@ -204,12 +229,24 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     reserveQuote: await amount(reserveQuote),
   });
 
+  /** Wait for one computation's callback. Localnet's cluster answers in seconds; devnet's can stall
+   *  for minutes and then finish, and a test that gives up early leaves its order in flight for the
+   *  next test to trip over, so on devnet wait it out (and say so). */
+  async function finalized(offset: anchor.BN): Promise<string> {
+    const t0 = Date.now();
+    const sig = await awaitComputationFinalization(provider, offset, program.programId, "confirmed", LOCALNET ? 120_000 : 600_000);
+    const secs = (Date.now() - t0) / 1000;
+    if (secs > 60) console.log(`  slow cluster: computation ${offset.toString()} took ${secs.toFixed(0)} s to finalize`);
+    if (!LOCALNET) await noteSlot(sig);
+    return sig;
+  }
+
   async function mpcStep(label: string, payer: Keypair, queue: (offset: anchor.BN) => Promise<string>): Promise<void> {
     const t0 = Date.now();
     const offset = new anchor.BN(randomBytes(8), "hex");
     track(offset, payer);
     const queueSig = await queue(offset);
-    const callbackSig = await awaitComputationFinalization(provider, offset, program.programId, "confirmed");
+    const callbackSig = await finalized(offset);
     const seconds = (Date.now() - t0) / 1000;
     steps.push({ step: label, seconds, queueCu: await cuOf(queueSig), callbackCu: await cuOf(callbackSig) });
     console.log(`  ⏱ ${label}: ${seconds.toFixed(2)} s`);
@@ -352,7 +389,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
 
   /** Decrypt the owner's (or, with `as`, the agent's) copy of the opening, offline. */
   async function opening(u: User, as: "owner" | "agent" = "owner", cipher?: RescueCipher) {
-    const l = await program.account.ledger.fetch(u.ledger, "confirmed");
+    const l = LOCALNET ? await program.account.ledger.fetch(u.ledger, "confirmed") : program.coder.accounts.decode("ledger", (await infoAt(u.ledger))!.data);
     const n = BigInt((as === "owner" ? l.openingNonce : l.agentOpeningNonce).toString());
     const nonce = Buffer.alloc(16);
     nonce.writeBigUInt64LE(n & ((1n << 64n) - 1n), 0);
@@ -434,8 +471,10 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       .signers([signer.kp])
       .rpc({ skipPreflight, commitment: "confirmed" });
   };
-  const provide = (u: User, add: boolean, isBase: boolean, n: bigint, signer: Party = u, label?: string) =>
-    mpcStep(label ?? `provide (${add ? "add" : "remove"} ${isBase ? "base" : "quote"})`, signer.kp, (o) => queueProvide(u, add, isBase, n, o, signer));
+  /** Pass `refresh = false` after `freshPrice()` + `shareTerms()`, so the order is priced at the
+   *  same price the expected shares were worked out at (on devnet each refresh moves the price). */
+  const provide = (u: User, add: boolean, isBase: boolean, n: bigint, signer: Party = u, label?: string, refresh = true) =>
+    mpcStep(label ?? `provide (${add ? "add" : "remove"} ${isBase ? "base" : "quote"})`, signer.kp, (o) => queueProvide(u, add, isBase, n, o, signer, true, refresh));
   /** The reserve's total shares and value right now: what an order queued now is priced against. */
   const shareTerms = async () => {
     const t = await poolTokens();
@@ -497,11 +536,45 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     pythReceiver ??= new PythSolanaReceiver({ connection: conn, wallet: provider.wallet as any });
     expect(pythReceiver.getPriceFeedAccountAddress(0, PYTH_SOL_USD_FEED).equals(PYTH_SOL_USD_ACCOUNT), "shard-0 SOL/USD push account").to.equal(true);
     const hermes = new HermesClient(HERMES_URL, { accessToken });
-    const upd = await hermes.getLatestPriceUpdates(["0x" + PYTH_SOL_USD_FEED.toString("hex")], { encoding: "base64" });
-    const builder = pythReceiver.newTransactionBuilder({ closeUpdateAccounts: true });
-    await builder.addUpdatePriceFeed(upd.binary.data, 0);
-    const txs = await builder.buildVersionedTransactions({ computeUnitPriceMicroLamports: 1 });
-    await pythReceiver.provider.sendAll(txs, { commitment: "confirmed" });
+    // The builder sends several transactions in turn (open and write the encoded VAA, then post and
+    // close it). A load-balanced RPC can simulate the post on a node that hasn't seen the VAA yet
+    // (WrongVaaOwner): close what the failed attempt left open, then retry once with a fresh update.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const upd = await hermes.getLatestPriceUpdates(["0x" + PYTH_SOL_USD_FEED.toString("hex")], { encoding: "base64" });
+        const builder = pythReceiver.newTransactionBuilder({ closeUpdateAccounts: true });
+        await builder.addUpdatePriceFeed(upd.binary.data, 0);
+        const txs = await builder.buildVersionedTransactions({ computeUnitPriceMicroLamports: 1 });
+        await pythReceiver.provider.sendAll(txs, { commitment: "confirmed" });
+        return;
+      } catch (e) {
+        await closeStrayVaas();
+        if (attempt >= 2) throw e;
+        console.log(`  Pyth price post failed (${String((e as Error).message).split("\n")[0].slice(0, 80)}); retrying once`);
+        await sleep(2_000);
+      }
+    }
+  }
+
+  /** Encoded VAA accounts this wallet opened and a failed Pyth post never closed: close them, which
+   *  returns their rent. Returns the lamports recovered. */
+  async function closeStrayVaas(): Promise<number> {
+    if (LOCALNET || !pythReceiver) return 0;
+    const receiver = pythReceiver;
+    const me = provider.wallet.publicKey;
+    // EncodedVaa: 8-byte discriminator, 1-byte status, then the write authority.
+    const stray = await conn.getProgramAccounts(receiver.wormhole.programId, { commitment: "confirmed", filters: [{ memcmp: { offset: 9, bytes: me.toBase58() } }], dataSlice: { offset: 0, length: 0 } });
+    let got = 0;
+    for (const { pubkey, account } of stray) {
+      try {
+        const ix = await receiver.buildCloseEncodedVaaInstruction(pubkey);
+        await provider.sendAndConfirm(new Transaction().add(ix.instruction), ix.signers, { commitment: "confirmed" });
+        got += account.lamports;
+      } catch (e) {
+        console.log(`  couldn't close stray encoded VAA ${pubkey.toBase58()}: ${String((e as Error).message).split("\n")[0].slice(0, 80)}`);
+      }
+    }
+    return got;
   }
 
   /** Devnet: pull the live Pyth price into the pool and use it for the next expectations. Localnet:
@@ -509,11 +582,13 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   async function freshPrice() {
     if (LOCALNET) return;
     await pushPythPrice();
-    await program.methods
+    const sig = await program.methods
       .refreshPrice()
       .accountsPartial({ pool, priceUpdate: PYTH_SOL_USD_ACCOUNT, reserveBase, reserveQuote })
       .rpc({ commitment: "confirmed" });
-    px = BigInt((await program.account.pool.fetch(pool, "confirmed")).price.toString());
+    // Read the price from a node that has reached the refresh, not one still holding the old price.
+    await noteSlot(sig);
+    px = BigInt(program.coder.accounts.decode("pool", (await infoAt(pool))!.data).price.toString());
   }
 
   after(async () => {
@@ -593,14 +668,27 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // localnet, 0.1 and 30 on devnet, and is credited protocol shares at the value per share.
     lpBase = await tokenAccount(baseMint, lp, sc(100n * BASE_SCALE));
     lpQuote = await tokenAccount(quoteMint, lp, sc(100_000_000_000n));
+    // On devnet each `liquidity` call refreshes the Pyth price first, so each seed is valued at the
+    // price it ran at: keep the token snapshots and value them at that price, not at a later `px`.
+    // The tests size their orders for localnet's stub price (150 quote per base). At devnet's live
+    // price 10 base is worth less, and a reserve that thin in base refuses buys the tests expect to
+    // fill (the circuit's solvency check), so on devnet seed the same value of base instead. The
+    // base mint is a test mint: this costs no SOL, and the LP takes it all back at the end.
+    const seedBaseAmount = LOCALNET ? sc(10n * BASE_SCALE) : (sc(10n * BASE_SCALE) * PRICE) / px;
     const before = await shareTerms();
-    await liquidity(true, true, sc(10n * BASE_SCALE));
+    const beforeTokens = await poolTokens();
+    await liquidity(true, true, seedBaseAmount);
+    const pxBase = px;
     const mid = await shareTerms();
+    const midTokens = await poolTokens();
     await liquidity(true, false, sc(3_000_000_000n));
+    const pxQuote = px;
     const seededTerms = await shareTerms();
-    const seedBase = (sc(10n * BASE_SCALE) * px) / BASE_SCALE;
-    const expectBase = before.T === 0n || before.RV === 0n ? seedBase : (seedBase * before.T) / before.RV;
-    const expectQuote = mid.T === 0n || mid.RV === 0n ? sc(3_000_000_000n) : (sc(3_000_000_000n) * mid.T) / mid.RV;
+    const seedBase = (seedBaseAmount * pxBase) / BASE_SCALE;
+    const rvBefore = beforeTokens.reserveQuote + (beforeTokens.reserveBase * pxBase) / BASE_SCALE;
+    const rvMid = midTokens.reserveQuote + (midTokens.reserveBase * pxQuote) / BASE_SCALE;
+    const expectBase = before.T === 0n || rvBefore === 0n ? seedBase : (seedBase * before.T) / rvBefore;
+    const expectQuote = mid.T === 0n || rvMid === 0n ? sc(3_000_000_000n) : (sc(3_000_000_000n) * mid.T) / rvMid;
     expect(seededTerms.T - before.T, "protocol shares minted at the value per share").to.equal(expectBase + expectQuote);
     expect(seededTerms.protocol - before.protocol).to.equal(expectBase + expectQuote);
     // A stranger can't touch the reserve.
@@ -634,7 +722,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     expect(await poolTokens()).to.deep.equal({
       custodyBase: start.custodyBase - leftover.base,
       custodyQuote: start.custodyQuote - leftover.quote,
-      reserveBase: start.reserveBase + leftover.base + sc(10n * BASE_SCALE),
+      reserveBase: start.reserveBase + leftover.base + seedBaseAmount,
       reserveQuote: start.reserveQuote + leftover.quote + sc(3_000_000_000n),
     });
   });
@@ -666,7 +754,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const offsets = orders.map(() => new anchor.BN(randomBytes(8), "hex"));
     orders.forEach(([u], i) => track(offsets[i], u.kp));
     const sigs = await Promise.all(orders.map(([u, buy, n], i) => queueSwap(u, buy, n, offsets[i], u, true, false)));
-    await Promise.all(offsets.map((o) => awaitComputationFinalization(provider, o, program.programId, "confirmed")));
+    await Promise.all(offsets.map((o) => finalized(o)));
     steps.push({ step: "3 swaps queued concurrently (wall clock)", seconds: (Date.now() - t0) / 1000 });
     for (const o of offsets) await claimRent(o);
     for (const [u, buy, n] of orders) filled(u, buy, n);
@@ -685,15 +773,19 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       for (const needle of leaks) expect(data.includes(needle), "order bytes in a ledger").to.equal(false);
     }
 
+    // The net the settle should move, at the batch's price: worked out now, because `liquidity`
+    // below refreshes the price (on devnet it moves) and the orders were filled at this one.
+    const [[, , qa], [, , qb], [, , bc]] = orders;
+    const quoteNet = qa + qb - sellOut(bc); // users paid in
+    const baseNet = buyOut(qa) + buyOut(qb) - bc; // users took out
+    const pxBatch = px;
+
     // Withdrawing before the epoch settles is refused (custody may not hold the fill yet), and so
     // is removing liquidity.
     await expectFail(() => queueWithdraw(a, true, 1n, new anchor.BN(randomBytes(8), "hex"), undefined, false), "Unsettled");
     await expectFail(() => liquidity(false, false, 1n), "EpochOpen");
 
     const e = await settle();
-    const [[, , qa], [, , qb], [, , bc]] = orders;
-    const quoteNet = qa + qb - sellOut(bc); // users paid in
-    const baseNet = buyOut(qa) + buyOut(qb) - bc; // users took out
     console.log("  epoch net:", JSON.stringify({ quoteNetIn: e.quoteNetIn, quote: e.quoteAmount.toString(), baseNetIn: e.baseNetIn, base: e.baseAmount.toString() }));
     expect([e.quoteNetIn, e.quoteAmount.toString(), e.baseNetIn, e.baseAmount.toString()]).to.deep.equal([true, quoteNet.toString(), false, baseNet.toString()]);
     const after = await poolTokens();
@@ -704,7 +796,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       reserveBase: before.reserveBase - baseNet,
     });
     // The pool's inventory, valued at the mid price, grew: that is the fee (plus rounding).
-    const value = (q: bigint, s: bigint) => q + (s * px) / BASE_SCALE;
+    const value = (q: bigint, s: bigint) => q + (s * pxBatch) / BASE_SCALE;
     const gain = value(after.reserveQuote, after.reserveBase) - value(before.reserveQuote, before.reserveBase);
     console.log(`  reserve value gained at mid: ${gain} quote units (fee ${FEE_BPS} bps on ~600 quote of flow)`);
     expect(gain > 0n).to.equal(true);
@@ -750,7 +842,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       queueProvide(c, true, true, xAdd, offsets[1], c, true, false),
       queueSwap(a, true, qs, offsets[2], a, true, false),
     ]);
-    await Promise.all(offsets.map((o) => awaitComputationFinalization(provider, o, program.programId, "confirmed")));
+    await Promise.all(offsets.map((o) => finalized(o)));
     for (const o of offsets) await claimRent(o);
     const mintedB = sharesMinted(false, qAdd, T, RV);
     const mintedC = sharesMinted(true, xAdd, T, RV);
@@ -804,9 +896,10 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // Shares back to custody: b takes half its shares out as base. c asks to burn more shares than
     // it holds: refused inside the circuit, visible only in the openings.
     const half = b.bal.shares / 2n;
+    await freshPrice();
     const terms = await shareTerms();
     const paid = sharesPaid(true, half, terms.T, terms.RV);
-    await provide(b, false, true, half);
+    await provide(b, false, true, half, b, undefined, false);
     b.bal.shares -= half;
     b.bal.base += paid;
     await expectBalances(b);
@@ -903,7 +996,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     {
       await freshPrice();
       const { T, RV } = await shareTerms();
-      await provide(a, true, false, sc(10_000_000n), agent, "provide (delegate)");
+      await provide(a, true, false, sc(10_000_000n), agent, "provide (delegate)", false);
       a.bal.quote -= sc(10_000_000n);
       a.bal.shares += sharesMinted(false, sc(10_000_000n), T, RV);
       await expectBalances(a, true, agent.cipher);
@@ -970,10 +1063,11 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       const o = await opening(u);
       expect([o.quote, o.base, o.shares]).to.deep.equal([u.bal.quote, u.bal.base, u.bal.shares]);
       if (o.shares === 0n) continue;
+      await freshPrice();
       const { T, RV } = await shareTerms();
       const asBase = sharesPaid(false, o.shares, T, RV) > (await poolTokens()).reserveQuote;
       const paid = sharesPaid(asBase, o.shares, T, RV);
-      await provide(u, false, asBase, o.shares, u, "provide (end of run)");
+      await provide(u, false, asBase, o.shares, u, "provide (end of run)", false);
       u.bal.shares = 0n;
       if (asBase) u.bal.base += paid;
       else u.bal.quote += paid;
@@ -1269,6 +1363,10 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   async function giveBack() {
     const sol = (l: number) => (l / LAMPORTS_PER_SOL).toFixed(6);
     let claimed = 0, unclaimed = 0, closed = 0, swept = 0;
+    // A Pyth post that failed partway (this run or an earlier one) can leave an encoded VAA open.
+    pythReceiver ??= LOCALNET ? undefined : new PythSolanaReceiver({ connection: conn, wallet: provider.wallet as any });
+    const vaaRent = await closeStrayVaas().catch(() => 0);
+    if (vaaRent) console.log(`  closed stray Pyth encoded VAA accounts for ${sol(vaaRent)} SOL`);
     for (const { offset } of [...queued.values()]) {
       const comp = getComputationAccAddress(clusterOffset, offset);
       const lamports = (await conn.getAccountInfo(comp, "confirmed").catch(() => null))?.lamports ?? 0;

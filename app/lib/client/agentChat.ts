@@ -1,10 +1,10 @@
 // Agent chat: the assistant that suggests strategies and sets up agents to manage a position.
 //
-// Only the mock adapter exists today. It answers from canned replies matched by keyword, runs
-// entirely in this tab and sends nothing anywhere. The real adapter will read the user's strategies
-// and positions, so it must run on the same path as agent decisions: the prompt end-to-end
-// encrypted to an attested model (NEAR AI E2EE by default, Phala as the opt-in), with no plaintext
-// reaching our server (CLAUDE.md rule 3; ROADMAP "AI Copilot").
+// Three adapters. The live one (enclaveChat.ts) runs on the same path as agent decisions: each turn
+// sealed to the attested enclave, which asks NEAR AI over E2EE, with no plaintext reaching our
+// server (CLAUDE.md rule 3). The mock answers from canned replies, in this tab only, for visitors
+// who aren't signed in or when no verified enclave is up. Dev builds can also talk to a model on
+// this machine (below).
 
 export type ChatRole = "user" | "assistant";
 
@@ -24,6 +24,8 @@ export interface ChatMessage {
   actions?: ChatAction[];
   /** The catalog model that wrote an assistant reply, when the chat talks to a real model. */
   model?: string;
+  /** Where a reply came from when it isn't a catalog model, e.g. "Qwen3.8-27B · E2EE". */
+  via?: string;
 }
 
 /** What the chat knows about where it was opened. Public data only. */
@@ -36,6 +38,8 @@ export interface ChatContext {
 export interface ChatReply {
   text: string;
   actions: ChatAction[];
+  /** Where the reply came from, shown above it (the enclave adapter sets it). */
+  via?: string;
 }
 
 export interface ChatAdapter {

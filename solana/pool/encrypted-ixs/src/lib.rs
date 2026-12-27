@@ -386,4 +386,480 @@ mod circuits {
         let a = opening(&b, salt, ok);
         (stored.owner.from_arcis(b), Shared::new(owner_key).from_arcis(o), Shared::new(agent_key).from_arcis(a), c.reveal(), ok.reveal())
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // v3: perps (SOL-PERP margined in quote, isolated, one position per owner), against the reserve.
+    //
+    // The spec is packages/shared/src/perps.ts: every function here mirrors one there, with the same
+    // rounding (what a trader pays rounds up, what a trader receives rounds down), and golden tests
+    // hold the two together. The v2 circuits above are untouched: a position lives in its own
+    // account (PerpLedger: Enc<Mxe, Position> plus its openings and commitment) and the aggregate in
+    // the pool's PerpMarket (Enc<Mxe, OpenInterest>). Perp cash moves through the same Flow as swaps
+    // (collateral and fees in, payouts and refunds out), so settle nets it with everything else.
+    // ---------------------------------------------------------------------------------------------
+
+    const BPS: u128 = 10_000;
+    const LEVERAGE_SCALE: u128 = 100;
+    const PROFIT_SCALE: u128 = 100;
+    const BORROW_INDEX_SCALE: u128 = 1_000_000_000;
+
+    pub struct Position {
+        pub is_long: bool,
+        /// Base units. 0 means no position.
+        pub size: u64,
+        /// Fill price at open (quote base units per whole base token).
+        pub entry: u64,
+        pub collateral: u64,
+        /// The pool's public borrow index when the position opened.
+        pub borrow_idx: u64,
+    }
+
+    /// The owner's view of the position, with what opens its commitment in exit mode.
+    pub struct PositionOpening {
+        pub is_long: bool,
+        pub size: u64,
+        pub entry: u64,
+        pub collateral: u64,
+        pub borrow_idx: u64,
+        pub salt: u128,
+        /// false when the last request was refused; the position is then unchanged.
+        pub ok: bool,
+    }
+
+    /// The liquidation keeper's view (the attested enclave's key): the position and nothing else.
+    pub struct KeeperView {
+        pub is_long: bool,
+        pub size: u64,
+        pub entry: u64,
+        pub collateral: u64,
+        pub borrow_idx: u64,
+    }
+
+    pub struct PerpOrder {
+        /// 0 = open, 1 = close (the whole position), 2 = add collateral.
+        pub kind: u8,
+        pub is_long: bool,
+        /// Open: base units.
+        pub size: u64,
+        /// Open: collateral. Add: the amount added.
+        pub collateral: u64,
+    }
+
+    /// Persistent aggregate; settle_epoch_v3 reveals a snapshot. Locked USDC is derived from the
+    /// entry values (perps.ts `lockedTotal`) rather than stored.
+    pub struct OpenInterest {
+        pub long_size: u64,
+        pub long_entry_value: u64,
+        pub long_collateral: u64,
+        pub short_size: u64,
+        pub short_entry_value: u64,
+        pub short_collateral: u64,
+    }
+
+    /// Public pool parameters a perp op needs (perps.ts `PerpParams`), passed as plaintext.
+    pub struct PerpPublic {
+        pub ask: u64,
+        pub bid: u64,
+        pub base_scale: u64,
+        pub borrow_index: u64,
+        pub reserve_quote: u64,
+        pub max_leverage_x100: u64,
+        pub fee_bps: u64,
+        pub max_utilization_bps: u64,
+        pub max_profit_x100: u64,
+    }
+
+    fn no_position() -> Position {
+        Position { is_long: false, size: 0, entry: 0, collateral: 0, borrow_idx: 0 }
+    }
+
+    fn zero_oi() -> OpenInterest {
+        OpenInterest { long_size: 0, long_entry_value: 0, long_collateral: 0, short_size: 0, short_entry_value: 0, short_collateral: 0 }
+    }
+
+    /// SHA3-256(is_long ‖ size ‖ entry ‖ collateral ‖ borrow_idx ‖ salt), 49 bytes: the exit-mode anchor.
+    fn commit_position(p: &Position, salt: u128) -> [u8; 32] {
+        let mut msg = [0u8; 49];
+        msg[0] = if p.is_long { 1 } else { 0 };
+        let a = p.size.to_le_bytes();
+        let b = p.entry.to_le_bytes();
+        let c = p.collateral.to_le_bytes();
+        let d = p.borrow_idx.to_le_bytes();
+        let t = salt.to_le_bytes();
+        for i in 0..8 {
+            msg[1 + i] = a[i];
+            msg[9 + i] = b[i];
+            msg[17 + i] = c[i];
+            msg[25 + i] = d[i];
+        }
+        for i in 0..16 {
+            msg[33 + i] = t[i];
+        }
+        SHA3_256::new().digest(&msg)
+    }
+
+    fn position_opening(p: &Position, salt: u128, ok: bool) -> PositionOpening {
+        PositionOpening { is_long: p.is_long, size: p.size, entry: p.entry, collateral: p.collateral, borrow_idx: p.borrow_idx, salt, ok }
+    }
+
+    fn keeper_view(p: &Position) -> KeeperView {
+        KeeperView { is_long: p.is_long, size: p.size, entry: p.entry, collateral: p.collateral, borrow_idx: p.borrow_idx }
+    }
+
+    fn ceil_div(a: u128, b: u128) -> u128 {
+        (a + b - 1) / b
+    }
+
+    fn sub_floor(a: u128, b: u128) -> u128 {
+        if a > b { a - b } else { 0 }
+    }
+
+    /// perps.ts `pnlAt`, split into a capped gain and a loss (Arcis has no signed integers here).
+    fn gain_loss(p: &Position, price: u128, base_scale: u128, max_profit_x100: u128) -> (u128, u128) {
+        let size = p.size as u128;
+        let entry_val = size * (p.entry as u128) / base_scale;
+        let exit_down = size * price / base_scale;
+        let exit_up = ceil_div(size * price, base_scale);
+        let gain = if p.is_long { sub_floor(exit_down, entry_val) } else { sub_floor(entry_val, exit_up) };
+        let loss = if p.is_long { sub_floor(entry_val, exit_down) } else { sub_floor(exit_up, entry_val) };
+        let cap = entry_val * max_profit_x100 / PROFIT_SCALE;
+        let capped = if gain > cap { cap } else { gain };
+        (capped, loss)
+    }
+
+    /// perps.ts `borrowFee`.
+    fn borrow_owed(p: &Position, borrow_index: u128, base_scale: u128) -> u128 {
+        let entry_val = (p.size as u128) * (p.entry as u128) / base_scale;
+        let delta = sub_floor(borrow_index, p.borrow_idx as u128);
+        ceil_div(entry_val * delta, BORROW_INDEX_SCALE)
+    }
+
+    /// perps.ts `removeFromOi`.
+    fn remove_from_oi(oi: &OpenInterest, p: &Position, base_scale: u128) -> OpenInterest {
+        let entry_val = (p.size as u128) * (p.entry as u128) / base_scale;
+        let mut n = OpenInterest {
+            long_size: oi.long_size,
+            long_entry_value: oi.long_entry_value,
+            long_collateral: oi.long_collateral,
+            short_size: oi.short_size,
+            short_entry_value: oi.short_entry_value,
+            short_collateral: oi.short_collateral,
+        };
+        if p.is_long {
+            n.long_size = sub_floor(oi.long_size as u128, p.size as u128) as u64;
+            n.long_entry_value = sub_floor(oi.long_entry_value as u128, entry_val) as u64;
+            n.long_collateral = sub_floor(oi.long_collateral as u128, p.collateral as u128) as u64;
+        } else {
+            n.short_size = sub_floor(oi.short_size as u128, p.size as u128) as u64;
+            n.short_entry_value = sub_floor(oi.short_entry_value as u128, entry_val) as u64;
+            n.short_collateral = sub_floor(oi.short_collateral as u128, p.collateral as u128) as u64;
+        }
+        n
+    }
+
+    /// Open, close or add collateral (perps.ts `openPosition`, `closePosition`, `addCollateral`).
+    /// Nothing per order is revealed except the two new commitments. Refused, with nothing changed
+    /// and only the openings saying so, when any check fails: never reduced.
+    ///
+    /// `fresh_pos`: the PerpLedger's first use (ignore its stored bytes). `fresh_oi`: the market's
+    /// first perp op. `is_delegate`: refused in v1 (humans first).
+    #[instruction]
+    pub fn perp_v3(
+        stored: Enc<Mxe, Balances>,
+        stored_pos: Enc<Mxe, Position>,
+        order: Enc<Shared, PerpOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        keeper_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        oi_in: Enc<Mxe, OpenInterest>,
+        fresh_pos: bool,
+        fresh_oi: bool,
+        is_delegate: bool,
+        pp: PerpPublic,
+    ) -> (
+        Enc<Mxe, Balances>,
+        Enc<Shared, Opening>,
+        Enc<Shared, Opening>,
+        Enc<Mxe, Position>,
+        Enc<Shared, PositionOpening>,
+        Enc<Shared, KeeperView>,
+        Enc<Mxe, Flow>,
+        Enc<Mxe, OpenInterest>,
+        [u8; 32],
+        [u8; 32],
+    ) {
+        let mut b = stored.to_arcis();
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        let sp = stored_pos.to_arcis();
+        let pos = if fresh_pos { no_position() } else { sp };
+        let so = oi_in.to_arcis();
+        let oi = if fresh_oi { zero_oi() } else { so };
+
+        let max = u64::MAX as u128;
+        let bs = pp.base_scale as u128;
+        let idx = pp.borrow_index as u128;
+        let is_open = o.kind == 0;
+        let is_close = o.kind == 1;
+        let is_add = o.kind == 2;
+        let has_pos = pos.size > 0;
+
+        // --- open ---
+        let price = if o.is_long { pp.ask as u128 } else { pp.bid as u128 };
+        let size = o.size as u128;
+        let coll = o.collateral as u128;
+        let value = size * price / bs;
+        let open_fee = ceil_div(value * (pp.fee_bps as u128), BPS);
+        let debit = coll + open_fee;
+        let n_long_size = if o.is_long { (oi.long_size as u128) + size } else { oi.long_size as u128 };
+        let n_long_val = if o.is_long { (oi.long_entry_value as u128) + value } else { oi.long_entry_value as u128 };
+        let n_long_coll = if o.is_long { (oi.long_collateral as u128) + coll } else { oi.long_collateral as u128 };
+        let n_short_size = if o.is_long { oi.short_size as u128 } else { (oi.short_size as u128) + size };
+        let n_short_val = if o.is_long { oi.short_entry_value as u128 } else { (oi.short_entry_value as u128) + value };
+        let n_short_coll = if o.is_long { oi.short_collateral as u128 } else { (oi.short_collateral as u128) + coll };
+        let locked = (n_long_val + n_short_val) * (pp.max_profit_x100 as u128) / PROFIT_SCALE;
+        let open_quote_in = (f.quote_in as u128) + debit;
+        let open_ok = !is_delegate
+            && !has_pos
+            && size > 0
+            && coll > 0
+            && value > 0
+            && value * LEVERAGE_SCALE <= coll * (pp.max_leverage_x100 as u128)
+            && debit <= (b.quote as u128)
+            && locked * BPS <= (pp.reserve_quote as u128) * (pp.max_utilization_bps as u128)
+            && n_long_size <= max
+            && n_long_val <= max
+            && n_long_coll <= max
+            && n_short_size <= max
+            && n_short_val <= max
+            && n_short_coll <= max
+            && open_quote_in <= max;
+
+        // --- close ---
+        let close_price = if pos.is_long { pp.bid as u128 } else { pp.ask as u128 };
+        let (gain, loss) = gain_loss(&pos, close_price, bs, pp.max_profit_x100 as u128);
+        let close_fee = ceil_div(((pos.size as u128) * close_price / bs) * (pp.fee_bps as u128), BPS);
+        let borrow = borrow_owed(&pos, idx, bs);
+        let plus = (pos.collateral as u128) + gain;
+        let minus = loss + close_fee + borrow;
+        let payout = sub_floor(plus, minus);
+        let close_quote_out = (f.quote_out as u128) + payout;
+        let close_credit = (b.quote as u128) + payout;
+        let close_ok = has_pos
+            && close_quote_out <= max
+            && close_credit <= max
+            // The pool pays out of its reserve plus what this epoch's users paid in.
+            && close_quote_out <= (pp.reserve_quote as u128) + (f.quote_in as u128);
+
+        // --- add collateral ---
+        let add_coll = (pos.collateral as u128) + coll;
+        let add_side_coll = if pos.is_long { (oi.long_collateral as u128) + coll } else { (oi.short_collateral as u128) + coll };
+        let add_quote_in = (f.quote_in as u128) + coll;
+        let add_ok = has_pos && !is_delegate && coll > 0 && coll <= (b.quote as u128) && add_coll <= max && add_side_coll <= max && add_quote_in <= max;
+
+        let ok = (is_open && open_ok) || (is_close && close_ok) || (is_add && add_ok);
+
+        let mut np = Position { is_long: pos.is_long, size: pos.size, entry: pos.entry, collateral: pos.collateral, borrow_idx: pos.borrow_idx };
+        let mut noi = OpenInterest {
+            long_size: oi.long_size,
+            long_entry_value: oi.long_entry_value,
+            long_collateral: oi.long_collateral,
+            short_size: oi.short_size,
+            short_entry_value: oi.short_entry_value,
+            short_collateral: oi.short_collateral,
+        };
+        let removed = remove_from_oi(&oi, &pos, bs);
+        if is_open && open_ok {
+            b.quote = b.quote - (debit as u64);
+            f.quote_in = open_quote_in as u64;
+            np = Position { is_long: o.is_long, size: o.size, entry: price as u64, collateral: o.collateral, borrow_idx: pp.borrow_index };
+            noi.long_size = n_long_size as u64;
+            noi.long_entry_value = n_long_val as u64;
+            noi.long_collateral = n_long_coll as u64;
+            noi.short_size = n_short_size as u64;
+            noi.short_entry_value = n_short_val as u64;
+            noi.short_collateral = n_short_coll as u64;
+        }
+        if is_close && close_ok {
+            b.quote = close_credit as u64;
+            f.quote_out = close_quote_out as u64;
+            np = no_position();
+            noi = removed;
+        }
+        if is_add && add_ok {
+            b.quote = b.quote - o.collateral;
+            f.quote_in = add_quote_in as u64;
+            np.collateral = add_coll as u64;
+            if pos.is_long {
+                noi.long_collateral = add_side_coll as u64;
+            } else {
+                noi.short_collateral = add_side_coll as u64;
+            }
+        }
+
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let psalt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit(&b, salt);
+        let pc = commit_position(&np, psalt);
+        let op = opening(&b, salt, ok);
+        let ap = opening(&b, salt, ok);
+        let po = position_opening(&np, psalt, ok);
+        let kv = keeper_view(&np);
+        (
+            stored.owner.from_arcis(b),
+            Shared::new(owner_key).from_arcis(op),
+            Shared::new(agent_key).from_arcis(ap),
+            Mxe::get().from_arcis(np),
+            Shared::new(owner_key).from_arcis(po),
+            Shared::new(keeper_key).from_arcis(kv),
+            flow_in.owner.from_arcis(f),
+            Mxe::get().from_arcis(noi),
+            c.reveal(),
+            pc.reveal(),
+        )
+    }
+
+    /// perps.ts `liquidate` at the oracle mid. Permissionless: the keeper calls it when its cached
+    /// view says a position is underwater, and anyone may call it as a backstop. Only `liquidated`
+    /// and the commitments are revealed; the program writes the outputs only when it is true, so a
+    /// healthy position is left exactly as it was. The remaining equity, less the liquidation fee,
+    /// goes back to the owner's custody; the rest stays in the reserve.
+    #[instruction]
+    pub fn liquidate_v3(
+        stored: Enc<Mxe, Balances>,
+        stored_pos: Enc<Mxe, Position>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        keeper_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        oi_in: Enc<Mxe, OpenInterest>,
+        mid: u64,
+        base_scale: u64,
+        borrow_index: u64,
+        maint_margin_bps: u64,
+        liq_fee_bps: u64,
+        max_profit_x100: u64,
+    ) -> (
+        Enc<Mxe, Balances>,
+        Enc<Shared, Opening>,
+        Enc<Shared, Opening>,
+        Enc<Mxe, Position>,
+        Enc<Shared, PositionOpening>,
+        Enc<Shared, KeeperView>,
+        Enc<Mxe, Flow>,
+        Enc<Mxe, OpenInterest>,
+        [u8; 32],
+        [u8; 32],
+        bool,
+    ) {
+        let mut b = stored.to_arcis();
+        let pos = stored_pos.to_arcis();
+        let mut f = flow_in.to_arcis();
+        let oi = oi_in.to_arcis();
+        let max = u64::MAX as u128;
+        let bs = base_scale as u128;
+        let m = mid as u128;
+
+        let (gain, loss) = gain_loss(&pos, m, bs, max_profit_x100 as u128);
+        let borrow = borrow_owed(&pos, borrow_index as u128, bs);
+        let plus = (pos.collateral as u128) + gain;
+        let minus = loss + borrow;
+        let mark_value = (pos.size as u128) * m / bs;
+        // equity < maint × mark value, with equity = plus − minus possibly negative:
+        // plus × BPS < (minus × BPS) + mark × maint
+        let under = plus * BPS < minus * BPS + mark_value * (maint_margin_bps as u128);
+        let equity = sub_floor(plus, minus);
+        let refund = sub_floor(equity, ceil_div(mark_value * (liq_fee_bps as u128), BPS));
+        let quote_out = (f.quote_out as u128) + refund;
+        let credit = (b.quote as u128) + refund;
+        let liquidated = pos.size > 0 && under && quote_out <= max && credit <= max;
+
+        let mut np = Position { is_long: pos.is_long, size: pos.size, entry: pos.entry, collateral: pos.collateral, borrow_idx: pos.borrow_idx };
+        let mut noi = OpenInterest {
+            long_size: oi.long_size,
+            long_entry_value: oi.long_entry_value,
+            long_collateral: oi.long_collateral,
+            short_size: oi.short_size,
+            short_entry_value: oi.short_entry_value,
+            short_collateral: oi.short_collateral,
+        };
+        let removed = remove_from_oi(&oi, &pos, bs);
+        if liquidated {
+            b.quote = credit as u64;
+            f.quote_out = quote_out as u64;
+            np = no_position();
+            noi = removed;
+        }
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let psalt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit(&b, salt);
+        let pc = commit_position(&np, psalt);
+        let op = opening(&b, salt, true);
+        let ap = opening(&b, salt, true);
+        let po = position_opening(&np, psalt, true);
+        let kv = keeper_view(&np);
+        (
+            stored.owner.from_arcis(b),
+            Shared::new(owner_key).from_arcis(op),
+            Shared::new(agent_key).from_arcis(ap),
+            stored_pos.owner.from_arcis(np),
+            Shared::new(owner_key).from_arcis(po),
+            Shared::new(keeper_key).from_arcis(kv),
+            flow_in.owner.from_arcis(f),
+            oi_in.owner.from_arcis(noi),
+            c.reveal(),
+            pc.reveal(),
+            liquidated.reveal(),
+        )
+    }
+
+    /// settle_epoch_v2 plus a snapshot of the open interest, which the program needs for the LP's
+    /// NAV (perps.ts `traderLiability`) and for utilization. The OI isn't re-encrypted or written:
+    /// only revealed (as one nested tuple: a circuit returns at most 12 values). `fresh_oi`: no perp op
+    /// has run yet, so the snapshot is zero.
+    #[instruction]
+    pub fn settle_epoch_v3(
+        flow_in: Enc<Mxe, Flow>,
+        fresh: bool,
+        oi_in: Enc<Mxe, OpenInterest>,
+        fresh_oi: bool,
+    ) -> (Enc<Mxe, Flow>, bool, u64, bool, u64, bool, u64, (u64, u64, u64, u64, u64, u64)) {
+        let stored = flow_in.to_arcis();
+        let mut f = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
+        if !fresh {
+            f.quote_in = stored.quote_in;
+            f.quote_out = stored.quote_out;
+            f.base_in = stored.base_in;
+            f.base_out = stored.base_out;
+            f.shares_minted = stored.shares_minted;
+            f.shares_burned = stored.shares_burned;
+        }
+        let so = oi_in.to_arcis();
+        let oi = if fresh_oi { zero_oi() } else { so };
+        let quote_net_in = f.quote_in >= f.quote_out;
+        let quote_amt = if quote_net_in { f.quote_in - f.quote_out } else { f.quote_out - f.quote_in };
+        let base_net_in = f.base_in >= f.base_out;
+        let base_amt = if base_net_in { f.base_in - f.base_out } else { f.base_out - f.base_in };
+        let shares_net_minted = f.shares_minted >= f.shares_burned;
+        let shares_amt = if shares_net_minted { f.shares_minted - f.shares_burned } else { f.shares_burned - f.shares_minted };
+        let zero = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
+        (
+            Mxe::get().from_arcis(zero),
+            quote_net_in.reveal(),
+            quote_amt.reveal(),
+            base_net_in.reveal(),
+            base_amt.reveal(),
+            shares_net_minted.reveal(),
+            shares_amt.reveal(),
+            (
+                oi.long_size.reveal(),
+                oi.long_entry_value.reveal(),
+                oi.long_collateral.reveal(),
+                oi.short_size.reveal(),
+                oi.short_entry_value.reveal(),
+                oi.short_collateral.reveal(),
+            ),
+        )
+    }
 }

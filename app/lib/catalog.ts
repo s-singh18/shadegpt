@@ -129,6 +129,28 @@ export const AGENTS: AgentListing[] = [
     builder: "shadegpt",
   },
   {
+    id: "leverage-trader",
+    name: "Leverage Trader",
+    type: "financial",
+    tagline: "Follows the trend with leverage, and a stop on every position.",
+    brief:
+      "Trades SOL-PERP on Jupiter Perps: long when SOL's 7-, 14- and 30-day trends all point up, short when all three point down (but not while Bitcoin's 30-day trend is up), flat otherwise. Every position opens with a stop-loss, sized so a stop-out costs about 5% of the account, and at most $100 is traded. Rules decide; the limits are checked in code.",
+    intel: [
+      "SOL's hourly closes: the 7-, 14- and 30-day trend readings at 00:00 UTC",
+      "Bitcoin's 30-day trend, which can veto a new short",
+      "Daily volatility, which sets how far away the stop sits",
+      "Jupiter's fees, borrow rate and quoted liquidation price",
+      "Your position and the agent's wallet, read from chain each run",
+    ],
+    proof: ["Every open, stop and close with its reason and transactions", "The trend readings and stop behind each trade", "P&L after fees and borrow against the loss limit"],
+    examplePrompt:
+      "Trade SOL-PERP with the trend: long when the 7-, 14- and 30-day trends all point up, short when all three point down, flat otherwise; no new short while Bitcoin's 30-day trend is up. 2x leverage, a stop on every position, 5% risk per trade, stand down after a 25% loss.",
+    risk: "high",
+    status: "mvp",
+    rating: 4.2,
+    builder: "shadegpt",
+  },
+  {
     id: "risk-guardian",
     name: "Risk Guardian",
     type: "financial",

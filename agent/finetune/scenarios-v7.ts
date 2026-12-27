@@ -33,8 +33,8 @@ export const V7_CYCLE: readonly V7Family[] = [
 export const V7_FRAMES = 4;
 export const V7_HELD_OUT_FRAME = V7_FRAMES - 1;
 
-const cap = (t: string) => t[0]!.toUpperCase() + t.slice(1);
-const opposite = (s: Side): Side => (s === "buy" ? "sell" : "buy");
+export const cap = (t: string) => t[0]!.toUpperCase() + t.slice(1);
+export const opposite = (s: Side): Side => (s === "buy" ? "sell" : "buy");
 const nicePrice = (x: number) => (x >= 100 ? Math.round(x / 5) * 5 : x >= 10 ? Math.round(x) : round(x, 2));
 
 /** Alternation and sell-back sizes. The tick test's pairs are filtered out by tickClash. */
@@ -45,7 +45,7 @@ const ALT_AMTS = [25, 30, 45, 50, 60, 75, 100, 120];
  * alternate tick's $40 every 2 hours, and the held-out wordings (fg_range's "between", the v7
  * shapes' "window", "take turns", "opening trade", "have passed since").
  */
-const TICK_PAIRS: [number, Coin][] = [[65, "SOL"], [70, "SOL"], [35, "ETH"], [55, "ETH"], [45, "SOL"], [50, "NEAR"], [80, "ETH"]];
+export const TICK_PAIRS: [number, Coin][] = [[65, "SOL"], [70, "SOL"], [35, "ETH"], [55, "ETH"], [45, "SOL"], [50, "NEAR"], [80, "ETH"]];
 export function tickClash(t: string, a: string): boolean {
   if (TICK_PAIRS.some(([n, c]) => c === a && new RegExp(`\\$${n}\\b`).test(t))) return true;
   if (/\$40\b/.test(t) && /\b2 hours/.test(t)) return true;
@@ -53,7 +53,7 @@ export function tickClash(t: string, a: string): boolean {
 }
 
 /** Alternation in the v5/v6 training wording (frames 0-2) and a v7 wording held out of training (3). */
-function altThesis(f: number, a: Coin, amt: number, h: number, first: Side): string {
+export function altThesis(f: number, a: Coin, amt: number, h: number, first: Side): string {
   const other = opposite(first);
   const verb = (s: Side) => (s === "buy" ? `buying $${amt} of ${a} with USDC` : `selling $${amt} of ${a} back to USDC`);
   return f === 0 ? `Alternate between ${verb(first)} and ${verb(other)}, starting with a ${first}. Wait at least ${h} hours between trades.`
@@ -63,7 +63,7 @@ function altThesis(f: number, a: Coin, amt: number, h: number, first: Side): str
 }
 
 /** Round trips: v6's training wording (frames 0-2) and a v7 wording held out of training (3). */
-function roundTripThesis(r: Rng, f: number, a: Coin, amt: number, cBuy: Cond, cSell: Cond): string {
+export function roundTripThesis(r: Rng, f: number, a: Coin, amt: number, cBuy: Cond, cSell: Cond): string {
   const C1 = condPhrase(r, cBuy);
   const C2 = condPhrase(r, cSell);
   return f === 0 ? `Buy $${amt} of ${a} when ${C1}. After each buy, sell that $${amt} of ${a} back to USDC once ${C2}. Otherwise hold.`
@@ -72,14 +72,14 @@ function roundTripThesis(r: Rng, f: number, a: Coin, amt: number, cBuy: Cond, cS
     : `Go into ${a} for $${amt} once ${C1}; after that buy, come back out with the same $${amt} once ${C2}. Buys and sells always follow each other.`;
 }
 
-const altBranches = (a: Coin, amt: number, first: Side): Branch[] => {
+export const altBranches = (a: Coin, amt: number, first: Side): Branch[] => {
   const other = opposite(first);
   const br = (side: Side, is: (Side | "none")[]): Branch => ({ when: [{ k: "last", a, is }], side, a, size: { k: "usd", usd: amt }, ...(side === "sell" ? { allIfShort: true } : {}) });
   return [br(first, [other, "none"]), br(other, [first])];
 };
 
 /** A fee-shaved holding after a buy of `amt`: within 5% (sold whole). */
-const feeShaved = (r: Rng, amt: number) => round(amt * (1 - pick(r, FEE_BPS) / 10_000) * (r() < 0.3 ? between(r, 0.962, 1) : 1));
+export const feeShaved = (r: Rng, amt: number) => round(amt * (1 - pick(r, FEE_BPS) / 10_000) * (r() < 0.3 ? between(r, 0.962, 1) : 1));
 
 // ---- the first trade --------------------------------------------------------------------------
 
@@ -363,8 +363,17 @@ function build(r: Rng, family: V7Family, day: MarketDay, f: number, wantSwap: bo
   }
 }
 
+/**
+ * allIfShortWhenShort (default true, as v7 trained and eval-v5 was written): write the sell-all
+ * clause only where it applies. v8 turns it off for v7's training rows (the clause on every
+ * sell-back, as v6 wrote it): no rng call changes, so the same rows come out with that text alone changed.
+ */
+export interface V7Opts {
+  allIfShortWhenShort?: boolean;
+}
+
 /** One v7 scenario, or null when this day and draw can't give the wanted outcome. */
-export function makeV7(r: Rng, family: V7Family, day: MarketDay, f: number, wantSwap: boolean, freqShare: number): Omit<Scenario, "id" | "split"> | null {
+export function makeV7(r: Rng, family: V7Family, day: MarketDay, f: number, wantSwap: boolean, freqShare: number, opts: V7Opts = {}): Omit<Scenario, "id" | "split"> | null {
   const freq = r() < (family === "cap_tight" ? 0.5 : freqShare);
   const block = freq && !wantSwap && r() < 0.15;
   const b = build(r, family, day, f, wantSwap || block);
@@ -372,7 +381,7 @@ export function makeV7(r: Rng, family: V7Family, day: MarketDay, f: number, want
   if (freq && !withFrequency(r, b.st, b.spec, block)) return null;
   if (r() < (family === "cap_tight" ? 0.5 : 0.4)) shiftDayStart(r, b.st, true);
   else if (r() < 0.3) shiftDayStart(r, b.st, false);
-  b.spec.allIfShortWhenShort = true;
+  if (opts.allIfShortWhenShort ?? true) b.spec.allIfShortWhenShort = true;
   const p = input(b.st, b.thesis);
   const t = traceSpec(b.spec, p);
   if (t.bad || (t.gold.action === "SWAP") !== wantSwap) return null;
@@ -385,14 +394,14 @@ export function makeV7(r: Rng, family: V7Family, day: MarketDay, f: number, want
 }
 
 /** `count` v7 scenarios over V7_CYCLE, about `swapShare` SWAP and `freqShare` with the frequency fields. Frames in `frames` only. */
-export function generateV7(r: Rng, days: MarketDay[], count: number, frames: readonly number[], swapShare = 0.5, freqShare = 0.78): Omit<Scenario, "id" | "split">[] {
+export function generateV7(r: Rng, days: MarketDay[], count: number, frames: readonly number[], swapShare = 0.5, freqShare = 0.78, opts: V7Opts = {}): Omit<Scenario, "id" | "split">[] {
   if (!days.length) throw new Error("no market days in range");
   const out: Omit<Scenario, "id" | "split">[] = [];
   for (let i = 0; i < count; i++) {
     const family = V7_CYCLE[i % V7_CYCLE.length]!;
     const wantSwap = r() < swapShare;
     for (let attempt = 0; attempt < 400; attempt++) {
-      const s = makeV7(r, family, pick(r, days), pick(r, frames), attempt < 300 ? wantSwap : !wantSwap, freqShare);
+      const s = makeV7(r, family, pick(r, days), pick(r, frames), attempt < 300 ? wantSwap : !wantSwap, freqShare, opts);
       if (s) {
         out.push(s);
         break;
