@@ -3,17 +3,19 @@
  *
  *   cd agent && npx tsx --env-file-if-exists=.env scripts/perp-wallet.ts <ownerAddress>                 # address, balances, position
  *   cd agent && npx tsx --env-file-if-exists=.env scripts/perp-wallet.ts <ownerAddress> --sweep         # close and send everything back
- *   cd agent && npx tsx --env-file-if-exists=.env scripts/perp-wallet.ts <ownerAddress> --day0 [long|short]
+ *   cd agent && npx tsx --env-file-if-exists=.env scripts/perp-wallet.ts <ownerAddress> --day0 [long|short] [--leverage 1.2]
  *
  * --sweep closes any SOL-PERP position (back to USDC), then sends all the USDC and all the SOL to the
  * owner's address and closes the wallet's token accounts (their rent goes to the owner too). The
  * destination is always the owner the wallet belongs to: there is no way to name another.
  *
  * --day0 is the scripted first trade (docs/perp-agent-local-run.md): $10 of collateral, Jupiter's
- * minimum, at the strategy's leverage, on the day's signal side (long when flat) or the side named,
- * with the strategy's stop. It opens, waits for the fill, reads the position back, closes it and
- * prints what the round trip cost. It goes through the same quote, limits (validatePerpAction) and
- * pre-signing checks as the agent.
+ * minimum, on the day's signal side (long when flat) or the side named, with the default stop. It
+ * trades at the default 2x unless --leverage gives the strategy's own (1.1 to 5, as the strategy
+ * form allows): on a small wallet, $10 at 2x can risk more than the 5% budget at a wide stop. It
+ * opens, waits for the fill, reads the position back, closes it and prints what the round trip
+ * cost. It goes through the same quote, limits (validatePerpAction) and pre-signing checks as the
+ * agent.
  *
  * With EXECUTION_ENABLED=0 every step is checked and simulated, not sent. Reads the same dev root key
  * as the agent (agent/data/dev-root.key), so run it on the machine that runs the agent.
@@ -21,6 +23,7 @@
 import {
   DEFAULT_PERP_CONFIG,
   PERP_MIN_COLLATERAL_USD,
+  PerpConfig,
   type PerpAction,
   type PerpSide,
   ataAddress,
@@ -66,7 +69,14 @@ async function main() {
   const owner = process.argv[2];
   const sweep = process.argv.includes("--sweep");
   const day0 = process.argv.includes("--day0");
-  if (!owner || !isSolanaAddress(owner) || (sweep && day0)) throw new Error("usage: perp-wallet.ts <ownerAddress> [--sweep | --day0 [long|short]]");
+  const usage = "usage: perp-wallet.ts <ownerAddress> [--sweep | --day0 [long|short] [--leverage <1.1 to 5>]]";
+  if (!owner || !isSolanaAddress(owner) || (sweep && day0)) throw new Error(usage);
+  const levAt = process.argv.indexOf("--leverage");
+  if (levAt > 0 && !day0) throw new Error(`--leverage goes with --day0. ${usage}`);
+  // The strategy's leverage, checked against the same bounds the strategy form and the agent use.
+  const lev = levAt > 0 ? PerpConfig.shape.leverage.safeParse(Number(process.argv[levAt + 1])) : null;
+  if (lev && !lev.success) throw new Error(`--leverage takes a number from 1.1 to 5 (got "${process.argv[levAt + 1] ?? ""}"). ${usage}`);
+  const day0Config: PerpConfig = lev?.success ? { ...DEFAULT_PERP_CONFIG, leverage: lev.data } : DEFAULT_PERP_CONFIG;
   const cfg = readConfig({ ...process.env, PERP_SIMULATE_AS: "" });
   if (cfg.attestation !== "dev") throw new Error("the perp wallet is a dev-custody wallet: ATTESTATION=dev only");
   if (cfg.solana.cluster !== "mainnet-beta") throw new Error("set SOLANA_CLUSTER=mainnet-beta and a mainnet SOLANA_RPC_URL");
@@ -87,7 +97,7 @@ async function main() {
     return { m, bal, positions };
   };
   const before = await show();
-  if (day0) return dayZero(venue, k, before);
+  if (day0) return dayZero(venue, k, before, day0Config);
   if (!sweep) return;
 
   for (const p of before.positions) {
@@ -123,8 +133,7 @@ async function main() {
   console.log("\nswept to", owner);
 }
 
-async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; publicKey: string }, now: Awaited<ReturnType<typeof readState>>) {
-  const config = DEFAULT_PERP_CONFIG;
+async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; publicKey: string }, now: Awaited<ReturnType<typeof readState>>, config: PerpConfig) {
   if (now.positions.length) throw new Error("a position is already open: day 0 runs on an empty wallet");
   const t = Date.now();
   const candles = await new BinanceCandles().hourly(PERP_CANDLES_NEEDED, t);
@@ -137,7 +146,7 @@ async function dayZero(venue: JupiterPerpsVenue, k: { secretKey: Uint8Array; pub
   const side: PerpSide = named ?? perpSideOf(signal) ?? "long";
   const stopPct = perpStopPct(sigma, config.stopSigmaK, config.minStopPct, config.maxStopPct);
   const readings = (perpTrendReadings(closes, config.lookbacksH, i) ?? []).map((r) => `${(r * 100).toFixed(1)}%`);
-  console.log(`\nday 0: signal ${signal} (${readings.join(" / ")}), trading ${side}; stop ${stopPct.toFixed(2)}% away`);
+  console.log(`\nday 0: signal ${signal} (${readings.join(" / ")}), trading ${side} at ${config.leverage}x; stop ${stopPct.toFixed(2)}% away`);
 
   const req0 = { market: MARKET, side, collateralUsd: PERP_MIN_COLLATERAL_USD, leverage: config.leverage, stopPrice: 0, maxSlippageBps: config.maxSlippageBps };
   const probe = await venue.quoteOpen(k.publicKey, { ...req0, stopPrice: perpStopPrice(now.m.price, side, stopPct) });

@@ -89,7 +89,8 @@ NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta   # names the cluster only; no URL, no k
 ```
 
 Restart the app, connect your wallet, and open **Agents → Leverage Trader**. The position card shows the agent's wallet address and a **Fund** button.
-- **What Fund sends:** one transaction from your wallet, with 0.03 SOL for fees and rent plus the USDC you choose, up to $100.
+- **What Fund sends:** one transaction from your wallet, with 0.03 SOL for fees and rent plus the USDC you choose, up to $100. Fund once: the loss limit measures from the first balance of $10 or more, so a later top-up loosens it.
+- **How much:** at 2x and 5% risk, the agent needs about $62 of USDC to open at any stop, and about $43 at a 10% stop. With less, Jupiter's $10 minimum collateral makes it hold. Lowering the strategy's leverage fixes that without raising the risk: at 1.2x, $30 opens at stops up to about 12%.
 - **The reserve:** the agent keeps 0.02 SOL in reserve. An open with its stop locks about 0.007 SOL of account rent, which is expected back on close.
 - Funding links your wallet to the agent's on chain.
 
@@ -104,7 +105,9 @@ Restart the app, connect your wallet, and open **Agents → Leverage Trader**. T
    cd agent && npx tsx --env-file-if-exists=.env scripts/perp-wallet.ts <your address> --day0
    ```
 
-   - It opens $10 of collateral (Jupiter's minimum) at 2x on the day's signal side (long if the signal is flat), with the strategy's stop. Add `long` or `short` after `--day0` to choose the side.
+   - It opens $10 of collateral (Jupiter's minimum) on the day's signal side (long if the signal is flat), with the strategy's stop. Add `long` or `short` after `--day0` to choose the side.
+   - It trades at 2x unless you add `--leverage` with your strategy's value, for example `--day0 --leverage 1.2`. On a small wallet, $10 at 2x can risk more than 5% at a wide stop, and the limits refuse it.
+   - Run it once first with `EXECUTION_ENABLED=0` in front of the command (a variable set there overrides `agent/.env`). It then quotes, checks and simulates the open from the funded wallet without sending.
    - It waits for the fill, reads the position back, then closes it.
    - It prints the quote (size, fees, liquidation price, borrow rate) and the round trip's change in USDC and SOL. Record those in the log.
    - It goes through the same checks and limits as the agent, and refuses to run if a position is already open.
