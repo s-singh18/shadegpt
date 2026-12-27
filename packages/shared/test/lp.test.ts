@@ -196,7 +196,7 @@ describe("LpConfig and StrategyPayload", () => {
 
 describe("clmm", () => {
   it("matches the Python harness on amounts, fees/LVR and σ", () => {
-    // Values from agent/research/lp-backtest/harness.py (amounts, fees_over_lvr, daily_sigma).
+    // Values from findings/research/lp-backtest/harness.py (amounts, fees_over_lvr, daily_sigma).
     const pa = 60 / 1.05;
     const pb = 60 * 1.05;
     const mid = amountsForLiquidity(1000, 60, pa, pb);

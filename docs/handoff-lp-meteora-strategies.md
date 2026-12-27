@@ -40,7 +40,7 @@ Agree the shortlist with Sohil before writing any code. The paper-trading follow
   - Exiting to the deposit mix cut the worst drawdown from −17% to −4%.
   - SOL/JLP (correlated legs) is the one pool above 1.0, but only as a forward test.
   - **Family 5** compared Meteora DLMM SOL/USDC with Orca and found them about the same. It modelled the **base fee only**, so Meteora's dynamic fee was not modelled (see idea 1).
-- **The harness:** `agent/research/lp-backtest/` (Python; `harness.py`, `family5_meteora.py`, `fetch.py`). The cached data is not committed. It fetches Meteora pools from `dlmm.datapi.meteora.ag`.
+- **The harness:** `findings/research/lp-backtest/` (Python; `harness.py`, `family5_meteora.py`, `fetch.py`). The cached data is not committed. It fetches Meteora pools from `dlmm.datapi.meteora.ag`.
 - **The live agent:** Orca only.
   - `agent/src/adapters/orca.ts` is the only SDK importer.
   - `agent/src/lp/policy.ts` holds the rules: the gate, the range and the recentre wait.
@@ -129,6 +129,6 @@ Questions to settle with Sohil early:
 
 1. **Read Meridian's code** for concrete rules. Read the LP Agent and Meteora docs for the dynamic fee formula and the data APIs (the DLMM SDK `@meteora-ag/dlmm`, `dlmm.datapi.meteora.ag`). Read 2–3 strategy X posts or Marathon pages if they load.
 2. **Write the shortlist** in a new section of `docs/lp-strategy-research.md`, or a new `docs/lp-meteora-strategies.md`. For each hypothesis give the mechanism, the expected sign, the test, and what the agent would need. Pre-register the pass rule, as before.
-3. **Agree it with Sohil**, then backtest in `agent/research/lp-backtest/`, starting with idea 1 (dynamic fee) and idea 2 (shapes), which reuse the harness.
+3. **Agree it with Sohil**, then backtest in `findings/research/lp-backtest/`, starting with idea 1 (dynamic fee) and idea 2 (shapes), which reuse the harness.
 4. **Survivors go to paper:** a Meteora paper reader behind the `LpVenue` interface, then `lp-paper.ts` variants on fresh data.
 5. ROADMAP: add a **Next up** entry only when the plan is agreed. A brainstorm alone doesn't need one.

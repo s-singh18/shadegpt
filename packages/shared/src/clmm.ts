@@ -3,7 +3,7 @@
 //
 // Prices are human units of token B per token A. Liquidity is in human units too:
 // L_human = L_raw × 10^-(decimalsA + decimalsB)/2, so amounts come out in whole tokens.
-// The same formulas as agent/research/lp-backtest/harness.py, checked against it in the tests.
+// The same formulas as findings/research/lp-backtest/harness.py, checked against it in the tests.
 
 /** Orca's tick base: raw price = 1.0001^tick. */
 const TICK_BASE = 1.0001;

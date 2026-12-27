@@ -53,7 +53,7 @@ function main() {
   }
   const trainSeries = TRAIN_POOLS.flatMap((n) => (loaded.has(n) ? [loaded.get(n)!] : []));
   const evalSeries = EVAL_POOLS.flatMap((n) => (loaded.has(n) ? [loaded.get(n)!] : []));
-  if (!trainSeries.length) throw new Error("no training pools cached: run agent/research/lp-backtest/fetch_all.py first");
+  if (!trainSeries.length) throw new Error("no training pools cached: run findings/research/lp-backtest/fetch_all.py first");
   const poolOf = (name: string): LpPool => loaded.get(name)!.pool;
   console.log(`pools: train ${trainSeries.map((s) => `${s.name} (${s.liqSource})`).join(", ")}; eval ${evalSeries.map((s) => s.name).join(", ")}; held out of training: ${HELD_OUT_POOL}${loaded.has(HELD_OUT_POOL) ? "" : " (not cached yet)"}`);
 
