@@ -14,8 +14,14 @@ export const WorkStrategy = z.object({
   stateEnvelope: SymEnvelope.nullable(),
   /** The browser's long-term memory digest, sealed to the enclave (aad.memory). */
   memoryEnvelope: SealedEnvelope.nullable().default(null),
+  /** The row's revision: bumped on every change to it. Lets the app send only what changed. */
+  rev: z.number().int().nonnegative().optional(),
 });
 export type WorkStrategy = z.infer<typeof WorkStrategy>;
+
+/** A strategy unchanged since the agent's cursor: the agent uses its cached copy at this rev. */
+export const WorkStrategyRef = z.object({ id: z.uuid(), rev: z.number().int().nonnegative() });
+export type WorkStrategyRef = z.infer<typeof WorkStrategyRef>;
 
 export const ApprovalSignature = z.object({
   publicKey: z.string(),
@@ -38,7 +44,15 @@ export const WorkApproval = z.object({
 export type WorkApproval = z.infer<typeof WorkApproval>;
 
 export const WorkResponse = z.object({
+  /**
+   * Every strategy in full, or, when the agent asked with ?since=<cursor>, only those changed
+   * since then; the rest are in `unchanged`. Every strategy is in one list or the other, so one
+   * in neither was deleted.
+   */
   strategies: z.array(WorkStrategy),
+  unchanged: z.array(WorkStrategyRef).optional(),
+  /** Pass back as ?since= next time. Absent from an app that doesn't serve deltas. */
+  cursor: z.number().int().nonnegative().optional(),
   approvals: z.array(WorkApproval),
   /** Strategy ids that already have an undecided approval (don't stack another). */
   pendingApprovalStrategyIds: z.array(z.uuid()),
@@ -53,6 +67,13 @@ export const WorkResponse = z.object({
    * often someone who has already deleted theirs.
    */
   withdrawRequests: z.array(z.object({ accountId: z.string(), requestId: z.uuid(), envelope: SealedEnvelope })).default([]),
+  /**
+   * Every account the app knows, so the agent can publish a delegate/agent key the moment the
+   * account exists — before it has any strategy — and the owner can name the agent on chain right
+   * away. Only account ids cross the wire (no strategy data). Accounts with strategies are included
+   * too, so the agent's publishing pass can simply take the union. Defaulted for an older app.
+   */
+  knownAccounts: z.array(z.string()).default([]),
 });
 export type WorkResponse = z.infer<typeof WorkResponse>;
 
@@ -80,7 +101,18 @@ export const ResultsBatch = z.object({
   approvalUpdates: z.array(z.object({ id: z.uuid(), status: ApprovalFinalStatus })),
   states: z.array(z.object({ strategyId: z.uuid(), envelope: SymEnvelope })),
   strategyStatus: z.array(z.object({ id: z.uuid(), status: StrategyStatus })),
-  snapshots: z.array(z.object({ accountId: z.string(), envelope: SealedEnvelope })),
+  snapshots: z.array(
+    z.object({
+      accountId: z.string(),
+      envelope: SealedEnvelope,
+      /**
+       * Store this snapshot only if the account has none yet. Set for an error snapshot (the market
+       * was down) so a failed read never overwrites the last good snapshot, but a brand-new account
+       * still gets a dated status instead of an endless spinner.
+       */
+      onlyIfAbsent: z.boolean().optional(),
+    }),
+  ),
   agentKeys: z.array(AgentKeyStatement),
   /** Testnet mode: one scoped function-call key per contract the agent must call. */
   agentFunctionKeys: z.array(AgentFunctionKeyStatement),

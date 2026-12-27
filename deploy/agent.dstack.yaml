@@ -42,4 +42,7 @@ services:
       ACCOUNT_KEY_CHECK: rpc
       EXECUTION_ENABLED: ${EXECUTION_ENABLED:-0}
       TICK_SECONDS: "60"
+      # Accounts evaluated at once per tick (one account's strategies stay in order). Bounded by
+      # the NEAR AI rate limit; pnpm bench:load in agent/ measures what a setting buys.
+      TICK_CONCURRENCY: ${TICK_CONCURRENCY:-32}
       CODE_VERSION: ${CODE_VERSION}

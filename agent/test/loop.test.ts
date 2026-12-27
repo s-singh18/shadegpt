@@ -16,6 +16,7 @@ import {
   aad,
   approvalMessage,
   buildDigest,
+  drawdownPct,
   openSym,
   sealSym,
   defaultLevers,
@@ -39,7 +40,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppClient } from "../src/appClient";
 import { type Executor, MockExecutor } from "../src/adapters/execution";
-import { MockMarket } from "../src/adapters/market";
+import { BalanceUnreadableError, MockMarket } from "../src/adapters/market";
 import { MockSignals } from "../src/adapters/signals";
 import { type ActivationOutcome, type Activator, MockActivator } from "../src/adapters/tradingAccount";
 import { MockWithdrawer } from "../src/adapters/withdraw";
@@ -64,9 +65,10 @@ class FakeApp implements AppClient {
   pending = new Set<string>();
   recoveryAuths: WorkResponse["recoveryAuths"] = [];
   withdrawRequests: WorkResponse["withdrawRequests"] = [];
+  knownAccounts: string[] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths, withdrawRequests: this.withdrawRequests };
+    return { strategies: this.strategies, approvals: this.approvals, pendingApprovalStrategyIds: [...this.pending], recoveryAuths: this.recoveryAuths, withdrawRequests: this.withdrawRequests, knownAccounts: this.knownAccounts };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -207,6 +209,22 @@ describe("tick", () => {
     expect((await market.balances(ACCOUNT)).USDC).toBeCloseTo(4900);
   });
 
+  it("seals an error snapshot (onlyIfAbsent) when the market can't be read", async () => {
+    addStrategy();
+    const down = async () => {
+      throw new BalanceUnreadableError("rpc down");
+    };
+    market.balances = down;
+    market.balancesMany = async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError("rpc down")]));
+    await tick(deps(new MockModel("hold")));
+    const snapEntry = app.last.snapshots.find((s) => s.accountId === ACCOUNT)!;
+    expect(snapEntry.onlyIfAbsent).toBe(true);
+    const snap = open(user.secretKey, snapEntry.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(snap.error).toBe("balances_unavailable");
+    expect(snap.valueUsd).toBe(0);
+    expect(snap.strategies).toHaveLength(1);
+  });
+
   it("autopilot: the $500 hard cap blocks a bigger LLM proposal", async () => {
     addStrategy({ autonomy: "autopilot", maxTradeUsd: 1000 });
     await tick(deps(fixed({ amountUsd: 900 })));
@@ -250,6 +268,21 @@ describe("tick", () => {
     clock += 60_000;
     await tick(deps());
     expect(app.last.receipts).toHaveLength(0); // paused: no evaluation
+  });
+
+  it("a withdrawal moves the drawdown baseline instead of pausing", async () => {
+    addStrategy({ autonomy: "autopilot", maxDailyDrawdownPct: 7 });
+    await tick(deps(new MockModel("hold"))); // baseline set at 5000 USDC, no trade
+    // Pull out $2000 (40% of the account) — a bigger drop than any drawdown limit, but it's a
+    // withdrawal, not a loss, so the agent must not pause.
+    (market as unknown as { ledger: { accounts: Record<string, { USDC: number }> } }).ledger.accounts[ACCOUNT]!.USDC -= 2000;
+    clock += 60_000;
+    await tick(deps(new MockModel("hold")));
+    expect(app.last.strategyStatus).toEqual([]);
+    expect(receipts(app.last).map((r) => r.status)).not.toContain("paused_drawdown");
+    // The baseline followed the money down, so the next tick's snapshot reports no drawdown.
+    const snap = open(user.secretKey, app.last.snapshots[0]!.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(drawdownPct(snap.dayStartValueUsd, snap.valueUsd)).toBeLessThan(1);
   });
 
   it("takes profit deterministically on a position it opened", async () => {
@@ -357,6 +390,17 @@ describe("solana chain", () => {
     expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
     await tick(deps(new MockModel("hold")));
     expect(app.last.agentSolanaDelegates).toEqual([]);
+  });
+
+  it("publishes a delegate and agent key for a known account that has no strategy yet", async () => {
+    app.knownAccounts = [SOL_ACCOUNT];
+    await tick(solDeps(new MockModel("hold")));
+    const [stmt] = app.last.agentSolanaDelegates;
+    expect(stmt!.delegate).toBe(keys.solanaDelegateFor(SOL_ACCOUNT).publicKey);
+    expect(verifyAgentSolanaDelegateStatement(stmt!, report.identityPubKey, SOL_ACCOUNT)).toBe(true);
+    expect(app.last.agentKeys.map((k) => k.accountId)).toContain(SOL_ACCOUNT);
+    // No strategy, so nothing was snapshotted or evaluated for it.
+    expect(app.last.snapshots).toEqual([]);
   });
 
   it("signs trades with the vault delegate key, never the NEAR agent key", async () => {
@@ -1025,5 +1069,129 @@ describe("shade_pool (MARKET=shadepool) through the tick loop", () => {
     const s = await tick({ ...poolDeps(new MockModel("hold")), keeper: { tick: async () => (ran++, "not-due") } });
     expect(ran).toBe(1);
     expect(s.keeper).toBe("not-due");
+  });
+});
+
+describe("tick: bounded concurrency", () => {
+  const BOB = "bob.near";
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  /** A HOLD model that records how many calls overlap, overall and per account. */
+  class Overlap implements DecisionModel {
+    inFlight = 0;
+    maxInFlight = 0;
+    perAccount = new Map<number, number>();
+    maxPerAccount = 0;
+    async decide(input: Parameters<DecisionModel["decide"]>[0]) {
+      // Balances tell the accounts apart: each test funds them differently.
+      const k = input.balances.USDC;
+      this.inFlight++;
+      this.perAccount.set(k, (this.perAccount.get(k) ?? 0) + 1);
+      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+      this.maxPerAccount = Math.max(this.maxPerAccount, this.perAccount.get(k)!);
+      await sleep(20);
+      this.inFlight--;
+      this.perAccount.set(k, this.perAccount.get(k)! - 1);
+      return { decision: { action: "HOLD" as const, fromAsset: null, toAsset: null, amountUsd: null, confidence: 0.5, thesisConditionsMet: [], reasoning: "hold" }, attestation: blankAttestation("mock", "overlap") };
+    }
+  }
+
+  it("evaluates different accounts at once, but one account's strategies one at a time", async () => {
+    const q = await market.quote({ accountId: BOB, fromAsset: "USDC", toAsset: "SOL", amountIn: 1000, slippageBps: 50, execution: "best_price", dry: false });
+    market.settle(BOB, q); // bob's USDC now differs from alice's
+    for (let i = 0; i < 3; i++) addStrategy({ autonomy: "autopilot" });
+    for (let i = 0; i < 3; i++) addStrategy({ autonomy: "autopilot" }, BOB, BOB);
+    const model = new Overlap();
+    const summary = await tick({ ...deps(model), concurrency: 8 });
+    expect(summary.evaluated).toBe(6);
+    expect(model.maxInFlight).toBe(2); // two accounts
+    expect(model.maxPerAccount).toBe(1); // never two strategies of one account
+  });
+
+  it("concurrency 1 (the default) is the sequential loop", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    addStrategy({ autonomy: "autopilot" }, BOB, BOB);
+    const model = new Overlap();
+    await tick(deps(model));
+    expect(model.maxInFlight).toBe(1);
+  });
+
+  it("two strategies on one account can't both spend the same balance", async () => {
+    // 5000 USDC with a 4200 floor: $800 spendable, room for one $500 buy, not two.
+    addStrategy({ autonomy: "autopilot", reserveFloorUsdc: 4200 });
+    addStrategy({ autonomy: "autopilot", reserveFloorUsdc: 4200 });
+    await tick({ ...deps(fixed({ amountUsd: 500 })), concurrency: 8 });
+    const statuses = receipts(app.last).map((r) => r.status).sort();
+    expect(statuses).toEqual(["blocked", "simulated"]);
+    expect((await market.balances(ACCOUNT)).USDC).toBeCloseTo(4500);
+  });
+
+  it("strategies evaluated at once share one price read", async () => {
+    let reads = 0;
+    const inner = market;
+    const counted = Object.assign(Object.create(Object.getPrototypeOf(inner)), inner, {
+      prices: async () => {
+        reads++;
+        await sleep(5);
+        return inner.prices();
+      },
+    }) as MockMarket;
+    for (const acct of [ACCOUNT, BOB, "carol.near"]) addStrategy({ autonomy: "autopilot" }, acct, acct);
+    await tick({ ...deps(new Overlap()), market: counted, concurrency: 8 });
+    expect(reads).toBe(1);
+  });
+});
+
+describe("tick: batched balance reads", () => {
+  const ACCOUNTS = [ACCOUNT, "bob.near", "carol.near"];
+
+  /** The mock market, counting single and batched reads; `batch` can replace the batched read. */
+  function counting(batch?: (ids: string[]) => Promise<Map<string, Awaited<ReturnType<MockMarket["balances"]>> | Error>>) {
+    const n = { single: [] as string[], batches: 0 };
+    const inner = market;
+    const m = Object.assign(Object.create(Object.getPrototypeOf(inner)), inner, {
+      balances: async (id: string) => {
+        n.single.push(id);
+        return inner.balances(id);
+      },
+      balancesMany: async (ids: string[]) => {
+        n.batches++;
+        return batch ? batch(ids) : inner.balancesMany(ids);
+      },
+    }) as MockMarket;
+    return { m, n };
+  }
+
+  it("reads every account in one batched call and no single reads", async () => {
+    for (const a of ACCOUNTS) addStrategy({ autonomy: "autopilot" }, a, a);
+    const { m, n } = counting();
+    const summary = await tick({ ...deps(new MockModel("hold")), market: m });
+    expect(summary.evaluated).toBe(3);
+    expect(n.batches).toBe(1);
+    expect(n.single).toEqual([]);
+    expect(app.last!.snapshots).toHaveLength(3);
+  });
+
+  it("reads an account the batch failed on its own, and every account when the whole batch fails", async () => {
+    for (const a of ACCOUNTS) addStrategy({ autonomy: "autopilot" }, a, a);
+    const partly = counting(async (ids) => new Map(ids.map((id) => [id, id === "bob.near" ? new Error("429") : { USDC: 5000, NEAR: 0, ETH: 0, SOL: 0 }])));
+    expect((await tick({ ...deps(new MockModel("hold")), market: partly.m })).evaluated).toBe(3);
+    expect(partly.n.single).toEqual(["bob.near"]);
+
+    const down = counting(async () => {
+      throw new Error("rpc down");
+    });
+    expect((await tick({ ...deps(new MockModel("hold")), market: down.m, evalOverrideMs: 0 })).evaluated).toBe(3);
+    expect(new Set(down.n.single)).toEqual(new Set(ACCOUNTS));
+  });
+
+  it("an account the batch found unreadable holds with the reason, without reading it again", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    const { m, n } = counting(async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError("agent copy not re-sealed yet")])));
+    await tick({ ...deps(new MockModel("hold")), market: m });
+    expect(n.single).toEqual([]);
+    const r = receipts(app.last);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ status: "error", note: "agent copy not re-sealed yet" });
   });
 });

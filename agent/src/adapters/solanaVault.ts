@@ -52,7 +52,7 @@ import { getCreateAssociatedTokenIdempotentInstruction } from "@solana-program/t
 import { type AgentConfig, hermesNeedsKey } from "../config";
 import type { ExecutionResult, Executor } from "./execution";
 import { fetchJson } from "./http";
-import { type Market, type Quote, QUOTE_TTL_MS, type QuoteRequest } from "./market";
+import { chunks, MAX_ACCOUNTS_PER_RPC, type Market, type Quote, QUOTE_TTL_MS, type QuoteRequest } from "./market";
 
 /** Pyth price feed ids (Hermes), checked 2026-12-21 (docs/arcium-spike.md). */
 export const PYTH_FEEDS: Record<Asset, string> = {
@@ -121,11 +121,46 @@ export class SolanaVaultMarket implements Market {
    * drawdown and would pause the owner's strategies.
    */
   async balances(owner: string): Promise<Amounts> {
-    const programId = this.cfg.solana.vaultProgramId!;
-    const vault = await vaultAddress(programId, owner);
-    const atas = await Promise.all(this.tradable.map((a) => ataAddress(vault, this.spl[a].mint!)));
-    const read = this.io.readAccounts ?? rpcAccountReader(this.cfg.solana.rpcUrl);
-    const [vaultData, ...tokens] = await read([vault, ...atas]);
+    const [vaultData, ...tokens] = await this.read(await this.addressesOf(owner));
+    return this.decode(vaultData ?? null, tokens);
+  }
+
+  /**
+   * Every owner's vault in as few getMultipleAccounts calls as fit: each owner's addresses stay in
+   * one call, so a failed call fails only the owners in it, and they are read again alone.
+   */
+  async balancesMany(owners: string[]): Promise<Map<string, Amounts | Error>> {
+    const per = this.tradable.length + 1;
+    const groups = chunks([...new Set(owners)], Math.max(1, Math.floor(MAX_ACCOUNTS_PER_RPC / per)));
+    const out = new Map<string, Amounts | Error>();
+    await Promise.all(
+      groups.map(async (group) => {
+        try {
+          const addrs = await Promise.all(group.map((o) => this.addressesOf(o)));
+          const data = await this.read(addrs.flat());
+          group.forEach((o, i) => {
+            const [vaultData, ...tokens] = data.slice(i * per, (i + 1) * per);
+            out.set(o, this.decode(vaultData ?? null, tokens));
+          });
+        } catch (e) {
+          for (const o of group) out.set(o, e instanceof Error ? e : new Error(String(e)));
+        }
+      }),
+    );
+    return out;
+  }
+
+  /** The owner's vault, then its token account for each tradable asset. */
+  private async addressesOf(owner: string): Promise<string[]> {
+    const vault = await vaultAddress(this.cfg.solana.vaultProgramId!, owner);
+    return [vault, ...(await Promise.all(this.tradable.map((a) => ataAddress(vault, this.spl[a].mint!))))];
+  }
+
+  private read(addresses: string[]): Promise<(Uint8Array | null)[]> {
+    return (this.io.readAccounts ?? rpcAccountReader(this.cfg.solana.rpcUrl))(addresses);
+  }
+
+  private decode(vaultData: Uint8Array | null, tokens: (Uint8Array | null | undefined)[]): Amounts {
     const out = zeroAmounts();
     if (!vaultData) return out;
     this.tradable.forEach((a, i) => {
@@ -384,7 +419,14 @@ export class VaultSwapExecutor implements Executor {
       );
       const tx = await signTransactionMessageWithSigners(message);
       const signature = getSignatureFromTransaction(tx);
-      await rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64", preflightCommitment: "confirmed" }).send();
+      const wire = getBase64EncodedWireTransaction(tx);
+      // EXECUTION_ENABLED=0 on mainnet: the swap is built, signed and simulated, never sent.
+      if (!this.cfg.executionEnabled) {
+        const { value: sim } = await rpc.simulateTransaction(wire, { encoding: "base64", commitment: "confirmed" }).send();
+        if (sim.err) return { status: "failed", intentHash: null, settled: false, note: `EXECUTION_ENABLED=0: the swap's simulation failed (${JSON.stringify(sim.err, (_k, v) => (typeof v === "bigint" ? String(v) : v)).slice(0, 160)}).` };
+        return { status: "simulated", intentHash: null, settled: false, note: "EXECUTION_ENABLED=0: swap built, signed and simulated, not sent." };
+      }
+      await rpc.sendTransaction(wire, { encoding: "base64", preflightCommitment: "confirmed" }).send();
       // Poll for up to ~40 s. Past that the transaction may still land, so it is reported as
       // submitted without a fill, never as failed: a "failed" would let the model propose it again.
       for (let i = 0; i < 40; i++) {

@@ -234,7 +234,9 @@ function AccountDrawer({
   const [copied, setCopied] = useState(false);
   const { run, busy } = useAction();
   const bodyRef = useRef<HTMLDivElement>(null);
-  const s = data?.snapshot;
+  // An error snapshot (balances unavailable) carries no real numbers, so the headline treats it as
+  // absent ("—") rather than showing $0.00; Holdings renders the dated error in its place.
+  const s = data?.snapshot && !data.snapshot.error ? data.snapshot : null;
   // Live: the headline and holdings are the connected wallet's own balances. The vault and the
   // agent's snapshot are shown only in their own sections, and the mock ledger's snapshot here.
   const live = deposits === "live";

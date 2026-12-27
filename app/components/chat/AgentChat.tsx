@@ -8,7 +8,36 @@ import { useEffect, useId, useRef } from "react";
 import { type ChatAction, type ChatMessage, poolFromPath, suggestions } from "@/lib/client/agentChat";
 import { Glyph } from "../Sidebar";
 import { Pill, Spinner, cx } from "../ui";
-import { useAgentChat } from "./AgentChatProvider";
+import { modelInfo } from "@shade/shared";
+import { DEV_CHAT_MODELS, useAgentChat } from "./AgentChatProvider";
+
+/** Dev builds with a loopback model server: choose the model that replies, and one to compare against. */
+function DevModelBar() {
+  const { chatModel, setChatModel, compareModel, setCompareModel } = useAgentChat();
+  if (DEV_CHAT_MODELS.length === 0) return null;
+  const sel = "min-w-0 flex-1 rounded-sm border border-line-bright bg-panel-2 px-1.5 py-1 text-xs";
+  return (
+    <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+      <select aria-label="Chat model" className={sel} value={chatModel ?? ""} onChange={(e) => setChatModel(e.target.value || null)}>
+        <option value="">Sample replies</option>
+        {DEV_CHAT_MODELS.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+      <span className="text-[10px] uppercase text-faint">vs</span>
+      <select aria-label="Compare with" className={sel} value={compareModel ?? ""} onChange={(e) => setCompareModel(e.target.value || null)}>
+        <option value="">No comparison</option>
+        {DEV_CHAT_MODELS.filter((m) => m.id !== chatModel).map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 function ActionCard({ action }: { action: ChatAction }) {
   const path = usePathname();
@@ -44,7 +73,8 @@ function Message({ m }: { m: ChatMessage }) {
     <li className={cx("flex flex-col gap-2", mine ? "items-end" : "items-start")}>
       <p className={cx("max-w-[90%] rounded-md px-3 py-2 text-sm leading-relaxed", mine ? "bg-accent/15 text-text" : "border border-line bg-panel-2/60 text-dim")}>
         <span className="sr-only">{mine ? "You: " : "Agent chat: "}</span>
-        {m.text}
+        {m.model && <span className="mb-1 block font-mono text-[10px] uppercase text-accent">{modelInfo(m.model)?.label ?? m.model}</span>}
+        <span className="whitespace-pre-wrap">{m.text}</span>
       </p>
       {!!m.actions?.length && (
         <div className="flex max-w-[90%] flex-col items-start gap-2">
@@ -59,7 +89,8 @@ function Message({ m }: { m: ChatMessage }) {
 
 /** The chat itself: header, messages, starter prompts, input. Shared by both modes. */
 function ChatBody({ docked }: { docked: boolean }) {
-  const { adapter, messages, thinking, draft, setDraft, send, close, setMode, clear, open } = useAgentChat();
+  const { adapter, messages, thinking, draft, setDraft, send, close, setMode, clear, open, chatModel, compareModel } = useAgentChat();
+  const devModel = chatModel !== null || compareModel !== null;
   const path = usePathname();
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLOListElement>(null);
@@ -79,7 +110,7 @@ function ChatBody({ docked }: { docked: boolean }) {
       <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
         <Glyph name="agent" className="size-4 text-accent" />
         <h2 className="text-sm font-semibold">Agent chat</h2>
-        {!adapter.live && <Pill tone="warn">sample</Pill>}
+        {devModel ? <Pill tone="bad">dev model · no TEE</Pill> : !adapter.live && <Pill tone="warn">sample</Pill>}
         <div className="ml-auto flex items-center gap-1">
           {messages.length > 0 && (
             <button type="button" onClick={clear} className="rounded-sm px-2 py-1 text-xs text-dim hover:text-text">
@@ -99,9 +130,15 @@ function ChatBody({ docked }: { docked: boolean }) {
           </button>
         </div>
       </header>
+      <DevModelBar />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        {!adapter.live && (
+        {devModel && (
+          <p className="mb-3 rounded-sm border border-bad/40 bg-bad/5 px-2.5 py-1.5 font-mono text-[11px] text-bad">
+            <span className="font-semibold">DEV ·</span> Replies come from a model on this machine, over loopback: no TEE, no attestation. Our server sees nothing. Don&apos;t paste a real strategy.
+          </p>
+        )}
+        {!devModel && !adapter.live && (
           <p className="mb-3 rounded-sm border border-warn/40 bg-warn/5 px-2.5 py-1.5 font-mono text-[11px] text-warn">
             <span className="font-semibold">PREVIEW ·</span> Sample replies: Agent chat isn&apos;t connected to a model yet. Nothing you type leaves this tab.
           </p>

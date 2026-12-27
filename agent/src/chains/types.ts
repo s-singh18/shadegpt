@@ -7,6 +7,7 @@ import type { Executor } from "../adapters/execution";
 import type { Market } from "../adapters/market";
 import type { Activator } from "../adapters/tradingAccount";
 import type { Withdrawer } from "../adapters/withdraw";
+import type { LpDeps } from "../lp/evaluate";
 
 export interface ChainBackend {
   chain: Chain;
@@ -20,6 +21,8 @@ export interface ChainBackend {
   testnetReceivers: string[] | null;
   /** shade_pool's epoch keeper (MARKET=shadepool with POOL_KEEPER=1), run once per tick. */
   keeper?: { tick(): Promise<string> } | null;
+  /** LP strategies (Solana): the venue, the pool stats and the custody mode. */
+  lp?: LpDeps | null;
   /** One line for the boot log. */
   describe: string;
 }

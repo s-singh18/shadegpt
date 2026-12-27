@@ -35,6 +35,8 @@ import {
   autopilotNeedsLimit,
   canonicalJson,
   drawdownBreached,
+  externalFlowUsd,
+  moveBaselineForFlow,
   effectiveMaxTradeUsd,
   emptyResults,
   fromB64,
@@ -53,6 +55,7 @@ import {
   signAgentTradingKeyStatement,
   validateDecision,
   verifyWalletSignature,
+  zeroAmounts,
 } from "@shade/shared";
 import { z } from "zod";
 import type { AppClient } from "./appClient";
@@ -61,7 +64,10 @@ import { BalanceUnreadableError, type Market, type Quote } from "./adapters/mark
 import type { Signals } from "./adapters/signals";
 import type { ActivationOutcome, Activator } from "./adapters/tradingAccount";
 import { type WithdrawOutcome, type Withdrawer, withdrawNote, withdrawStatusOf } from "./adapters/withdraw";
+import { forEachByKey } from "./concurrency";
 import type { EnclaveKeys } from "./enclave/keys";
+import { type LpDeps, evaluateLp } from "./lp/evaluate";
+import { type PerpDeps, evaluatePerp } from "./perp/evaluate";
 import type { DecisionModel } from "./llm/model";
 import {
   NOTE_HISTORY_LIMIT,
@@ -91,6 +97,11 @@ export interface Deps {
   model: DecisionModel;
   signals: Signals;
   now: () => number;
+  /**
+   * How many accounts' strategies are evaluated at once (TICK_CONCURRENCY). Strategies on one
+   * account always run one after another (concurrency.ts). Unset means 1: the sequential loop.
+   */
+  concurrency?: number;
   /** Dev: evaluate every strategy at this interval instead of its evalIntervalMin. */
   evalOverrideMs: number | null;
   /** On-chain check that an approval's signing key belongs to the account. null = skip (dev). */
@@ -103,6 +114,10 @@ export interface Deps {
   withdrawer: Withdrawer;
   /** shade_pool's epoch keeper, run once per tick when set. Its outcome is logged, never user data. */
   keeper?: { tick(): Promise<string> } | null;
+  /** LP strategies: the venue, the pool stats and the custody mode. Unset: an LP strategy is held with a receipt. */
+  lp?: LpDeps | null;
+  /** Perp strategies: the venue, the hourly candles and the custody mode. Unset: a perp strategy is held with a receipt. */
+  perp?: PerpDeps | null;
   log: (msg: string) => void;
   /**
    * Results that failed to reach the app, resent on the next tick (our version of a
@@ -252,10 +267,20 @@ export async function tick(d: Deps): Promise<TickSummary> {
   }
 
   // ---- per-tick market data, fetched once per account ---------------------------------------
-  let prices: Amounts | null = null;
-  const getPrices = async () => (prices ??= await d.market.prices());
+  // The promise is shared, so strategies evaluated concurrently make one price read, not one each.
+  // A failed read is forgotten, so a later caller retries it as the sequential loop did.
+  let prices: Promise<Amounts> | null = null;
+  const getPrices = () =>
+    (prices ??= d.market.prices().catch((e: unknown) => {
+      prices = null;
+      throw e;
+    }));
   const balanceCache = new Map<string, Amounts>();
+  /** Reads the batch found unreadable (shade_pool: agent copy not re-sealed yet). Thrown as is. */
+  const unreadable = new Map<string, BalanceUnreadableError>();
   const getBalances = async (accountId: string) => {
+    const u = unreadable.get(accountId);
+    if (u) throw u;
     let b = balanceCache.get(accountId);
     if (!b) {
       b = await d.market.balances(accountId);
@@ -263,6 +288,20 @@ export async function tick(d: Deps): Promise<TickSummary> {
     }
     return b;
   };
+  // Every account is read this tick (the snapshot pass alone reads each one), so read them all now
+  // in as few RPC calls as the market allows. An account the batch failed is read alone later,
+  // and a failed batch just leaves every account to its own read.
+  const accountIds = [...new Set([...opened.values()].map((o) => o.work.accountId))];
+  if (d.market.balancesMany && accountIds.length) {
+    try {
+      for (const [id, b] of await d.market.balancesMany(accountIds)) {
+        if (b instanceof BalanceUnreadableError) unreadable.set(id, b);
+        else if (!(b instanceof Error)) balanceCache.set(id, b);
+      }
+    } catch {
+      // fall back to one read per account
+    }
+  }
 
   const attestation = (llm: LlmAttestation | null): AttestationRef => ({
     mode: report.mode,
@@ -451,26 +490,29 @@ export async function tick(d: Deps): Promise<TickSummary> {
   const pending = new Set([...work.pendingApprovalStrategyIds, ...(prev?.approvals ?? []).map((a) => a.strategyId)]);
   const today = utcDay(now);
 
-  for (const o of opened.values()) {
+  // Up to d.concurrency accounts at once; one account's strategies in order (see concurrency.ts).
+  await forEachByKey(opened.values(), (o) => o.work.accountId, d.concurrency ?? 1, async (o) => {
     try {
-      await evaluate(o);
+      if (o.payload.lp) await evaluateLpStrategy(o);
+      else if (o.payload.perp) await evaluatePerpStrategy(o);
+      else await evaluate(o);
     } catch (e) {
       if (e instanceof BalanceUnreadableError) {
         // Nothing to evaluate until the balance is readable. Say why once per eval interval, not
         // every tick, and never ask the model about a balance it would see as empty.
         const base = d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000;
-        if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) continue;
+        if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) return;
         addReceipt(o, { ...base_(o, 0), status: "error", note: e.message });
         o.state.lastEvalAt = now;
         o.dirty = true;
-        continue;
+        return;
       }
       const value = await safeValue(o);
       addReceipt(o, { ...base_(o, value), status: "error", note: "Evaluation failed; holding." });
       o.state.lastEvalAt = now;
       o.dirty = true;
     }
-  }
+  });
 
   async function safeValue(o: Opened): Promise<number> {
     try {
@@ -478,6 +520,79 @@ export async function tick(d: Deps): Promise<TickSummary> {
     } catch {
       return 0;
     }
+  }
+
+  /** An LP strategy: its own path (lp/evaluate.ts). It never reaches the swap prompt. */
+  async function evaluateLpStrategy(o: Opened): Promise<void> {
+    if (o.work.status === "paused" || stoodDown.has(o.work.id)) return;
+    if (o.state.pausedReason) {
+      // Resumed by the user after the agent paused it.
+      o.state.pausedReason = null;
+      o.state.consecutiveBlocked = 0;
+      o.state.consecutiveFailed = 0;
+      o.dirty = true;
+    }
+    const lp = o.payload.lp!;
+    if (!d.lp) {
+      const base = d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000;
+      if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) return;
+      o.state.lastEvalAt = now;
+      addReceipt(o, { ...base_(o, 0), status: "error", note: "This agent has no LP venue configured (LP_VENUE); holding." });
+      return;
+    }
+    const pendingBefore = o.state.lp?.pendingSignature ?? null;
+    const ran = await evaluateLp(
+      {
+        accountId: o.work.accountId,
+        config: lp,
+        thesis: o.payload.thesis,
+        state: o.state,
+        now,
+        intervalMs: d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000,
+        signer: d.keys.solanaLpWalletFor(o.work.accountId),
+        addReceipt: (r) => addReceipt(o, { ...base_(o, r.portfolioValueUsd), ...r }),
+        standDown: (reason, status, note, value) => standDown(o, reason, status, value, note),
+      },
+      d.lp,
+    );
+    if (ran || (o.state.lp?.pendingSignature ?? null) !== pendingBefore) o.dirty = true;
+    if (ran) summary.evaluated++;
+  }
+
+  /** A perp strategy: its own path (perp/evaluate.ts). It never reaches the swap prompt. */
+  async function evaluatePerpStrategy(o: Opened): Promise<void> {
+    if (o.work.status === "paused" || stoodDown.has(o.work.id)) return;
+    if (o.state.pausedReason) {
+      // Resumed by the user after the agent paused it.
+      o.state.pausedReason = null;
+      o.state.consecutiveBlocked = 0;
+      o.state.consecutiveFailed = 0;
+      o.dirty = true;
+    }
+    const perp = o.payload.perp!;
+    if (!d.perp) {
+      const base = d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000;
+      if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) return;
+      o.state.lastEvalAt = now;
+      addReceipt(o, { ...base_(o, 0), status: "error", note: "This agent has no perp venue configured (PERP_VENUE); holding." });
+      return;
+    }
+    const pendingBefore = o.state.perp?.pendingSignature ?? null;
+    const ran = await evaluatePerp(
+      {
+        accountId: o.work.accountId,
+        config: perp,
+        state: o.state,
+        now,
+        intervalMs: d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000,
+        signer: d.keys.solanaPerpWalletFor(o.work.accountId),
+        addReceipt: (r) => addReceipt(o, { ...base_(o, r.portfolioValueUsd), ...r }),
+        standDown: (reason, status, note, value) => standDown(o, reason, status, value, note),
+      },
+      d.perp,
+    );
+    if (ran || (o.state.perp?.pendingSignature ?? null) !== pendingBefore) o.dirty = true;
+    if (ran) summary.evaluated++;
   }
 
   async function evaluate(o: Opened): Promise<void> {
@@ -492,10 +607,12 @@ export async function tick(d: Deps): Promise<TickSummary> {
 
     // The agent paused this strategy itself and the user has since resumed it: clear the reason.
     // A resume after a drawdown pause is also a new day baseline.
+    let baselineReset = false;
     if (o.state.pausedReason) {
       if (o.state.pausedReason === "drawdown") {
         o.state.day = today;
         o.state.dayStartValueUsd = value;
+        baselineReset = true;
       }
       o.state.pausedReason = null;
       o.state.consecutiveHolds = 0;
@@ -503,10 +620,24 @@ export async function tick(d: Deps): Promise<TickSummary> {
       o.state.consecutiveFailed = 0;
       o.dirty = true;
     }
-    if (o.state.day !== today || o.state.dayStartValueUsd === null) {
+    if (o.state.day !== today || o.state.dayStartValueUsd === null || o.state.baselineBalances === null) {
       o.state.day = today;
       o.state.dayStartValueUsd = value;
+      baselineReset = true;
       o.dirty = true;
+    }
+    if (baselineReset) {
+      // Fresh baseline: record the balances it was taken at, so the next tick can price the change.
+      o.state.baselineBalances = balances;
+    } else {
+      // A deposit or withdrawal since the baseline was set moves the baseline with the flow, so
+      // moving funds never reads as a gain or a loss; a real price move still counts in full.
+      const flow = externalFlowUsd(o.state.baselineBalances!, balances, px);
+      if (Math.abs(flow) > 1e-6) {
+        o.state.dayStartValueUsd = moveBaselineForFlow(o.state.dayStartValueUsd!, flow);
+        o.dirty = true;
+      }
+      o.state.baselineBalances = balances;
     }
     if (drawdownBreached(levers, o.state.dayStartValueUsd, value)) {
       standDown(o, "drawdown", "paused_drawdown", value, `Daily drawdown limit (${levers.maxDailyDrawdownPct}%) reached. Agent paused; resume to continue.`);
@@ -771,12 +902,43 @@ export async function tick(d: Deps): Promise<TickSummary> {
           paused: o.work.status === "paused" || o.state.pausedReason !== null,
           pausedReason: o.state.pausedReason,
           lastEvalAt: o.state.lastEvalAt,
+          ...(o.payload.lp && o.state.lp?.summary && o.state.lp.wallet && d.lp
+            ? { lp: { summary: o.state.lp.summary, wallet: o.state.lp.wallet, venue: d.lp.venue.kind } }
+            : {}),
+          ...(o.payload.perp && o.state.perp?.summary && o.state.perp.wallet && d.perp
+            ? { perp: { summary: o.state.perp.summary, wallet: o.state.perp.wallet, venue: d.perp.venue.kind } }
+            : {}),
         })),
       };
       out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), snapshot) });
     } catch {
-      // market down: the dashboard keeps the last snapshot
+      // Market down: keep the last good snapshot (onlyIfAbsent), but seal a dated error snapshot so
+      // a new account whose first read fails shows a status instead of waiting on a spinner forever.
+      const errorSnapshot = {
+        v: 1 as const,
+        accountId,
+        at: d.now(),
+        balances: zeroAmounts(),
+        prices: zeroAmounts(),
+        valueUsd: 0,
+        dayStartValueUsd: newest.state.dayStartValueUsd,
+        balanceSource: d.market.balanceSource,
+        strategies: list.map((o) => ({ id: o.work.id, paused: o.work.status === "paused" || o.state.pausedReason !== null, pausedReason: o.state.pausedReason, lastEvalAt: o.state.lastEvalAt })),
+        error: "balances_unavailable" as const,
+      };
+      out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), errorSnapshot), onlyIfAbsent: true });
     }
+    // Add the user's recovery key to the trading account once it is funded. Not a trade, so it
+    // runs outside the guardrails; the activator itself refuses without the user's signature.
+    const outcome = await d.activator.activate(accountId, recoveryAuths.get(accountId) ?? null).catch((): ActivationOutcome => "failed");
+    summary.activation[outcome] = (summary.activation[outcome] ?? 0) + 1;
+  }
+
+  // ---- key publishing -----------------------------------------------------------------------------
+  // Over every account the app knows, NOT only those with a strategy: an owner must be able to name
+  // the agent as their vault's delegate the moment the account exists, before building a strategy.
+  // The statements are signed by the identity key (not sealed), so they need only an account id.
+  for (const accountId of new Set([...byAccount.keys(), ...(work.knownAccounts ?? [])])) {
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
     // Solana: publish the delegate key for this account's vault (and, for a shade_pool ledger, the
     // x25519 key the owner names beside it), signed by the identity key, so the browser can check
@@ -791,10 +953,6 @@ export async function tick(d: Deps): Promise<TickSummary> {
     if ((d.testnetReceivers ?? []).length) {
       out.agentTradingKeys.push(signAgentTradingKeyStatement(d.keys.identitySecret, accountId, d.keys.tradingKeyFor(accountId).publicKey));
     }
-    // Add the user's recovery key to the trading account once it is funded. Not a trade, so it
-    // runs outside the guardrails; the activator itself refuses without the user's signature.
-    const outcome = await d.activator.activate(accountId, recoveryAuths.get(accountId) ?? null).catch((): ActivationOutcome => "failed");
-    summary.activation[outcome] = (summary.activation[outcome] ?? 0) + 1;
   }
   // ---- withdrawals ------------------------------------------------------------------------------
   // Its own pass, NOT part of the byAccount loop above: that loop is built from opened strategies,

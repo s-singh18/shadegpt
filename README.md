@@ -193,6 +193,15 @@ Web (`app/.env.example`, `deploy/env.example`):
 2. **Agent:** push the `agent` image, pin its digest in `deploy/agent.dstack.yaml`, and deploy it on Phala Cloud / dstack with the secrets as encrypted env vars.
 3. **Allowlist:** read the agent's `measurementHash` from the enclave badge, set `ENCLAVE_MEASUREMENTS`, and rebuild `web`. Until then the UI refuses to seal anything.
 
+**Reference deployment (decided 2026-12-26):**
+
+| Part | Where | ~Cost/month |
+|---|---|---|
+| App host | a DigitalOcean droplet. It holds only ciphertext, so it needs no TEE | $12–24 |
+| Agent | Phala Cloud, tdx.small (1 vCPU / 2 GB); move to tdx.medium (2 vCPU / 4 GB, ~$85) if load needs it | ~$42 |
+
+The agent must run in a TEE that users can attest, so it does not go on ICP canisters (node providers can read canister state), Akash (TEE attestation not ready) or AWS (no Intel TDX). With GCP credits, dstack-cloud on GCP TDX VMs is the self-hosting path. See ROADMAP › Hosting and agent payments.
+
 ## MVP status: what is real and what is a stand-in
 
 Working and tested on mocks: the full loop, from sealing through guardrails and approvals to execution, receipts, the dashboard and attestation checks.
@@ -206,7 +215,7 @@ Written against public API shapes but **not yet exercised against the live servi
 | **Confidential balances** | `agent/src/adapters/market.ts` | Live mode reads the public `intents.near` balance (`mt_batch_balance_of`) and labels it "intents balance (public)". Confidential Mode's private-shard balance API slots in here. |
 | **Execution (mainnet)** | `agent/src/adapters/execution.ts` | Builds and signs a NEP-413 `transfer` intent to the 1Click deposit address. Publishing it to the solver relay is behind `EXECUTION_ENABLED=1`. Test it with a small amount first. |
 | **Execution (testnet)** | `agent/src/adapters/refTestnet.ts` | Direct `ft_transfer_call` into Rhea pool 1103. Quotes, prices and the Borsh transaction layout are verified against testnet; the broadcast path is behind `EXECUTION_ENABLED=1`. |
-| **Phala Confidential AI** (opt-in) | `agent/src/llm/phala.ts`, `agent/src/llm/phalaAci.ts` | **Not yet verified live.** Receipt checking in `phala.ts` is covered by tests against a fake gateway. `phalaAci.ts` wraps `@phala/aci-verifier`, which must be installed (`pnpm --filter @shade/agent add @phala/aci-verifier`) and then imported statically, because the agent image ships only the esbuild bundle. Its field mapping was written from Phala's docs, so check it against the package's types; anything it cannot find fails closed. |
+| **Phala Confidential AI** (opt-in) | `agent/src/llm/phala.ts`, `agent/src/llm/phalaAci.ts` | **Not yet verified live.** Receipt checking in `phala.ts` is covered by tests against a fake gateway. `phalaAci.ts` wraps `@phala/aci-verifier` (0.12.0, installed), imported statically so esbuild inlines it into the agent bundle. Its field mapping now uses the package's own types, so a drift fails typecheck; everything still fails closed. One live Phala tick is still needed to prove the receipt-signature and E2EE-key paths against a real gateway before `PHALA_E2EE` is turned up. |
 | **NEAR AI** (default) | `agent/src/llm/nearai.ts` | **Verified working.** Chat completions and the per-response signature endpoint (`GET /signature/{chat_id}`) both return 200 against `cloud-api.near.ai`. Use a NEAR AI first-party Private TEE model: the `anthropic/*`, `openai/*`, `google/*` and `x-ai/*` ids on the gateway route to third parties and leave the enclave. |
 | **dstack** | `agent/src/enclave/dstack.ts` | The `GetKey` / `GetQuote` socket calls. In `packages/shared/src/attestation.ts`, the browser checks key binding and measurements, but not Intel's DCAP signature chain. Use a DCAP verifier for that; the modal offers the raw quote. |
 | **Asset ids** | `packages/shared/src/assets.ts` | Check the four mainnet intents ids against `GET /v0/tokens`. The testnet registry below them is verified on chain. |

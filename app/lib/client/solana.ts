@@ -106,6 +106,12 @@ export async function readWalletHoldings(owner: string): Promise<WalletHoldings>
   return { amounts, lamports };
 }
 
+/** Native SOL balance (lamports) of any address. Used to size a delegate fee top-up. */
+export async function lamportsOf(account: string): Promise<bigint> {
+  const { value } = await rpc.getBalance(address(account), { commitment: "confirmed" }).send();
+  return BigInt(value);
+}
+
 export interface VaultView {
   address: string;
   /** null until the owner creates it. */

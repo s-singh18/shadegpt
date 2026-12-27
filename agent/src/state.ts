@@ -1,6 +1,7 @@
 // Per-strategy agent state, sealed under the enclave's state key and stored by the app as a blob.
-import { Asset } from "@shade/shared";
+import { Asset, LpPositionSummary } from "@shade/shared";
 import { z } from "zod";
+import { PerpState } from "./perp/state";
 
 const Amounts = z.object({ USDC: z.number(), NEAR: z.number(), ETH: z.number(), SOL: z.number() });
 
@@ -32,6 +33,72 @@ const Outcome = z.object({
 });
 export type Outcome = z.infer<typeof Outcome>;
 
+/**
+ * An LP strategy's own state. The chain is the source of truth for the position and the wallet:
+ * this keeps only what the chain cannot say (when the price left the range, today's count, a
+ * transaction still in flight, running totals for the dashboard).
+ */
+export const LpState = z.object({
+  /** The position the agent opened and believes is live; re-read from chain every evaluation. */
+  positionMint: z.string().max(64).nullable(),
+  lowerPrice: z.number().nullable(),
+  upperPrice: z.number().nullable(),
+  openedAt: z.number().nullable(),
+  /** When the price was first seen outside the range; null while in range. */
+  outOfRangeSince: z.number().nullable(),
+  /** Opens and rebalances on rebalancesDay (simulated ones count, so a dry run stops where mainnet would). */
+  rebalancesToday: z.number().int().min(0),
+  rebalancesDay: z.string().nullable(),
+  lastActionAt: z.number().nullable(),
+  /** A transaction sent but not yet confirmed or failed: no new action until it resolves. */
+  pendingSignature: z.string().max(100).nullable(),
+  pendingSince: z.number().nullable(),
+  /** Running totals, USD: fees collected on close, estimated arbitrage loss while in the market, costs paid. */
+  feesCollectedUsd: z.number(),
+  lvrEstimateUsd: z.number(),
+  costsUsd: z.number(),
+  /**
+   * The running fees and loss when the agent last entered the market from flat (an OPEN, not a
+   * rebalance), so "since entry" figures are differences. Default 0 for states written before.
+   */
+  feesAtEntryUsd: z.number().default(0),
+  lvrAtEntryUsd: z.number().default(0),
+  /** The wallet's first funded balance, for the result against holding it (token A, token B). */
+  holdA: z.number().nullable(),
+  holdB: z.number().nullable(),
+  /** The last hold's reason code: a hold writes a receipt only when its reason changes. */
+  lastHoldCode: z.string().max(40).nullable(),
+  /** The last evaluation's dashboard summary (sealed in the snapshot). */
+  summary: LpPositionSummary.nullable(),
+  wallet: z.string().max(44).nullable(),
+});
+export type LpState = z.infer<typeof LpState>;
+
+export function freshLpState(): LpState {
+  return {
+    positionMint: null,
+    lowerPrice: null,
+    upperPrice: null,
+    openedAt: null,
+    outOfRangeSince: null,
+    rebalancesToday: 0,
+    rebalancesDay: null,
+    lastActionAt: null,
+    pendingSignature: null,
+    pendingSince: null,
+    feesCollectedUsd: 0,
+    lvrEstimateUsd: 0,
+    costsUsd: 0,
+    feesAtEntryUsd: 0,
+    lvrAtEntryUsd: 0,
+    holdA: null,
+    holdB: null,
+    lastHoldCode: null,
+    summary: null,
+    wallet: null,
+  };
+}
+
 const Note = z.object({ at: z.number(), text: z.string().max(280) });
 export type Note = z.infer<typeof Note>;
 
@@ -55,6 +122,13 @@ export const StrategyState = z.object({
   /** UTC day (YYYY-MM-DD) that dayStartValueUsd belongs to. */
   day: z.string().nullable(),
   dayStartValueUsd: z.number().nullable(),
+  /**
+   * Balances when dayStartValueUsd was last set or adjusted. Each tick the agent re-prices the
+   * change in these at current prices to tell an external deposit or withdrawal (which moves the
+   * drawdown baseline with the flow) from a real gain or loss (which does not). Null until the
+   * first evaluation; defaulted so checkpoints sealed before it existed still open.
+   */
+  baselineBalances: Amounts.nullable().default(null),
   /**
    * Set when the agent paused the strategy itself: drawdown, idle (held too many times in a row),
    * complete (lifetime trade limit reached), blocked (guardrails refused too many proposals in a
@@ -95,6 +169,10 @@ export const StrategyState = z.object({
   lastEvalFingerprint: z.string().max(64).nullable().default(null),
   /** When the model last actually ran (lastEvalAt also advances on a skipped evaluation). */
   lastModelAt: z.number().nullable().default(null),
+  /** LP strategies only. */
+  lp: LpState.optional(),
+  /** Perp strategies only (perp/state.ts). */
+  perp: PerpState.optional(),
 });
 export type StrategyState = z.infer<typeof StrategyState>;
 
@@ -105,6 +183,7 @@ export function freshState(): StrategyState {
     epoch: crypto.randomUUID(),
     day: null,
     dayStartValueUsd: null,
+    baselineBalances: null,
     pausedReason: null,
     lastEvalAt: null,
     positions: {},

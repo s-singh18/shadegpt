@@ -72,6 +72,21 @@ export function HoldingRow({ asset, amount, price, pct, hidden }: { asset: Asset
 
 const WAITING = <p className="text-sm text-dim">Waiting for the agent&apos;s first sealed snapshot. It arrives after you activate an agent.</p>;
 
+function SnapshotStatus({ data }: { data: SnapshotData }) {
+  const s = data?.snapshot;
+  if (s?.error === "balances_unavailable") {
+    return (
+      <p className="text-sm text-warn" data-testid="snapshot-error">
+        The agent couldn&apos;t read your balances{data?.updatedAt ? ` as of ${ago(data.updatedAt)}` : ""}. It keeps retrying every tick; this clears once the market responds.
+      </p>
+    );
+  }
+  if (data?.unreadable) {
+    return <p className="text-sm text-warn">There is a snapshot, but this browser can&apos;t open it. It was sealed to an earlier enclave key — reconnect your wallet to re-derive the key.</p>;
+  }
+  return WAITING;
+}
+
 /**
  * The connected wallet's own balances, read from the chain. Prices come from the agent's last
  * snapshot when there is one; otherwise they show "—". Shares of the account are the vault's, so
@@ -109,7 +124,7 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
   const { deposits } = useApp();
   const s = data?.snapshot;
   if (deposits === "live") return <WalletHoldings hidden={hidden} prices={s?.prices} />;
-  if (!s) return WAITING;
+  if (!s || s.error) return <SnapshotStatus data={data} />;
   const alloc = allocationPct(s.balances, s.prices);
   const shown = shownAssets(s.balances);
   return (
