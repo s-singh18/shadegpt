@@ -8,6 +8,8 @@ import {
   type Levers,
   defaultLevers,
   drawdownBreached,
+  externalFlowUsd,
+  moveBaselineForFlow,
   portfolioValueUsd,
   validateDecision,
 } from "../src";
@@ -45,6 +47,46 @@ function ctx(over: Partial<GuardrailContext> = {}, amountUsd = 200): GuardrailCo
 }
 
 const rules = (r: ReturnType<typeof validateDecision>) => r.violations.map((v) => v.rule);
+
+describe("external flow and the drawdown baseline", () => {
+  const p: Amounts = { USDC: 1, NEAR: 3, ETH: 3000, SOL: 150 };
+
+  it("is zero when nothing moves", () => {
+    const b: Amounts = { USDC: 1000, NEAR: 0, ETH: 0, SOL: 2 };
+    expect(externalFlowUsd(b, b, p)).toBe(0);
+  });
+
+  it("counts a withdrawal as a negative flow and a deposit as a positive one", () => {
+    const before: Amounts = { USDC: 1000, NEAR: 0, ETH: 0, SOL: 2 };
+    const afterWithdraw: Amounts = { USDC: 800, NEAR: 0, ETH: 0, SOL: 2 }; // took out $200
+    const afterDeposit: Amounts = { USDC: 1000, NEAR: 0, ETH: 0, SOL: 3 }; // added 1 SOL = $150
+    expect(externalFlowUsd(before, afterWithdraw, p)).toBeCloseTo(-200);
+    expect(externalFlowUsd(before, afterDeposit, p)).toBeCloseTo(150);
+  });
+
+  it("nets a swap to about zero (value moves between assets, not in or out)", () => {
+    const before: Amounts = { USDC: 1000, NEAR: 0, ETH: 0, SOL: 0 };
+    const afterSwap: Amounts = { USDC: 700, NEAR: 0, ETH: 0, SOL: 2 }; // $300 USDC → 2 SOL ($300)
+    expect(externalFlowUsd(before, afterSwap, p)).toBeCloseTo(0);
+  });
+
+  it("moves the baseline with the flow so moving funds is not drawdown, and clamps at zero", () => {
+    // $1000 baseline, withdraw $200: new baseline $800, so value $800 is a 0% drawdown.
+    expect(moveBaselineForFlow(1000, -200)).toBe(800);
+    expect(drawdownBreached(levers(), moveBaselineForFlow(1000, -200), 800)).toBe(false);
+    // Deposit $500: baseline rises to $1500, so a later $100 loss still registers against it.
+    expect(moveBaselineForFlow(1000, 500)).toBe(1500);
+    expect(moveBaselineForFlow(100, -500)).toBe(0);
+  });
+
+  it("a real price loss (no balance change) still counts in full", () => {
+    const b: Amounts = { USDC: 0, NEAR: 0, ETH: 0, SOL: 10 };
+    const low: Amounts = { ...p, SOL: 100 }; // SOL fell 150 → 100
+    expect(externalFlowUsd(b, b, low)).toBe(0); // no flow
+    // baseline unchanged at $1500 (10 SOL × 150), value now $1000: a 33% drawdown.
+    expect(drawdownBreached(levers(), 1500, portfolioValueUsd(b, low))).toBe(true);
+  });
+});
 
 describe("validateDecision", () => {
   it("passes a trade inside every lever", () => {

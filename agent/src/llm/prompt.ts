@@ -134,7 +134,7 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
     allocation_pct: Object.fromEntries(assets.map((a) => [a, round(alloc[a], 1)])),
     ...(Object.keys(positions).length ? { positions } : {}),
   };
-  context.signals = Object.fromEntries(p.signals.map((s) => [s.source, s.ok ? s.values : "unavailable"]));
+  context.signals = Object.fromEntries(p.signals.map((s) => [s.source, !s.ok ? "unavailable" : s.sample ? { ...s.values, sample_data: true } : s.values]));
   context.time_utc = new Date(p.now).toISOString();
   return [
     { role: "system", content: SYSTEM },

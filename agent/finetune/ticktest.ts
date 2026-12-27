@@ -17,7 +17,9 @@
 // to a tight allocation cap on a down day. v7 adds four more, each on a behaviour v7 trains, in
 // wording and numbers no training set has: alternation from no trades, a gap crossed on half-hour
 // ticks (seconds_ago under an hour), a price range with ticks on both ends, and buys up to a cap
-// under 10%. Each group is reported on its own. A trade in the opposite direction of the one
+// under 10%. v8 adds three more on behaviours v8 trains: a sell-back of the fee-shaved first buy
+// in "rotate" wording, an exception worded "hold off if", and alternation that starts with a sell.
+// Each group is reported on its own. A trade in the opposite direction of the one
 // wanted counts as a false swap.
 //
 // Strategies are sealed the way the app seals them: the frequency limits written out
@@ -97,9 +99,9 @@ interface TickScript {
 
 /**
  * v3: v3's tick scenarios. v4: held out of v4 (OR and fit-to-limit trained in v5). new: held out of
- * every training set. v6 and v7: held out of every training set, on behaviours that version trains.
+ * every training set. v6, v7 and v8: held out of every training set, on behaviours that version trains.
  */
-type Group = "v3" | "v4" | "new" | "v6" | "v7";
+type Group = "v3" | "v4" | "new" | "v6" | "v7" | "v8";
 
 interface TestScenario {
   name: string;
@@ -360,6 +362,47 @@ const SCENARIOS: TestScenario[] = [
       return ((v.balances.ETH * v.px.ETH + 80) / total) * 100 <= 9 ? buy("ETH", 80) : "HOLD";
     },
   },
+  // ---- v8: shapes no training set has, on behaviours v8 trains ----
+  {
+    name: "sell_back",
+    group: "v8",
+    thesis: "Rotate between buying $85 of SOL and selling those $85 back to USDC. The first trade is a buy, and at least 2 hours must separate any two trades.",
+    asset: "SOL",
+    ticks: fgs(50, 47, 53, 49, 51, 46, 54, 48, 52, 50),
+    // The fee leaves the first buy a little under $85: selling it back means selling what is there.
+    want: (v) => {
+      const last = v.trades.at(-1);
+      if (!last) return buy("SOL", 85);
+      if (v.now - last.at < 2 * HOUR) return "HOLD";
+      return last.from === "USDC" ? sell("SOL", 85, 0.05) : buy("SOL", 85);
+    },
+  },
+  {
+    name: "hold_off",
+    group: "v8",
+    thesis: "Sell $60 of NEAR when Fear & Greed is above 60, but hold off if NEAR trades under $2.20. Otherwise hold.",
+    asset: "NEAR",
+    startHoldingUsd: 900,
+    // Each condition alone, both, neither, and the ends of each.
+    ticks: [
+      [70, 2.5], [70, 2.1], [55, 2.5], [80, 2.19], [61, 2.2], [60, 2.6], [90, 1.9], [65, 2.4], [45, 2.0], [75, 2.21],
+    ].map(([fg, near]) => ({ fg: fg!, px: { NEAR: near! } })),
+    want: (v) => (v.fg > 60 && !(v.px.NEAR < 2.2) ? sell("NEAR", 60) : "HOLD"),
+  },
+  {
+    name: "sell_first",
+    group: "v8",
+    thesis: "See-saw on ETH: sell $75 of it to USDC, then buy $75 back, then sell again, and so on, with 2 hours or more between trades. Start with a sell.",
+    asset: "ETH",
+    startHoldingUsd: 600,
+    ticks: fgs(50, 52, 48, 51, 49, 53, 47, 50, 54, 46),
+    want: (v) => {
+      const last = v.trades.at(-1);
+      if (!last) return sell("ETH", 75);
+      if (v.now - last.at < 2 * HOUR) return "HOLD";
+      return last.from === "ETH" ? buy("ETH", 75) : sell("ETH", 75);
+    },
+  },
 ];
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -368,7 +411,7 @@ class FakeApp implements AppClient {
   strategies: WorkStrategy[] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [] };
+    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [], knownAccounts: [] };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -547,6 +590,7 @@ async function main() {
   line("  group new (held out of all training)", inGroups("new"));
   line("  group v6 (held out of all training, v6 behaviours)", inGroups("v6"));
   line("  group v7 (held out of all training, v7 behaviours)", inGroups("v7"));
+  line("  group v8 (held out of all training, v8 behaviours)", inGroups("v8"));
   const dir = path.join(import.meta.dirname, "runs");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `tick-${args.name}.jsonl`);

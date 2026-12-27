@@ -310,6 +310,26 @@ describe("store", () => {
     expect(listReceipts(ACCOUNT).map((r) => r.id)).toEqual([b!.id]);
   });
 
+  it("lists every known account so the agent can publish a delegate before any strategy exists", () => {
+    // ACCOUNT was created in beforeEach but has no strategy.
+    expect(agentWork().knownAccounts).toEqual([ACCOUNT]);
+    expect(agentWork().strategies).toEqual([]);
+  });
+
+  it("an error snapshot (onlyIfAbsent) fills in for a new account but never overwrites a good one", () => {
+    const good = seal(keys.encPublic, aad.snapshot(ACCOUNT), { any: "good" });
+    const err = seal(keys.encPublic, aad.snapshot(ACCOUNT), { any: "error" });
+    // No snapshot yet: the error snapshot fills in.
+    applyResults({ ...emptyResults(), snapshots: [{ accountId: ACCOUNT, envelope: err, onlyIfAbsent: true }] });
+    expect(getSnapshot(ACCOUNT)!.envelope).toEqual(err);
+    // A good snapshot overwrites it.
+    applyResults({ ...emptyResults(), snapshots: [{ accountId: ACCOUNT, envelope: good }] });
+    expect(getSnapshot(ACCOUNT)!.envelope).toEqual(good);
+    // A later error snapshot does NOT overwrite the good one.
+    applyResults({ ...emptyResults(), snapshots: [{ accountId: ACCOUNT, envelope: err, onlyIfAbsent: true }] });
+    expect(getSnapshot(ACCOUNT)!.envelope).toEqual(good);
+  });
+
   it("keeps the enclave's latest Solana delegate statement per account", () => {
     expect(getAgentSolanaDelegate(ACCOUNT)).toBeNull();
     const delegate = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";

@@ -192,7 +192,7 @@ importers:
     dependencies:
       '@nearai/inference-sdk':
         specifier: ^0.4.0
-        version: 0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
+        version: 0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(undici@7.30.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
       '@noble/curves':
         specifier: ^2.4.0
         version: 2.4.0
@@ -202,6 +202,9 @@ importers:
       '@orca-so/whirlpools':
         specifier: ^8.0.1
         version: 8.0.1(@solana/kit@8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0))(typescript@5.9.3)
+      '@phala/aci-verifier':
+        specifier: ^0.12.0
+        version: 0.12.0
       '@scure/base':
         specifier: ^2.4.0
         version: 2.4.0
@@ -219,7 +222,7 @@ importers:
         version: 8.7.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)
       openai:
         specifier: 7.64.0
-        version: 7.64.0(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
+        version: 7.64.0(undici@7.30.3)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1037,6 +1040,10 @@ packages:
 
   '@peculiar/utils@2.0.3':
     resolution: {integrity: sha512-+oL3HPFRIZ1St2K50lWCXiioIgSoxzz7R1J3uF6neO2yl1sgmpgY6XXJH4BdpoDkMWznQTeYF6oWNDZLCdQ4eQ==}
+
+  '@phala/aci-verifier@0.12.0':
+    resolution: {integrity: sha512-+3KT50rPh2NHwrnZDyPmp1Dp0MVeIB6gvFKOGIUH54je31w45UqoNI21Lktzy9PcfliKKl/Amidwy0cG7fARyg==}
+    engines: {bun: '>=1.4.0', node: '>=20.18.1'}
 
   '@phala/dcap-qvl@0.7.3':
     resolution: {integrity: sha512-dRZh7Diihcwv0xlFbJOg13FZR1IyY/djh64TURBBFiF4wgVqV71dv95Sj3/N65M7HQDdZvTRwxKLPz8lvW3bUg==}
@@ -3808,6 +3815,10 @@ packages:
   undici-types@8.14.1:
     resolution: {integrity: sha512-yzyRonQ9qjBl2nyeY0t5/7K6j54Liqfi7zPRCn+GH1a+sIAUG+PMatjpIeKyZKgphmKmvtl5nX7xa3J6RJMqgQ==}
 
+  undici@7.30.3:
+    resolution: {integrity: sha512-Zlb+QdzEW3+j3Yt5GyAycC7nFHhrGQaZhK0C65WWslTvEh11sN3G5EkBkboFt+dcNZEGSFuK3XoDSq6YqmXo5Q==}
+    engines: {node: '>=20.18.1'}
+
   unrs-resolver@1.13.0:
     resolution: {integrity: sha512-mcPQo9Vm6kXd84d/WqMiYBi2CcA57QHBX/ev5PoUEb8b2oQzUvJ6xYsfseQblnCncgnVmCZGWiFwK7KkS5JZJA==}
 
@@ -4479,7 +4490,7 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@nearai/inference-sdk@0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)':
+  '@nearai/inference-sdk@0.4.0(bufferutil@4.3.0)(typescript@5.9.3)(undici@7.30.3)(utf-8-validate@6.2.0)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 1.14.0(zod@4.6.7)
       '@freedomofpress/sigstore-browser': 0.3.1
@@ -4492,7 +4503,7 @@ snapshots:
       hpke: 1.1.10
       jose: 6.2.18
       ohttp-ts: 0.7.1(hpke@1.1.10)
-      openai: 7.64.0(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
+      openai: 7.64.0(undici@7.30.3)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7)
       tweetnacl: 1.0.3
       valibot: 1.5.0(typescript@5.9.3)
       yaml: 2.9.1
@@ -4629,6 +4640,11 @@ snapshots:
   '@peculiar/utils@2.0.3':
     dependencies:
       tslib: 2.9.1
+
+  '@phala/aci-verifier@0.12.0':
+    dependencies:
+      '@phala/dcap-qvl': 0.7.3
+      undici: 7.30.3
 
   '@phala/dcap-qvl@0.7.3':
     dependencies:
@@ -7150,8 +7166,9 @@ snapshots:
       hpke: 1.1.10
       quicvarint: 0.2.2
 
-  openai@7.64.0(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7):
+  openai@7.64.0(undici@7.30.3)(ws@8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0))(zod@4.6.7):
     optionalDependencies:
+      undici: 7.30.3
       ws: 8.21.0(bufferutil@4.3.0)(utf-8-validate@6.2.0)
       zod: 4.6.7
 
@@ -7673,6 +7690,8 @@ snapshots:
   undici-types@7.24.6: {}
 
   undici-types@8.14.1: {}
+
+  undici@7.30.3: {}
 
   unrs-resolver@1.13.0:
     dependencies:

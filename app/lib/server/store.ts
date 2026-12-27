@@ -357,7 +357,10 @@ export function agentWork(since?: number): WorkResponse {
     requestId: r.request_id as string,
     envelope: SealedEnvelope.parse(p(r.envelope)),
   }));
-  return { strategies, unchanged, cursor, approvals, pendingApprovalStrategyIds: pending, recoveryAuths, withdrawRequests };
+  // Every account the app knows, so the agent can publish a delegate/agent key before the account
+  // has any strategy (only ids, no strategy data).
+  const knownAccounts = (db.prepare("SELECT account_id FROM accounts").all() as Row[]).map((r) => r.account_id as string);
+  return { strategies, unchanged, cursor, approvals, pendingApprovalStrategyIds: pending, recoveryAuths, withdrawRequests, knownAccounts };
 }
 
 /** Applies one agent batch. Returns how many archived receipts were pruned (a count, for logs). */
@@ -399,8 +402,11 @@ export function applyResults(b: ResultsBatch): number {
       db.prepare("UPDATE approvals SET status = ?, updated_at = ? WHERE id = ? AND status IN ('approved','rejected')").run(u.status, now, u.id);
     }
     for (const s of b.snapshots) {
+      // An error snapshot (onlyIfAbsent) fills in for a new account but never overwrites a good one.
       db.prepare(
-        "INSERT INTO snapshots (account_id, envelope, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET envelope = excluded.envelope, updated_at = excluded.updated_at",
+        s.onlyIfAbsent
+          ? "INSERT INTO snapshots (account_id, envelope, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO NOTHING"
+          : "INSERT INTO snapshots (account_id, envelope, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET envelope = excluded.envelope, updated_at = excluded.updated_at",
       ).run(s.accountId, j(s.envelope), now);
     }
     for (const k of b.agentKeys) {

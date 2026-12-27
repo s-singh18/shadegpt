@@ -73,76 +73,58 @@ export interface AciConnectOptions {
 
 export type AciConnect = (o: AciConnectOptions) => Promise<AciSession>;
 
-// A non-literal specifier keeps the build and typecheck independent of the package until it is
-// installed; at runtime a missing package is a clear, fail-closed error.
-const SDK_RUNTIME = "@phala/aci-verifier/runtime";
+// The agent image ships only the esbuild bundle, so the SDK is imported statically (esbuild inlines
+// it) rather than resolved at runtime. The ./runtime subpath resolves to the Node build. Field names
+// below come from the package's own types (ConnectAciOptions, AciConnection, VerifiedAciIdentity,
+// WorkloadKeyset, Verdict), so a drift in the SDK is a typecheck error here, caught before release.
+import { connectAci } from "@phala/aci-verifier/runtime";
 
-type Loose = Record<string, unknown> | undefined;
-const obj = (v: unknown): Loose => (v && typeof v === "object" ? (v as Record<string, unknown>) : undefined);
-const str = (...vs: unknown[]): string | null => (vs.find((v) => typeof v === "string" && v.length > 0) as string | undefined) ?? null;
-
+// Not yet confirmed against a live gateway: the keyset→E2EE-key extraction and the
+// verifyReceipt(id)→verdict mapping below are typed, but one live tick must still prove a verified
+// receipt before PHALA_E2EE is turned up. A throw here only holds trading; it never lets an
+// unverified response through.
 export const connectPhalaAci: AciConnect = async (o) => {
-  let mod: { connectAci?: (opts: unknown) => Promise<unknown> };
-  try {
-    mod = await import(/* @vite-ignore */ SDK_RUNTIME);
-  } catch {
-    throw new Error("ENGINE=phala needs @phala/aci-verifier: pnpm --filter @shade/agent add @phala/aci-verifier");
-  }
-  if (typeof mod.connectAci !== "function") throw new Error("@phala/aci-verifier: connectAci not found");
+  // `apiKey` is sent as a bearer header by phala.ts on each request, not at connect time: the SDK's
+  // connect only establishes and attests the pinned channel. An attestation failure throws an
+  // AciConnectionError, so a returned connection is already verified (VerifiedAciIdentity).
+  const aci = await connectAci({
+    baseURL: o.baseURL,
+    serving: { requireVerified: true, requireReceipt: true },
+    ...(o.acceptedComposeHashes.length ? { policy: { acceptedComposeHashes: o.acceptedComposeHashes } } : {}),
+  });
+  const { identity } = aci;
+  const keyset = identity.keyset;
 
-  const aci = obj(
-    await mod.connectAci({
-      baseURL: o.baseURL,
-      apiKey: o.apiKey,
-      serving: { requireVerified: true, requireReceipt: true },
-      ...(o.acceptedComposeHashes.length ? { policy: { acceptedComposeHashes: o.acceptedComposeHashes } } : {}),
-    }),
-  );
-  const identity = obj(aci?.identity);
-  const transcript = obj(identity?.transcript);
-  if (obj(transcript?.verdict)?.verified !== true) throw new Error("Phala gateway attestation did not verify");
-
-  const fetchFn = aci?.fetch;
-  if (typeof fetchFn !== "function") throw new Error("@phala/aci-verifier: no pinned fetch on the connection");
-  const keyset = obj(identity?.workloadKeyset) ?? obj(transcript?.workloadKeyset);
-  const keysetDigest = str(identity?.keysetDigest, identity?.workloadKeysetDigest, transcript?.keysetDigest, transcript?.workloadKeysetDigest);
-  if (!keysetDigest) throw new Error("@phala/aci-verifier: attested keyset digest not found on the connection");
-  const notAfterRaw = keyset?.not_after ?? keyset?.notAfter ?? identity?.notAfter;
-  const notAfter = typeof notAfterRaw === "number" ? notAfterRaw * (notAfterRaw < 1e12 ? 1000 : 1) : typeof notAfterRaw === "string" ? Date.parse(notAfterRaw) || null : null;
-
-  // Only from the keyset the verifier attested. Never from service_capabilities, which the quote
-  // does not cover (E2EE spec §10.1). Entries that are not 32-byte X25519 keys are skipped.
-  const rawKeys = keyset?.e2ee_public_keys ?? keyset?.e2eePublicKeys;
-  const e2eeKeys: E2eeKey[] = (Array.isArray(rawKeys) ? rawKeys : []).flatMap((k) => {
-    const e = obj(k);
-    const publicKey = normalizeX25519Hex(e?.public_key ?? e?.publicKey);
-    const algo = str(e?.algo);
-    return publicKey && algo ? [{ keyId: str(e?.key_id, e?.keyId) ?? "", algo, publicKey }] : [];
+  // Only from the keyset the verifier attested (identity.keyset), never from service capabilities,
+  // which the quote does not cover (E2EE spec §10.1). Entries that are not 32-byte X25519 keys are
+  // skipped by normalizeX25519Hex.
+  const e2eeKeys: E2eeKey[] = (keyset?.e2ee_public_keys ?? []).flatMap((k) => {
+    const publicKey = normalizeX25519Hex(k.public_key);
+    return publicKey && k.algo ? [{ keyId: k.key_id ?? "", algo: k.algo, publicKey }] : [];
   });
 
-  const verifyReceipt = aci?.verifyReceipt;
-  const close = aci?.close;
   return {
-    baseURL: str(aci?.baseURL) ?? o.baseURL,
-    fetch: (fetchFn as typeof globalThis.fetch).bind(aci),
-    keysetDigest,
-    composeHash: str(identity?.composeHash, transcript?.composeHash),
-    tcbStatus: str(identity?.tcbStatus, transcript?.tcbStatus, obj(transcript?.verdict)?.tcbStatus),
-    notAfter,
+    baseURL: aci.baseURL,
+    fetch: aci.fetch as typeof globalThis.fetch,
+    keysetDigest: identity.workloadKeysetDigest,
+    composeHash: identity.composeHash ?? null,
+    tcbStatus: null,
+    // The SDK pins a fixed keyset per connection; phala.ts reconnects before expiry.
+    notAfter: typeof identity.expiresAt === "number" ? identity.expiresAt : null,
     e2eeKeys,
     async verifyReceiptSignature(receipt) {
-      if (typeof verifyReceipt !== "function") return false;
+      // Re-verify the gateway's recorded receipt for this id (phala.ts cross-checks the body hashes
+      // on the receipt it fetched separately). A missing receipt or any verification error is a
+      // failure, not a throw, so the caller holds rather than crashing.
       try {
-        const r: unknown = await verifyReceipt.call(aci, receipt);
-        if (r === true) return true;
-        const v = obj(r);
-        return v?.verified === true || v?.ok === true || v?.valid === true;
+        const audit = await aci.verifyReceipt(receipt.receipt_id);
+        return audit.transcript.verdict.verified === true;
       } catch {
         return false;
       }
     },
     async close() {
-      if (typeof close === "function") await close.call(aci);
+      await aci.close();
     },
   };
 };

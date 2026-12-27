@@ -1,5 +1,5 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { AccountRole, getAddressEncoder, address } from "@solana/kit";
+import { AccountRole, createNoopSigner, getAddressEncoder, address } from "@solana/kit";
 import { describe, expect, it } from "vitest";
 import {
   LOCALNET_VAULT_PROGRAM_ID,
@@ -13,6 +13,7 @@ import {
   ixDiscriminator,
   revokeDelegateIx,
   setDelegateIx,
+  setDelegateIxs,
   signAgentSolanaDelegateStatement,
   solanaAddress,
   toB64,
@@ -97,6 +98,26 @@ describe("vault instructions match the program's IDL", () => {
     expect(() => setDelegateIx({ programId: p, owner: OWNER, vault: OWNER, delegate: A, caps: [], maxTradesPerDay: 1 })).toThrow();
     const five = Array.from({ length: 5 }, () => ({ mint: A, maxIn: 1n }));
     expect(() => setDelegateIx({ programId: p, owner: OWNER, vault: OWNER, delegate: A, caps: five, maxTradesPerDay: 1 })).toThrow();
+  });
+});
+
+describe("setDelegateIxs fee top-up", () => {
+  const owner = createNoopSigner(address(OWNER));
+  const caps = [{ mint: USDC, maxIn: 1n }];
+
+  it("defaults to the full top-up (set_delegate + a transfer)", async () => {
+    const ixs = await setDelegateIxs({ programId: LOCALNET_VAULT_PROGRAM_ID, owner, delegate: A, caps, maxTradesPerDay: 1 });
+    expect(ixs).toHaveLength(2);
+  });
+
+  it("omits the transfer when the top-up is zero (re-delegating a funded key)", async () => {
+    const ixs = await setDelegateIxs({ programId: LOCALNET_VAULT_PROGRAM_ID, owner, delegate: A, caps, maxTradesPerDay: 1, feeTopUpLamports: 0n });
+    expect(ixs).toHaveLength(1);
+  });
+
+  it("includes a partial top-up when the key is short", async () => {
+    const ixs = await setDelegateIxs({ programId: LOCALNET_VAULT_PROGRAM_ID, owner, delegate: A, caps, maxTradesPerDay: 1, feeTopUpLamports: 1_000n });
+    expect(ixs).toHaveLength(2);
   });
 });
 

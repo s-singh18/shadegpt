@@ -105,13 +105,13 @@ export class MockSignals implements Signals {
     const out: SignalReading[] = [];
     if (t.fearGreed) {
       const index = Math.round(50 + 35 * Math.sin(phase));
-      out.push({ source: "fearGreed", ok: true, values: { index, change1d: Math.round(10 * Math.cos(phase)), classification: index < 25 ? "Extreme Fear" : index < 45 ? "Fear" : index < 55 ? "Neutral" : index < 75 ? "Greed" : "Extreme Greed" } });
+      out.push({ source: "fearGreed", ok: true, sample: true, values: { index, change1d: Math.round(10 * Math.cos(phase)), classification: index < 25 ? "Extreme Fear" : index < 45 ? "Fear" : index < 55 ? "Neutral" : index < 75 ? "Greed" : "Extreme Greed" } });
     }
     if (t.funding) {
       const f = (k: number) => Math.round(Math.sin(phase + k) * 150) / 100;
-      out.push({ source: "funding", ok: true, values: { SOL_funding_bps: f(0), ETH_funding_bps: f(1), NEAR_funding_bps: f(2) } });
+      out.push({ source: "funding", ok: true, sample: true, values: { SOL_funding_bps: f(0), ETH_funding_bps: f(1), NEAR_funding_bps: f(2) } });
     }
-    if (t.webhook) out.push({ source: "webhook", ok: true, values: { mock_signal: Math.round(Math.cos(phase) * 100) / 100 } });
+    if (t.webhook) out.push({ source: "webhook", ok: true, sample: true, values: { mock_signal: Math.round(Math.cos(phase) * 100) / 100 } });
     return out;
   }
 }

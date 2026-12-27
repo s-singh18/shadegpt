@@ -3,12 +3,12 @@
 // chain (allowed assets, a maximum per trade, trades per day). The delegate can only swap, and only
 // back into the vault; it can never withdraw. These caps sit on top of each agent's own levers,
 // which the enclave checks first.
-import { type Asset, type VaultState, revokeDelegateIx, setDelegateIxs, vaultAddress } from "@shade/shared";
+import { type Asset, type VaultState, DELEGATE_FEE_TOPUP_LAMPORTS, revokeDelegateIx, setDelegateIxs, vaultAddress } from "@shade/shared";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { useAction } from "@/lib/client/action";
 import { pollKeys, useSnapshot, useVault } from "@/lib/client/hooks";
-import { SOLANA_ASSET_LIST, SOLANA_CLUSTER, SPL, VAULT_PROGRAM_ID, explorerUrl, sendInstructions, toBase } from "@/lib/client/solana";
+import { SOLANA_ASSET_LIST, SOLANA_CLUSTER, SPL, VAULT_PROGRAM_ID, explorerUrl, lamportsOf, sendInstructions, toBase } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, Loading, Mono, Pill, fmtUnits, usd } from "../ui";
@@ -114,14 +114,19 @@ export function VaultDelegateCard() {
               onClick={() =>
                 void send(
                   "delegate",
-                  () =>
-                    setDelegateIxs({
+                  async () => {
+                    // Only top the delegate up to the target, so re-delegating a funded key sends
+                    // no SOL (it pays swap fees from the same balance each time).
+                    const have = await lamportsOf(stmt.delegate);
+                    return setDelegateIxs({
                       programId,
                       owner,
                       delegate: stmt.delegate,
                       caps: capValues.map(({ a, n }) => ({ mint: SPL[a].mint!, maxIn: toBase(a, n) })),
                       maxTradesPerDay: Number(perDay),
-                    }),
+                      feeTopUpLamports: have >= DELEGATE_FEE_TOPUP_LAMPORTS ? 0n : DELEGATE_FEE_TOPUP_LAMPORTS - have,
+                    });
+                  },
                   isAgent ? "Caps updated" : "Agent can now trade your vault",
                 )
               }
@@ -141,8 +146,8 @@ export function VaultDelegateCard() {
             )}
           </div>
           <p className="text-xs text-faint">
-            {isAgent ? "Updating" : "Naming the agent"} also sends 0.01 SOL to its key: it pays the network fee for every swap it sends. Worst case, a compromised key could lose up to the per-trade
-            cap on each of its daily trades; your levers keep it well inside that.
+            {isAgent ? "Updating" : "Naming the agent"} tops its key up to 0.01 SOL: it pays the network fee for every swap it sends. A re-delegation adds only what the key is short, so a
+            funded key gets nothing. Worst case, a compromised key could lose up to the per-trade cap on each of its daily trades; your levers keep it well inside that.
           </p>
         </div>
       )}

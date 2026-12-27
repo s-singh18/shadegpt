@@ -8,7 +8,7 @@ import { LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS, ledgerAddress, revokeLedgerDelegate
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { SHADE_POOL } from "@/lib/client/shadePool";
-import { explorerUrl } from "@/lib/client/solana";
+import { explorerUrl, lamportsOf } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Mono, Pill, fmtUnits } from "../ui";
 import { human, parseAmount, usePrivateBalance, useShadeAction } from "./common";
@@ -98,8 +98,10 @@ export function AgentLedgerCard() {
                 onClick={() =>
                   void send(
                     "delegate",
-                    async () =>
-                      setLedgerDelegateIxs({
+                    async () => {
+                      // Top up only the shortfall, so re-delegating a funded key sends no SOL.
+                      const have = await lamportsOf(stmt.delegate);
+                      return setLedgerDelegateIxs({
                         programId: cfg.programId,
                         owner,
                         ledger: await ledgerAddress(cfg.programId, pool.address, accountId),
@@ -108,7 +110,9 @@ export function AgentLedgerCard() {
                         maxInQuote: q!,
                         maxInBase: b!,
                         maxTradesPerDay: n,
-                      }),
+                        feeTopUpLamports: have >= LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS ? 0n : LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS - have,
+                      });
+                    },
                     isAgent ? "Caps updated" : "Agent named: it can trade after your next deposit or swap",
                   )
                 }
@@ -133,7 +137,7 @@ export function AgentLedgerCard() {
               )}
             </div>
             <p className="text-xs text-faint">
-              This also sends {Number(LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS) / 1e9} SOL to the agent&apos;s key for network fees and computation deposits. The agent reads a copy of your balance
+              This also tops the agent&apos;s key up to {Number(LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS) / 1e9} SOL for network fees and computation deposits, adding only what it is short (a funded key gets nothing). The agent reads a copy of your balance
               sealed to its enclave key; revoking moves that copy back to yours at your next action.
             </p>
           </>

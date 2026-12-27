@@ -109,13 +109,14 @@ export function useStrategies() {
 
 export function useSnapshot() {
   const { accountId, receiptKey } = useApp();
-  const load = useCallback(async (): Promise<{ snapshot: AccountSnapshot | null; updatedAt: number | null }> => {
+  const load = useCallback(async (): Promise<{ snapshot: AccountSnapshot | null; updatedAt: number | null; unreadable: boolean }> => {
     const { snapshot } = await api.snapshot();
-    if (!snapshot) return { snapshot: null, updatedAt: null };
+    if (!snapshot) return { snapshot: null, updatedAt: null, unreadable: false };
     try {
-      return { snapshot: receiptKey!.open(snapshot.envelope, aad.snapshot(accountId!), AccountSnapshot), updatedAt: snapshot.updatedAt };
+      return { snapshot: receiptKey!.open(snapshot.envelope, aad.snapshot(accountId!), AccountSnapshot), updatedAt: snapshot.updatedAt, unreadable: false };
     } catch {
-      return { snapshot: null, updatedAt: snapshot.updatedAt };
+      // Sealed to an earlier enclave key: there is a snapshot, but this browser can't open it.
+      return { snapshot: null, updatedAt: snapshot.updatedAt, unreadable: true };
     }
   }, [accountId, receiptKey]);
   return usePolling(accountId && receiptKey ? pollKeys.snapshot(accountId) : null, accountId && receiptKey ? load : null, 10_000);

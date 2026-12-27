@@ -40,6 +40,7 @@ import {
 import type { AppClient } from "../../src/appClient";
 import { MockExecutor } from "../../src/adapters/execution";
 import { MockLpVenue, type LpPoolState } from "../../src/adapters/lpVenue";
+import { MockUsdOracle } from "../../src/adapters/usdOracle";
 import { MockMarket } from "../../src/adapters/market";
 import { type PoolStats, type PoolStatsSource, statsFromCandles } from "../../src/adapters/poolStats";
 import { MockSignals } from "../../src/adapters/signals";
@@ -150,7 +151,7 @@ class FakeApp implements AppClient {
   strategies: WorkStrategy[] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [] };
+    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [], knownAccounts: [] };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -270,7 +271,8 @@ export async function runTickScenario(s: LpTickScenario, series: PoolSeries, mod
     evalOverrideMs: 0,
     hasAccessKey: null,
     log: () => {},
-    lp: { venue, stats, localWallet: true, model },
+    // The oracle follows the replayed pool price: the replay is about decisions, not divergence.
+    lp: { venue, stats, localWallet: true, model, oracle: new MockUsdOracle(async () => ({ SOL: (await venue.pool(POOL)).price })) },
   };
 
   const rows: TickRow[] = [];

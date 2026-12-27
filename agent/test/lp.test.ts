@@ -31,6 +31,7 @@ import { MockPoolStats, statsFromCandles } from "../src/adapters/poolStats";
 import { MockSignals } from "../src/adapters/signals";
 import { MockActivator } from "../src/adapters/tradingAccount";
 import { MockWithdrawer } from "../src/adapters/withdraw";
+import { MockUsdOracle } from "../src/adapters/usdOracle";
 import { readConfig } from "../src/config";
 import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
@@ -185,10 +186,12 @@ describe("pool stats and prices", () => {
     expect(statsFromCandles(candles.slice(0, 100), { address: POOL.address, price: 60, activeLiquidity: 1, feeRate: 0.0004, protocolFeeRate: 0.13 }, 24)).toBeNull();
   });
 
-  it("prices a SOL/USDC pool from USDC, and a SOL/X pool from SOL", () => {
-    const px = { USDC: 1, SOL: 60, ETH: 3000, NEAR: 3 };
-    expect(usdFor(POOL, 60, px)).toEqual({ a: 60, b: 1 });
-    expect(usdFor({ ...POOL, symbolA: "SOL", symbolB: "ZEC" }, 0.2, px)).toEqual({ a: 60, b: 300 });
+  it("prices a SOL/USDC pool from its own price, and a SOL/X pool from Pyth's SOL", () => {
+    // The pool's own price, whatever the oracle says: sizing must match the pool (the oracle check is a guardrail).
+    expect(usdFor(POOL, 60, { SOL: 165 })).toEqual({ a: 60, b: 1 });
+    expect(usdFor(POOL, 60, {})).toEqual({ a: 60, b: 1 });
+    expect(usdFor({ ...POOL, symbolA: "SOL", symbolB: "ZEC" }, 0.2, { SOL: 60 })).toEqual({ a: 60, b: 300 });
+    expect(usdFor({ ...POOL, symbolA: "SOL", symbolB: "ZEC" }, 0.2, {})).toBeNull();
   });
 });
 
@@ -198,7 +201,7 @@ class FakeApp implements AppClient {
   strategies: WorkStrategy[] = [];
   batches: ResultsBatch[] = [];
   async getWork(): Promise<WorkResponse> {
-    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [] };
+    return { strategies: this.strategies, approvals: [], pendingApprovalStrategyIds: [], recoveryAuths: [], withdrawRequests: [], knownAccounts: [] };
   }
   async postResults(b: ResultsBatch): Promise<void> {
     this.batches.push(b);
@@ -226,7 +229,10 @@ let keys: EnclaveKeys;
 let app: FakeApp;
 let venue: MockLpVenue;
 let stats: MockPoolStats;
+/** Pyth's SOL price as a multiple of the pool's (1: they agree); null: no fresh price. */
+let oracleSkew: number | null;
 let clock: number;
+const oracle = new MockUsdOracle(async () => (oracleSkew === null ? {} : { SOL: (await venue.pool(POOL)).price * oracleSkew }));
 let report: Awaited<ReturnType<typeof buildReport>>;
 const user = generateX25519();
 
@@ -248,7 +254,7 @@ function deps(): Deps {
     evalOverrideMs: 0,
     hasAccessKey: null,
     log: () => {},
-    lp: { venue, stats, localWallet: true },
+    lp: { venue, stats, oracle, localWallet: true },
   };
 }
 
@@ -294,6 +300,7 @@ beforeEach(async () => {
   app = new FakeApp();
   venue = new MockLpVenue({ price: 60, activeLiquidity: 14_000_000 });
   stats = new MockPoolStats({ gateRatio: 1.5, dailySigma: 0.03 });
+  oracleSkew = 1;
   clock = Date.parse("2026-12-26T12:00:00Z");
 });
 
@@ -354,15 +361,10 @@ describe("LP strategies in tick()", () => {
 
   describe("stepping out to the deposit's mix in tick()", () => {
     // Open at 60 with 0.5 SOL + 30 USDC, then the price falls to 54 (under the range: all SOL) and
-    // the gate falls under the leave level. The market's SOL price follows the pool's, as on mainnet.
-    const at = (price: number): Deps => {
-      const d = deps();
-      (d.market as MockMarket).setPrice("SOL", price);
-      return d;
-    };
+    // the gate falls under the leave level. A USDC pool is valued at its own price.
     async function openThenFall(id: string) {
       venue.fund(wallet(), funded);
-      await tick(at(60));
+      await tick(deps());
       venue.setPrice(POOL, 54);
       stats.reading = { gateRatio: 0.8, dailySigma: 0.03 };
       clock += 5 * 60_000;
@@ -376,7 +378,7 @@ describe("LP strategies in tick()", () => {
     it("closes, then swaps back to the deposit's mix at today's price", async () => {
       const id = addLpStrategy();
       await openThenFall(id);
-      await tick(at(54));
+      await tick(deps());
       const r = receipts(app.last)[0]!;
       expect([r.status, r.lp?.action, r.lp?.signatures.length]).toEqual(["submitted", "CLOSE", 2]);
       expect(r.lp!.brief).toMatch(/^Closed the position and swapped \$\d+\.\d\d back to the deposit's mix\. Fees fell/);
@@ -390,7 +392,7 @@ describe("LP strategies in tick()", () => {
       const id = addLpStrategy();
       await openThenFall(id);
       setConfig(id, cfg({ mode: "exit" }));
-      await tick(at(54));
+      await tick(deps());
       const r = receipts(app.last)[0]!;
       expect([r.lp?.action, r.lp?.signatures.length]).toEqual(["CLOSE", 1]);
       expect(await solShare(54)).toBeGreaterThan(0.9);
@@ -401,12 +403,12 @@ describe("LP strategies in tick()", () => {
       const id = addLpStrategy();
       venue.fund(wallet(), { a: 0.5, b: 30, sol: 0.5 });
       // The open needs no swap here (the deposit is already at the range's ratio), so the 80 bps impact only matters on the way out.
-      await tick(at(60));
+      await tick(deps());
       expect(receipts(app.last).map((x) => x.lp?.action)).toEqual(["OPEN"]);
       venue.setPrice(POOL, 54);
       stats.reading = { gateRatio: 0.8, dailySigma: 0.03 };
       clock += 5 * 60_000;
-      await tick(at(54));
+      await tick(deps());
       const r = receipts(app.last)[0]!;
       expect([r.status, r.lp?.action, r.lp?.signatures.length]).toEqual(["submitted", "CLOSE", 1]);
       expect(r.note).toMatch(/swap back to the deposit mix was refused.*80 bps/);
@@ -418,7 +420,7 @@ describe("LP strategies in tick()", () => {
       const id = addLpStrategy();
       await openThenFall(id);
       venue.failNext = ["swap"];
-      await tick(at(54));
+      await tick(deps());
       const r = receipts(app.last)[0]!;
       expect([r.status, r.lp?.action]).toEqual(["submitted", "CLOSE"]);
       expect(r.note).toMatch(/The swap back to the deposit mix failed: mock: swap failed/);
@@ -433,7 +435,7 @@ describe("LP strategies in tick()", () => {
       await openThenFall(id);
       const realClose = venue.close.bind(venue);
       venue.close = async (...args) => ({ ...(await realClose(...args)), settled: false });
-      await tick(at(54));
+      await tick(deps());
       const r = receipts(app.last)[0]!;
       expect([r.status, r.lp?.signatures.length]).toEqual(["submitted", 1]);
       expect(r.note).toMatch(/The steps after the close wait for the close to confirm\./);
@@ -472,6 +474,39 @@ describe("LP strategies in tick()", () => {
     expect(r.status).toBe("blocked");
     expect(r.lpViolations?.map((v) => v.rule)).toEqual(["lp_slippage"]);
     expect(await venue.position(wallet(), POOL, 60)).toBeNull();
+  });
+
+  it("the oracle check refuses an open off Pyth's price, and records the deviation", async () => {
+    addLpStrategy();
+    venue.fund(wallet(), funded);
+    oracleSkew = 1.03; // Pyth says $61.80 while the pool says $60
+    await tick(deps());
+    const r = receipts(app.last)[0]!;
+    expect(r.status).toBe("blocked");
+    expect(r.lpViolations?.map((v) => v.rule)).toEqual(["lp_oracle_divergence"]);
+    expect(r.lp!.oracleDeviationPct).toBeCloseTo((1 / 1.03 - 1) * 100, 6);
+    const snap = open(user.secretKey, app.last.snapshots[0]!.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(snap.strategies[0]!.lp!.summary.oracleDeviationPct).toBeCloseTo(-2.91, 2);
+    expect(await venue.position(wallet(), POOL, 60)).toBeNull();
+
+    oracleSkew = null; // no fresh Pyth price: still refused
+    clock += 5 * 60_000;
+    await tick(deps());
+    expect(receipts(app.last)[0]!.lpViolations?.map((v) => v.rule)).toEqual(["lp_oracle_divergence"]);
+    expect(receipts(app.last)[0]!.lp!.oracleDeviationPct).toBeNull();
+  });
+
+  it("a close is never refused for the oracle: the gate falls with Pyth down, and the position still closes", async () => {
+    const id = addLpStrategy();
+    venue.fund(wallet(), funded);
+    await tick(deps());
+    expect(lpState(id).positionMint).toMatch(/^mock-position/);
+    oracleSkew = null;
+    stats.reading = { gateRatio: 0.8, dailySigma: 0.03 };
+    clock += 5 * 60_000;
+    await tick(deps());
+    expect(receipts(app.last).map((r) => [r.status, r.lp?.action])).toEqual([["submitted", "CLOSE"]]);
+    expect(lpState(id).positionMint).toBeNull();
   });
 
   it("exit mode closes at once and then holds", async () => {
@@ -522,7 +557,7 @@ describe("LP config", () => {
     expect(() => readConfig({ NODE_ENV: "test", CHAIN: "near", LP_VENUE: "orca", SOLANA_CLUSTER: "mainnet-beta" })).toThrow(/CHAIN=solana/);
     expect(() => readConfig({ ...env, LP_VENUE: "orca", SOLANA_CLUSTER: "mainnet-beta", EXECUTION_ENABLED: "1", LP_SIMULATE_AS: ACCOUNT })).toThrow(/dry run/);
     expect(readConfig({ ...env, LP_VENUE: "orca", SOLANA_CLUSTER: "mainnet-beta", EXECUTION_ENABLED: "1" }).lp.venue).toBe("orca");
-    expect(readConfig({ ...env }).lp).toEqual({ venue: "mock", simulateAs: null, priorityFeeMicroLamports: 50_000, engine: "rules", model: null });
+    expect(readConfig({ ...env }).lp).toEqual({ venue: "mock", rpcUrl: "https://api.mainnet-beta.solana.com", paperFundUsd: 50, simulateAs: null, priorityFeeMicroLamports: 50_000, engine: "rules", model: null });
   });
 
   it("LP_ENGINE=model is dev-only, local-only, and never drives real funds", () => {
@@ -532,11 +567,23 @@ describe("LP config", () => {
     expect(readConfig({ ...env, LP_ENGINE: "model", ENGINE: "local", LP_VENUE: "orca", SOLANA_CLUSTER: "mainnet-beta" }).lp.engine).toBe("model");
   });
 
-  it("SOL/JLP is allowed and priced from SOL, with JLP valued through the pool price", () => {
+  it("SOL/JLP is allowed and priced from Pyth's SOL, with JLP valued through the pool price", () => {
     const jlp = LP_POOLS.find((p) => p.symbolB === "JLP")!;
     expect(jlp.note).toMatch(/Forward test/);
-    const px = { NEAR: 0, ETH: 0, SOL: 60, USDC: 1 } as Parameters<typeof usdFor>[2];
-    expect(usdFor(jlp, 15, px)).toEqual({ a: 60, b: 4 });
+    expect(usdFor(jlp, 15, { SOL: 60, JLP: 4.1 })).toEqual({ a: 60, b: 4 });
+  });
+
+  it("LP_VENUE=paper is a dev run on any cluster; LP_SIMULATE_AS is for the Orca dry run only", () => {
+    expect(readConfig({ ...env, LP_VENUE: "paper" }).lp).toMatchObject({ venue: "paper", rpcUrl: "https://api.mainnet-beta.solana.com", paperFundUsd: 50 });
+    expect(readConfig({ ...env, LP_VENUE: "paper", SOLANA_CLUSTER: "mainnet-beta", LP_RPC_URL: "https://rpc.example", LP_PAPER_FUND_USD: "20" }).lp).toMatchObject({ rpcUrl: "https://rpc.example", paperFundUsd: 20 });
+    expect(() => readConfig({ ...env, LP_VENUE: "paper", ATTESTATION: "tee" })).toThrow(/ATTESTATION=dev/);
+    expect(() => readConfig({ NODE_ENV: "test", CHAIN: "near", LP_VENUE: "paper" })).toThrow(/CHAIN=solana/);
+    expect(() => readConfig({ ...env, LP_VENUE: "paper", LP_PAPER_FUND_USD: "0" })).toThrow(/LP_PAPER_FUND_USD/);
+    expect(() => readConfig({ ...env, LP_VENUE: "paper", LP_SIMULATE_AS: ACCOUNT })).toThrow(/LP_VENUE=orca/);
+    // Paper never writes: with a real market, EXECUTION_ENABLED=1 is allowed (it applies to the market only).
+    expect(readConfig({ ...env, LP_VENUE: "paper", MARKET: "solana", SOLANA_CLUSTER: "mainnet-beta", SOLANA_VAULT_PROGRAM_ID: ACCOUNT, EXECUTION_ENABLED: "1" }).lp.venue).toBe("paper");
+    // With MARKET=mock, EXECUTION_ENABLED=1 would write nothing at all: still refused.
+    expect(() => readConfig({ ...env, LP_VENUE: "paper", EXECUTION_ENABLED: "1" })).toThrow(/needs a real market/);
   });
 
   it("symmetric ranges match the backtests' convention", () => {
@@ -615,7 +662,7 @@ describe("LP model engine (LP_ENGINE=model)", () => {
       seen.push(i.thesis);
       return next();
     }, "test-lp");
-    const d = () => ({ ...deps(), lp: { venue, stats, localWallet: true, model } });
+    const d = () => ({ ...deps(), lp: { venue, stats, oracle, localWallet: true, model } });
 
     // ±1% is under the ±2% minimum: refused, never widened.
     await tick(d());

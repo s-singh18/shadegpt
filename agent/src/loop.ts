@@ -35,6 +35,8 @@ import {
   autopilotNeedsLimit,
   canonicalJson,
   drawdownBreached,
+  externalFlowUsd,
+  moveBaselineForFlow,
   effectiveMaxTradeUsd,
   emptyResults,
   fromB64,
@@ -53,6 +55,7 @@ import {
   signAgentTradingKeyStatement,
   validateDecision,
   verifyWalletSignature,
+  zeroAmounts,
 } from "@shade/shared";
 import { z } from "zod";
 import type { AppClient } from "./appClient";
@@ -64,6 +67,7 @@ import { type WithdrawOutcome, type Withdrawer, withdrawNote, withdrawStatusOf }
 import { forEachByKey } from "./concurrency";
 import type { EnclaveKeys } from "./enclave/keys";
 import { type LpDeps, evaluateLp } from "./lp/evaluate";
+import { type PerpDeps, evaluatePerp } from "./perp/evaluate";
 import type { DecisionModel } from "./llm/model";
 import {
   NOTE_HISTORY_LIMIT,
@@ -112,6 +116,8 @@ export interface Deps {
   keeper?: { tick(): Promise<string> } | null;
   /** LP strategies: the venue, the pool stats and the custody mode. Unset: an LP strategy is held with a receipt. */
   lp?: LpDeps | null;
+  /** Perp strategies: the venue, the hourly candles and the custody mode. Unset: a perp strategy is held with a receipt. */
+  perp?: PerpDeps | null;
   log: (msg: string) => void;
   /**
    * Results that failed to reach the app, resent on the next tick (our version of a
@@ -488,6 +494,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
   await forEachByKey(opened.values(), (o) => o.work.accountId, d.concurrency ?? 1, async (o) => {
     try {
       if (o.payload.lp) await evaluateLpStrategy(o);
+      else if (o.payload.perp) await evaluatePerpStrategy(o);
       else await evaluate(o);
     } catch (e) {
       if (e instanceof BalanceUnreadableError) {
@@ -543,13 +550,48 @@ export async function tick(d: Deps): Promise<TickSummary> {
         now,
         intervalMs: d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000,
         signer: d.keys.solanaLpWalletFor(o.work.accountId),
-        prices: getPrices,
         addReceipt: (r) => addReceipt(o, { ...base_(o, r.portfolioValueUsd), ...r }),
         standDown: (reason, status, note, value) => standDown(o, reason, status, value, note),
       },
       d.lp,
     );
     if (ran || (o.state.lp?.pendingSignature ?? null) !== pendingBefore) o.dirty = true;
+    if (ran) summary.evaluated++;
+  }
+
+  /** A perp strategy: its own path (perp/evaluate.ts). It never reaches the swap prompt. */
+  async function evaluatePerpStrategy(o: Opened): Promise<void> {
+    if (o.work.status === "paused" || stoodDown.has(o.work.id)) return;
+    if (o.state.pausedReason) {
+      // Resumed by the user after the agent paused it.
+      o.state.pausedReason = null;
+      o.state.consecutiveBlocked = 0;
+      o.state.consecutiveFailed = 0;
+      o.dirty = true;
+    }
+    const perp = o.payload.perp!;
+    if (!d.perp) {
+      const base = d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000;
+      if (o.state.lastEvalAt !== null && now - o.state.lastEvalAt < base) return;
+      o.state.lastEvalAt = now;
+      addReceipt(o, { ...base_(o, 0), status: "error", note: "This agent has no perp venue configured (PERP_VENUE); holding." });
+      return;
+    }
+    const pendingBefore = o.state.perp?.pendingSignature ?? null;
+    const ran = await evaluatePerp(
+      {
+        accountId: o.work.accountId,
+        config: perp,
+        state: o.state,
+        now,
+        intervalMs: d.evalOverrideMs ?? o.payload.levers.evalIntervalMin * 60_000,
+        signer: d.keys.solanaPerpWalletFor(o.work.accountId),
+        addReceipt: (r) => addReceipt(o, { ...base_(o, r.portfolioValueUsd), ...r }),
+        standDown: (reason, status, note, value) => standDown(o, reason, status, value, note),
+      },
+      d.perp,
+    );
+    if (ran || (o.state.perp?.pendingSignature ?? null) !== pendingBefore) o.dirty = true;
     if (ran) summary.evaluated++;
   }
 
@@ -565,10 +607,12 @@ export async function tick(d: Deps): Promise<TickSummary> {
 
     // The agent paused this strategy itself and the user has since resumed it: clear the reason.
     // A resume after a drawdown pause is also a new day baseline.
+    let baselineReset = false;
     if (o.state.pausedReason) {
       if (o.state.pausedReason === "drawdown") {
         o.state.day = today;
         o.state.dayStartValueUsd = value;
+        baselineReset = true;
       }
       o.state.pausedReason = null;
       o.state.consecutiveHolds = 0;
@@ -576,10 +620,24 @@ export async function tick(d: Deps): Promise<TickSummary> {
       o.state.consecutiveFailed = 0;
       o.dirty = true;
     }
-    if (o.state.day !== today || o.state.dayStartValueUsd === null) {
+    if (o.state.day !== today || o.state.dayStartValueUsd === null || o.state.baselineBalances === null) {
       o.state.day = today;
       o.state.dayStartValueUsd = value;
+      baselineReset = true;
       o.dirty = true;
+    }
+    if (baselineReset) {
+      // Fresh baseline: record the balances it was taken at, so the next tick can price the change.
+      o.state.baselineBalances = balances;
+    } else {
+      // A deposit or withdrawal since the baseline was set moves the baseline with the flow, so
+      // moving funds never reads as a gain or a loss; a real price move still counts in full.
+      const flow = externalFlowUsd(o.state.baselineBalances!, balances, px);
+      if (Math.abs(flow) > 1e-6) {
+        o.state.dayStartValueUsd = moveBaselineForFlow(o.state.dayStartValueUsd!, flow);
+        o.dirty = true;
+      }
+      o.state.baselineBalances = balances;
     }
     if (drawdownBreached(levers, o.state.dayStartValueUsd, value)) {
       standDown(o, "drawdown", "paused_drawdown", value, `Daily drawdown limit (${levers.maxDailyDrawdownPct}%) reached. Agent paused; resume to continue.`);
@@ -847,12 +905,40 @@ export async function tick(d: Deps): Promise<TickSummary> {
           ...(o.payload.lp && o.state.lp?.summary && o.state.lp.wallet && d.lp
             ? { lp: { summary: o.state.lp.summary, wallet: o.state.lp.wallet, venue: d.lp.venue.kind } }
             : {}),
+          ...(o.payload.perp && o.state.perp?.summary && o.state.perp.wallet && d.perp
+            ? { perp: { summary: o.state.perp.summary, wallet: o.state.perp.wallet, venue: d.perp.venue.kind } }
+            : {}),
         })),
       };
       out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), snapshot) });
     } catch {
-      // market down: the dashboard keeps the last snapshot
+      // Market down: keep the last good snapshot (onlyIfAbsent), but seal a dated error snapshot so
+      // a new account whose first read fails shows a status instead of waiting on a spinner forever.
+      const errorSnapshot = {
+        v: 1 as const,
+        accountId,
+        at: d.now(),
+        balances: zeroAmounts(),
+        prices: zeroAmounts(),
+        valueUsd: 0,
+        dayStartValueUsd: newest.state.dayStartValueUsd,
+        balanceSource: d.market.balanceSource,
+        strategies: list.map((o) => ({ id: o.work.id, paused: o.work.status === "paused" || o.state.pausedReason !== null, pausedReason: o.state.pausedReason, lastEvalAt: o.state.lastEvalAt })),
+        error: "balances_unavailable" as const,
+      };
+      out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), errorSnapshot), onlyIfAbsent: true });
     }
+    // Add the user's recovery key to the trading account once it is funded. Not a trade, so it
+    // runs outside the guardrails; the activator itself refuses without the user's signature.
+    const outcome = await d.activator.activate(accountId, recoveryAuths.get(accountId) ?? null).catch((): ActivationOutcome => "failed");
+    summary.activation[outcome] = (summary.activation[outcome] ?? 0) + 1;
+  }
+
+  // ---- key publishing -----------------------------------------------------------------------------
+  // Over every account the app knows, NOT only those with a strategy: an owner must be able to name
+  // the agent as their vault's delegate the moment the account exists, before building a strategy.
+  // The statements are signed by the identity key (not sealed), so they need only an account id.
+  for (const accountId of new Set([...byAccount.keys(), ...(work.knownAccounts ?? [])])) {
     out.agentKeys.push(signAgentKeyStatement(d.keys.identitySecret, accountId, d.keys.agentKeyFor(accountId).publicKey));
     // Solana: publish the delegate key for this account's vault (and, for a shade_pool ledger, the
     // x25519 key the owner names beside it), signed by the identity key, so the browser can check
@@ -867,10 +953,6 @@ export async function tick(d: Deps): Promise<TickSummary> {
     if ((d.testnetReceivers ?? []).length) {
       out.agentTradingKeys.push(signAgentTradingKeyStatement(d.keys.identitySecret, accountId, d.keys.tradingKeyFor(accountId).publicKey));
     }
-    // Add the user's recovery key to the trading account once it is funded. Not a trade, so it
-    // runs outside the guardrails; the activator itself refuses without the user's signature.
-    const outcome = await d.activator.activate(accountId, recoveryAuths.get(accountId) ?? null).catch((): ActivationOutcome => "failed");
-    summary.activation[outcome] = (summary.activation[outcome] ?? 0) + 1;
   }
   // ---- withdrawals ------------------------------------------------------------------------------
   // Its own pass, NOT part of the byAccount loop above: that loop is built from opened strategies,
