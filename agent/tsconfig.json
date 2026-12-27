@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "test", "finetune"]
+  "include": ["src", "test", "finetune", "bench"]
 }

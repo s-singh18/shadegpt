@@ -9,6 +9,7 @@
     "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/main.mjs --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench:load": "tsx bench/load.ts",
     "ft:build": "tsx finetune/build.ts",
     "ft:eval": "tsx --env-file-if-exists=.env finetune/eval.ts",
     "ft:ticktest": "tsx --env-file-if-exists=.env finetune/ticktest.ts"
