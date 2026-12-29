@@ -9,6 +9,7 @@ import { createChainBackend } from "./chains";
 import { createChatResponder, httpChatTransport, startChatWorker } from "./chat";
 import { WorkSnapshot, snapshotContextSource } from "./chatContext";
 import { readConfig } from "./config";
+import { CreditMeter } from "./credits";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
 import { createDecisionModel } from "./llm/engine";
@@ -31,7 +32,10 @@ async function main(): Promise<void> {
 
   // Chat reads the user's strategies from the loop's own work fetch (chatContext.ts).
   const workSnapshot = new WorkSnapshot();
+  const credits = cfg.credits ? new CreditMeter(cfg.credits) : null;
+  log(`ai credits=${credits ? "on" : "off"}`);
   const deps = {
+    credits,
     keys,
     report: () => report,
     app: workSnapshot.wrap(new HttpAppClient(cfg)),
@@ -96,7 +100,7 @@ async function main(): Promise<void> {
   // Agent chat: its own short poll, so a reply doesn't wait for the next trading tick.
   const responder = createChatResponder(cfg);
   log(`chat=${typeof responder === "string" ? "off (answers with an error)" : `near-ai e2ee ${cfg.nearAi.model}`}`);
-  const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), log });
+  const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), credits, log });
 
   const shutdown = () => {
     stopping = true;

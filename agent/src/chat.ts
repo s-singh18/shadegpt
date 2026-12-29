@@ -21,6 +21,7 @@ import {
 } from "@shade/shared";
 import type { AgentConfig } from "./config";
 import type { ChatContext, ChatContextSource } from "./chatContext";
+import { type CreditMeter, OUT_OF_CREDITS, type TokenUsage, usageOf } from "./credits";
 import type { EnclaveKeys } from "./enclave/keys";
 import { REQUEST_TIMEOUT_MS } from "./llm/model";
 
@@ -30,6 +31,8 @@ export interface ChatAnswer {
   model: string;
   encrypted: boolean;
   responseVerified: boolean | null;
+  /** For the AI allowance; null when the provider reported none. */
+  usage?: TokenUsage | null;
 }
 
 export interface ChatResponder {
@@ -99,7 +102,7 @@ export class NearAiChat implements ChatResponder {
     } catch {
       responseVerified = false;
     }
-    return { text, provider: "near-ai", model, encrypted: true, responseVerified };
+    return { text, provider: "near-ai", model, encrypted: true, responseVerified, usage: usageOf(completion) };
   }
 }
 
@@ -145,6 +148,7 @@ export async function handleChatRequest(
   r: ChatWork["requests"][number],
   now: () => number = Date.now,
   contextSource: ChatContextSource | null = null,
+  credits: CreditMeter | null = null,
 ): Promise<SealedEnvelope | null> {
   let req: ChatRequestPayload;
   try {
@@ -157,6 +161,8 @@ export async function handleChatRequest(
   let reply: ChatReplyPayload;
   if (typeof responder === "string") {
     reply = { ...base, text: "", provider: "mock", model: "none", encrypted: false, responseVerified: null, error: responder, repliedAt: now() };
+  } else if (credits && !credits.allowance(r.accountId).allowed) {
+    reply = { ...base, text: "", provider: "near-ai", model: "none", encrypted: false, responseVerified: null, error: OUT_OF_CREDITS, repliedAt: now() };
   } else {
     try {
       let context: ChatContext | null = null;
@@ -165,7 +171,8 @@ export async function handleChatRequest(
       } catch {
         context = null; // context is optional: answer without it
       }
-      const a = await responder.answer(req, context);
+      const { usage, ...a } = await responder.answer(req, context);
+      credits?.charge(r.accountId, usage);
       reply = { ...base, ...a, ...(context ? { contextStrategies: context.strategies } : {}), repliedAt: now() };
     } catch {
       // The SDK's messages can carry response bodies; the user gets a fixed line.
@@ -181,6 +188,8 @@ export interface ChatWorkerDeps {
   transport: ChatTransport;
   /** The user's own strategies for the prompt; null keeps chat strategy-blind. */
   context?: ChatContextSource | null;
+  /** The AI allowance; null when it is off. */
+  credits?: CreditMeter | null;
   log: (msg: string) => void;
   intervalMs?: number;
   maxInFlight?: number;
@@ -197,7 +206,7 @@ export function startChatWorker(d: ChatWorkerDeps): () => void {
 
   const serve = async (r: ChatWork["requests"][number]) => {
     try {
-      const envelope = await handleChatRequest(d.keys, d.responder, r, Date.now, d.context ?? null);
+      const envelope = await handleChatRequest(d.keys, d.responder, r, Date.now, d.context ?? null, d.credits ?? null);
       if (envelope) await d.transport.push({ id: r.id, accountId: r.accountId, envelope });
       else d.log("chat: 1 turn could not be opened");
     } catch (e) {

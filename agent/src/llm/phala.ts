@@ -27,6 +27,7 @@ import OpenAI from "openai";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { type E2eeKey, type E2eeRequestContext, type E2eeVersion, type LlmAttestation, decryptChatResponse, encryptChatRequest, parseDecision, selectE2eeKey } from "@shade/shared";
+import { usageOf } from "../credits";
 import type { AgentConfig } from "../config";
 import { type DecisionModel, type DecisionRequest, type LlmResult, REQUEST_TIMEOUT_MS, blankAttestation, requestDecision } from "./model";
 import { type AciConnect, type AciReceipt, type AciSession, connectPhalaAci } from "./phalaAci";
@@ -180,6 +181,8 @@ export class PhalaModel implements DecisionModel {
     // decrypting (E2EE spec §8), not the ciphertext we sent. The response hash stays the wire bytes.
     if (sel) capture.request = e2ee.ctx ? utf8ToBytes(e2ee.ctx.restoredBody) : null;
 
+    // Billed whether or not the receipt verifies below.
+    const usage = usageOf(completion);
     const att: LlmAttestation = {
       ...blankAttestation("phala", phala.model, completion.id),
       encrypted: sel !== null,
@@ -193,7 +196,7 @@ export class PhalaModel implements DecisionModel {
       responseVerified: false,
     };
     const receipt = await this.fetchReceipt(session, capture.receiptId ?? completion.id);
-    if (!receipt) return { decision: null, attestation: att, invalid: "unverified" };
+    if (!receipt) return { decision: null, attestation: att, invalid: "unverified", usage };
 
     const check = await checkReceipt(receipt, session, capture, phala.model);
     const attestation: LlmAttestation = {
@@ -205,10 +208,10 @@ export class PhalaModel implements DecisionModel {
       upstreamVerified: check.upstreamVerified,
       responseVerified: check.ok,
     };
-    if (!check.ok) return { decision: null, attestation, invalid: "unverified" };
+    if (!check.ok) return { decision: null, attestation, invalid: "unverified", usage };
 
     const decision = parseDecision(completion.choices[0]?.message?.content ?? "");
-    return decision ? { decision, attestation } : { decision, attestation, invalid: "unparseable" };
+    return decision ? { decision, attestation, usage } : { decision, attestation, invalid: "unparseable", usage };
   }
 
   /** The signed receipt, over the same pinned channel. null if it can't be fetched or read. */

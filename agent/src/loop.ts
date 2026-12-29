@@ -58,6 +58,7 @@ import {
   zeroAmounts,
 } from "@shade/shared";
 import { z } from "zod";
+import { type CreditMeter, OUT_OF_CREDITS } from "./credits";
 import type { AppClient } from "./appClient";
 import type { Executor, ExecutionResult } from "./adapters/execution";
 import { BalanceUnreadableError, type Market, type Quote } from "./adapters/market";
@@ -118,6 +119,8 @@ export interface Deps {
   lp?: LpDeps | null;
   /** Perp strategies: the venue, the hourly candles and the custody mode. Unset: a perp strategy is held with a receipt. */
   perp?: PerpDeps | null;
+  /** The AI allowance; null or unset when it is off. Gates only the model call, never an exit. */
+  credits?: CreditMeter | null;
   log: (msg: string) => void;
   /**
    * Results that failed to reach the app, resent on the next tick (our version of a
@@ -702,7 +705,14 @@ export async function tick(d: Deps): Promise<TickSummary> {
         summary.skipped++;
         return;
       }
+      // Out of AI allowance: hold without the model. Exits above already ran, so a stop still fires.
+      if (d.credits && !d.credits.allowance(o.work.accountId).allowed) {
+        summary.skipped++;
+        if (d.credits.firstNotice(o.work.id)) addReceipt(o, { ...r, status: "hold", note: `${OUT_OF_CREDITS} The agent holds until then; stop-loss and take-profit still run.` });
+        return;
+      }
       const llm = await d.model.decide({ thesis, levers, balances, prices: px, signals, state: o.state, memory: o.memory, now });
+      if (llm.usage !== undefined) d.credits?.charge(o.work.accountId, llm.usage);
       o.state.lastEvalPrices = { ...px };
       o.state.lastEvalFingerprint = fp;
       o.state.lastModelAt = now;

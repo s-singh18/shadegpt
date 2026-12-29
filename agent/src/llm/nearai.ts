@@ -19,6 +19,7 @@ import OpenAI from "openai";
 import { InferenceClient } from "@nearai/inference-sdk/node";
 import type { AttestationVerificationResult, VerifiedModelAttestation } from "@nearai/inference-sdk";
 import { type LlmAttestation, parseDecision } from "@shade/shared";
+import { usageOf } from "../credits";
 import type { AgentConfig } from "../config";
 import { fetchJson } from "../adapters/http";
 import { type DecisionModel, type DecisionRequest, type LlmResult, REQUEST_TIMEOUT_MS, blankAttestation, requestDecision } from "./model";
@@ -107,7 +108,8 @@ export class NearAiModel implements DecisionModel {
       ? await this.e2eeAttestation(completion.id, verified)
       : await this.signature(completion.id);
     const decision = parseDecision(text);
-    return decision ? { decision, attestation } : { decision, attestation, invalid: "unparseable" };
+    const usage = usageOf(completion);
+    return decision ? { decision, attestation, usage } : { decision, attestation, invalid: "unparseable", usage };
   }
 
   /**

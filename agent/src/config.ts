@@ -1,6 +1,7 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
-import { CHAINS, type Chain, SOLANA_CLUSTERS, WSOL_MINT, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress, solanaAssets } from "@shade/shared";
+import type { CreditsConfig } from "./credits";
+import { CHAINS, type Chain, SOLANA_CLUSTERS, WSOL_MINT, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress, solanaAssets, DEFAULT_CREDIT_TIERS } from "@shade/shared";
 import { ARCIUM_DEVNET_CLUSTER_OFFSET, DEVNET_PYTH_SOL_USD_ACCOUNTS, defaultShadePoolProgramId } from "@shade/shared/shadePool";
 
 /** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
@@ -104,6 +105,8 @@ export interface AgentConfig {
     model: string;
     maxTokens: number;
   };
+  /** The daily AI allowance (credits.ts). null: off, the default. */
+  credits: CreditsConfig | null;
   mockLlm: "rule" | "hold" | "swap" | "garbage";
   /** mock: in-memory ledger. live / testnet: NEAR (deprecated). solana: the user's on-chain vault. */
   market: "mock" | "live" | "testnet" | "solana" | "shadepool";
@@ -317,6 +320,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       model: env.LOCAL_MODEL || "qwen3:4b-instruct",
       maxTokens: num(env, "LOCAL_MAX_TOKENS", 1500),
     },
+    credits:
+      env.AI_CREDITS === "1"
+        ? {
+            tiers: DEFAULT_CREDIT_TIERS,
+            // USD per 1M tokens. Assumed, not looked up: set both from the provider's price list.
+            price: { in: num(env, "AI_CREDITS_PRICE_IN", 0.5), out: num(env, "AI_CREDITS_PRICE_OUT", 2) },
+            globalDailyUsdMicros: BigInt(Math.round(num(env, "AI_CREDITS_GLOBAL_DAILY_USD", 5) * 1e6)),
+            fallbackUsage: { promptTokens: 4_000, completionTokens: 1_500 },
+          }
+        : null,
     mockLlm: oneOf(env, "MOCK_LLM", ["rule", "hold", "swap", "garbage"] as const, "rule"),
     market: oneOf(env, "MARKET", ["mock", "live", "testnet", "solana", "shadepool"] as const, "mock"),
     oneClick: { baseUrl: env.ONECLICK_BASE_URL || "https://1click.chaindefuser.com", jwt: env.ONECLICK_JWT || null },

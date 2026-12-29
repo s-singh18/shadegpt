@@ -3,6 +3,7 @@
 import type OpenAI from "openai";
 import { ASSETS, type AgentDecision, type Asset, DECISION_JSON_SCHEMA, HOLD_ON_INVALID, type LlmAttestation, effectiveMaxTradeUsd } from "@shade/shared";
 import type { AgentConfig } from "../config";
+import type { TokenUsage } from "../credits";
 import type { PromptInput } from "./prompt";
 
 export interface LlmResult {
@@ -15,6 +16,8 @@ export interface LlmResult {
    * decision is set; treated as "unparseable" when absent and decision is null.
    */
   invalid?: "unparseable" | "unverified";
+  /** Tokens the provider billed, for the AI allowance; null when it reported none, unset when the call is free. */
+  usage?: TokenUsage | null;
 }
 
 export interface DecisionModel {

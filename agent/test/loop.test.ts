@@ -20,6 +20,7 @@ import {
   openSym,
   sealSym,
   defaultLevers,
+  DEFAULT_CREDIT_TIERS,
   WITHDRAW_TTL_MS,
   type WithdrawRequest,
   generateX25519,
@@ -50,6 +51,7 @@ import { MockShadePoolVenue } from "../src/adapters/shadePoolMock";
 import { buildReport } from "../src/enclave/attestation";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 import { readConfig } from "../src/config";
+import { CreditMeter, OUT_OF_CREDITS } from "../src/credits";
 import { type DecisionModel, MockModel, blankAttestation } from "../src/llm/model";
 import { type Deps, type Outbox, STAND_DOWN_AFTER_BLOCKED, STAND_DOWN_AFTER_FAILED, tick, tradesOn } from "../src/loop";
 import { buildMessages } from "../src/llm/prompt";
@@ -840,6 +842,35 @@ describe("standing down", () => {
     const [sl] = receipts(app.last);
     expect(sl!.status).toBe("simulated");
     expect(sl!.proposal).toMatchObject({ fromAsset: "SOL", toAsset: "USDC", source: "stop_loss" });
+  });
+
+  it("out of AI allowance: holds without the model, says so once, and still runs a stop-loss", async () => {
+    addStrategy({ autonomy: "autopilot", stopLossPct: 10 });
+    const interval = 15 * 60_000;
+    const credits = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, price: { in: 1, out: 1 }, globalDailyUsdMicros: 1_000_000n, fallbackUsage: { promptTokens: 0, completionTokens: 0 } }, () => clock);
+    let calls = 0;
+    const model: DecisionModel = {
+      decide: async (i) => {
+        calls++;
+        return { ...(await fixed({ amountUsd: 100 }).decide(i)), usage: { promptTokens: 20_000, completionTokens: 0 } }; // the whole free day
+      },
+    };
+    const run = () => tick({ ...every(interval, model), credits });
+    await run();
+    expect(receipts(app.last).map((r) => r.status)).toEqual(["simulated"]);
+
+    clock += 61 * 60_000;
+    await run();
+    expect(receipts(app.last).map((r) => [r.status, r.note?.startsWith(OUT_OF_CREDITS)])).toEqual([["hold", true]]);
+    clock += interval;
+    await run();
+    expect(app.last.receipts).toHaveLength(0);
+
+    market.setPrice("SOL", 165 * 0.8);
+    clock += 60_000;
+    await run();
+    expect(receipts(app.last)[0]).toMatchObject({ status: "simulated", proposal: { source: "stop_loss" } });
+    expect(calls).toBe(1);
   });
 
   it("a stop-loss the guardrails refused waits for the schedule instead of retrying every tick", async () => {

@@ -1,6 +1,7 @@
 export * from "./assets";
 export * from "./attestation";
 export * from "./chat";
+export * from "./credits";
 export * from "./decision";
 export * from "./envelope";
 export * from "./guardrails";
