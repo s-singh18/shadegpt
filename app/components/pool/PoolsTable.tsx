@@ -21,9 +21,9 @@ export function PoolsTable() {
         internal review, not an external audit.
       </PreviewNote>
       {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
-      <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5">
+      <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-4 sm:p-5">
         {/* Narrow screens keep pool, price, liquidity and your position; the rest needs a wide content area. */}
-        <table className="w-full font-mono text-sm lg:min-w-[760px]" data-testid="pools-table">
+        <table className="w-full font-mono text-xs sm:text-sm lg:min-w-[760px]" data-testid="pools-table">
           <thead>
             <tr className="text-left text-xs text-faint">
               <th className="py-2 font-normal">Pool</th>
@@ -45,7 +45,7 @@ export function PoolsTable() {
               return (
                 <tr key={p.pair} className="border-t border-line hover:bg-panel-2/60">
                   <td className="py-3">
-                    <Link href={`/pool/${p.pair}`} className="flex items-center gap-2 whitespace-nowrap font-semibold hover:text-accent">
+                    <Link href={`/pool/${p.pair}`} className="flex flex-col items-start gap-1 whitespace-nowrap font-semibold hover:text-accent sm:flex-row sm:items-center sm:gap-2">
                       {p.base} / {p.quote}
                       {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : pool ? <Pill tone="warn">not created</Pill> : null}
                     </Link>
@@ -68,8 +68,12 @@ export function PoolsTable() {
                         ) : custodyUsd === null || !mine ? (
                           "—"
                         ) : (
-                          <span>
-                            {usd(custodyUsd)} <span className="text-faint">private</span> · {usd(mine.usd)} <span className="text-faint">in pool</span>
+                          // Two lines below lg, so a phone-width table doesn't squeeze this into fragments.
+                          <span className="whitespace-nowrap">
+                            {usd(custodyUsd)} <span className="text-faint">private</span>
+                            <span className="hidden lg:inline"> · </span>
+                            <br className="lg:hidden" />
+                            {usd(mine.usd)} <span className="text-faint">in pool</span>
                           </span>
                         )}
                       </td>
