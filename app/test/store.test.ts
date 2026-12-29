@@ -191,6 +191,21 @@ describe("store", () => {
     expect(agentWork().strategies[0]!.status).toBe("paused");
   });
 
+  it("a rejection is handled once: one receipt, then it leaves the agent's work", async () => {
+    const s = sealStrategy();
+    saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);
+    await tick(deps);
+    const [ap] = listApprovals(ACCOUNT);
+    decideApproval(ACCOUNT, ap!.id, "reject", null);
+    deps.model = new MockModel("hold");
+    for (let i = 0; i < 3; i++) await tick(deps);
+    const statuses = listReceipts(ACCOUNT).map((r) => open(user.secretKey, r.envelope, aad.receipt(r.id), ExecutionReceipt).status);
+    expect(statuses.filter((st) => st === "rejected")).toHaveLength(1);
+    expect(agentWork().approvals).toHaveLength(0);
+    // The user still sees it as rejected.
+    expect(listApprovals(ACCOUNT).find((a) => a.id === ap!.id)?.status).toBe("rejected");
+  });
+
   it("clears finished approvals, keeps pending ones, and only for the caller's own agent", async () => {
     const s = sealStrategy();
     saveStrategy(ACCOUNT, s.id, s.envelope, s.userEnvelope);

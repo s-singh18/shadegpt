@@ -142,6 +142,9 @@ function migrate(db: DatabaseSync): void {
   addColumn("receipts", "acked_at", "INTEGER");
   addColumn("strategies", "state_cleared_at", "INTEGER");
   addColumn("strategies", "rev", "INTEGER NOT NULL DEFAULT 0");
+  // When the agent reported a final outcome. 'rejected' is both the user's decision and the
+  // agent's final status, so status alone can't take a rejection out of the agent's work.
+  addColumn("approvals", "handled_at", "INTEGER");
   // Every change to what the agent is served moves the strategy to a new revision, so the agent's
   // work fetch carries only the strategies changed since its last one (agentWork). The counter
   // only goes up: MAX(rev) would hand a deleted row's number to the next change, and an agent

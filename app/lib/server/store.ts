@@ -335,7 +335,7 @@ export function agentWork(since?: number): WorkResponse {
   // that and may be stored. See forgetStrategyMemory.
   db.prepare("UPDATE strategies SET state_cleared_at = NULL WHERE state_cleared_at IS NOT NULL").run();
   const approvals = (
-    db.prepare("SELECT id, strategy_id, account_id, status, agent_envelope, signed, expires_at FROM approvals WHERE status IN ('approved','rejected')").all() as Row[]
+    db.prepare("SELECT id, strategy_id, account_id, status, agent_envelope, signed, expires_at FROM approvals WHERE status IN ('approved','rejected') AND handled_at IS NULL").all() as Row[]
   ).map((r) => ({
     id: r.id as string,
     strategyId: r.strategy_id as string,
@@ -399,7 +399,9 @@ export function applyResults(b: ResultsBatch): number {
       ).run(a.id, a.strategyId, acct, j(a.userEnvelope), j(a.agentEnvelope), a.expiresAt, now, now);
     }
     for (const u of b.approvalUpdates) {
-      db.prepare("UPDATE approvals SET status = ?, updated_at = ? WHERE id = ? AND status IN ('approved','rejected')").run(u.status, now, u.id);
+      db.prepare(
+        "UPDATE approvals SET status = ?, handled_at = ?, updated_at = ? WHERE id = ? AND status IN ('approved','rejected') AND handled_at IS NULL",
+      ).run(u.status, now, now, u.id);
     }
     for (const s of b.snapshots) {
       // An error snapshot (onlyIfAbsent) fills in for a new account but never overwrites a good one.
