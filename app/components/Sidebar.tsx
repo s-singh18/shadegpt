@@ -135,7 +135,7 @@ function NavLink({ item, active, collapsed, onNavigate }: { item: NavItem; activ
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      title={collapsed ? (item.preview ? `${item.label} (preview)` : item.label) : undefined}
+      title={collapsed ? (item.preview ? `${item.label} (preview)` : item.devnet ? `${item.label} (devnet)` : item.label) : undefined}
       className={cx(
         "group flex items-center gap-3 rounded-sm border-l-2 py-2 text-sm transition",
         collapsed ? "justify-center px-0" : "px-3",
@@ -148,6 +148,9 @@ function NavLink({ item, active, collapsed, onNavigate }: { item: NavItem; activ
           <span className="truncate">{item.label}</span>
           {item.preview && (
             <span className="ml-auto rounded-sm bg-warn/10 px-1 py-0.5 font-mono text-[9px] leading-none text-warn">Soon</span>
+          )}
+          {!item.preview && item.devnet && (
+            <span className="ml-auto rounded-sm bg-cyan/10 px-1 py-0.5 font-mono text-[9px] leading-none text-cyan">Devnet</span>
           )}
         </>
       )}

@@ -32,7 +32,14 @@ describe("nav", () => {
   });
 
   it("previews are flagged, live sections are not", () => {
-    expect(byHref("/pool").preview).toBe(true);
+    expect(byHref("/earn").preview).toBe(true);
     expect(byHref("/agents").preview).toBeUndefined();
+  });
+
+  it("Swap and Pools are live on devnet, not previews", () => {
+    for (const href of ["/swap", "/pool"]) {
+      expect(byHref(href).preview, href).toBeUndefined();
+      expect(byHref(href).devnet, href).toBe(true);
+    }
   });
 });

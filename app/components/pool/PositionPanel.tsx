@@ -77,6 +77,14 @@ function Change({ label, now, next }: { label: string; now: string; next?: strin
   );
 }
 
+/**
+ * Shares in whole shares. One share is 10^6 raw units, the unit share value is quoted in (1.0000 at
+ * launch, so a $5 add mints about 5 shares).
+ */
+export function fmtShares(raw: bigint): string {
+  return fmtUnits(Number(raw) / 1e6);
+}
+
 export function PositionPanel({ tab }: { tab: PositionTab }) {
   const { accountId, connect, requireWallet } = useApp();
   const { pool, ledger, key, balance, shares, unreadable, lastOk } = usePrivateBalance();
@@ -168,7 +176,9 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
     );
 
   const blocked = !ledger?.funded
-    ? "Shield SOL or USDC first (Private balance tab, below): adding moves funds from your private balance."
+    ? tab === "withdraw"
+      ? "Nothing in the pool to withdraw yet. Add from your private balance on the Add tab first."
+      : "Shield SOL or USDC first (Private balance tab, below): adding moves funds from your private balance."
     : !ready
       ? s.exitMode
         ? "The pool is in exit mode."
@@ -206,7 +216,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
           <dt className="text-faint">Private USDC</dt>
           <dd className="text-right">{balance ? fmtUnits(human(balance.USDC, "USDC")) : "—"}</dd>
           <dt className="text-faint">Pool shares</dt>
-          <dd className="text-right">{shares !== null ? `${fmtUnits(Number(shares) / 1e6)}M` : "—"}</dd>
+          <dd className="text-right">{shares !== null ? fmtShares(shares) : "—"}</dd>
           <dt className="text-faint">Share value</dt>
           <dd className="text-right">{st.shareValue ? st.shareValue.toFixed(4) : "—"}</dd>
           <dt className="text-faint">Est. APR (7d)</dt>
@@ -258,7 +268,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
           <p className="text-xs font-semibold text-dim">New position</p>
           <Change label="In the pool" now={mine ? usd(mine.usd) : "—"} next={q && mine ? usd(mine.usd + Number(q.value) / 1e6) : null} />
           <Change label={`Private ${side}`} now={balance ? fmtUnits(haveH) : "—"} next={amount && !over ? fmtUnits(haveH - typed) : null} />
-          {q && <Change label="Shares minted" now={`${fmtUnits(Number(q.out) / 1e6)}M`} />}
+          {q && <Change label="Shares minted" now={fmtShares(q.out)} />}
         </div>
         {amount && !q && <p className="text-xs text-warn">The pool would refuse this: too small to mint a share, or it can&apos;t price right now.</p>}
         {over && <p className="text-xs text-warn">More than your private balance holds.</p>}
@@ -310,7 +320,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
           <span aria-hidden="true">%</span>
         </div>
         <p className="font-mono text-xs text-faint">
-          {shares !== null ? `${fmtUnits(Number(burn) / 1e6)}M of ${fmtUnits(Number(shares) / 1e6)}M shares` : "—"}
+          {shares !== null ? `${fmtShares(burn)} of ${fmtShares(shares)} shares` : "—"}
           {mine && pctN !== null && ` · ${usd((mine.usd * pctN) / 100)}`}
         </p>
       </div>

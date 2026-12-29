@@ -207,10 +207,12 @@ export function AgentChatFloating() {
         <button
           type="button"
           onClick={() => openChat()}
-          className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-sm border border-accent/60 bg-panel/95 px-3.5 py-2.5 text-sm font-semibold text-text shadow-[3px_3px_0_0_rgb(168_85_247)] backdrop-blur transition hover:border-accent hover:text-accent"
+          aria-label="Agent chat"
+          // Icon only on phones, so it doesn't cover a page's full-width buttons at the fold.
+          className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-2 rounded-sm border border-accent/60 bg-panel/95 p-2.5 text-sm font-semibold text-text shadow-[3px_3px_0_0_rgb(168_85_247)] backdrop-blur transition hover:border-accent hover:text-accent sm:px-3.5"
         >
           <Glyph name="agent" className="size-4 text-accent" />
-          Agent chat
+          <span className="hidden sm:inline">Agent chat</span>
         </button>
       )}
       {open && (

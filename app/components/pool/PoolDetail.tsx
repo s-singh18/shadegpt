@@ -184,7 +184,19 @@ export function PoolDetail({ pair }: { pair: string }) {
             />
             <Stat label="Private balances" value={s ? usd(st!.custodyUsd) : "—"} sub="all users · 1:1" />
             <Stat label="Share value" value={st!.shareValue ? st!.shareValue.toFixed(4) : "—"} sub="1.0000 at launch" />
-            <Stat label="APR (7d)" value={fmtPct(st!.apr7d)} sub={`24h ${fmtPct(st!.apr24h)}`} />
+            <Stat
+              label="APR (7d)"
+              value={fmtPct(st!.apr7d)}
+              sub={
+                st!.apr7d === null
+                  ? st!.navChange
+                    ? `needs 7 days · ${st!.navChange.pct >= 0 ? "+" : ""}${fmtPct(st!.navChange.pct)} over ${st!.navChange.days.toFixed(1)} days`
+                    : "needs 7 days of history"
+                  : st!.navChange
+                    ? `${st!.navChange.pct >= 0 ? "+" : ""}${fmtPct(st!.navChange.pct)} over ${st!.navChange.days.toFixed(1)} days`
+                    : ""
+              }
+            />
             <Stat label="Volume" value={<span className="text-cyan">hidden</span>} sub="only the epoch net is public" />
           </div>
 
@@ -235,7 +247,7 @@ export function PoolDetail({ pair }: { pair: string }) {
                           </tr>
                         </tbody>
                       </table>
-                      {!key && <p className="mt-3 text-xs text-dim">Connect and unlock (on the right) to open your position in this tab. Nobody else can read it.</p>}
+                      {!key && <p className="mt-3 text-xs text-dim">Connect and unlock your private balance (the position panel) to open your position in this tab. Nobody else can read it.</p>}
                       <p className="mt-3 text-xs text-faint">
                         Your private balance is what you and your agent trade; it earns nothing. What you add to the pool earns the fee but can&apos;t be traded until you withdraw it
                         back.

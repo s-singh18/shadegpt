@@ -22,17 +22,18 @@ export function PoolsTable() {
       </PreviewNote>
       {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
       <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5">
-        <table className="w-full min-w-[760px] font-mono text-sm" data-testid="pools-table">
+        {/* Narrow screens keep pool, price, liquidity and your position; the rest needs a wide content area. */}
+        <table className="w-full font-mono text-sm lg:min-w-[760px]" data-testid="pools-table">
           <thead>
             <tr className="text-left text-xs text-faint">
               <th className="py-2 font-normal">Pool</th>
-              <th className="py-2 text-right font-normal">Price</th>
-              <th className="py-2 text-right font-normal">Liquidity</th>
-              <th className="py-2 text-right font-normal">Private balances</th>
-              <th className="py-2 text-right font-normal">Share value</th>
-              <th className="py-2 text-right font-normal">APR (7d)</th>
-              <th className="py-2 text-right font-normal">Volume</th>
-              <th className="py-2 text-right font-normal">Your position</th>
+              <th className="py-2 pl-3 text-right font-normal">Price</th>
+              <th className="py-2 pl-3 text-right font-normal">Liquidity</th>
+              <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Private balances</th>
+              <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Share value</th>
+              <th className="hidden py-2 pl-3 text-right font-normal sm:table-cell">APR (7d)</th>
+              <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Volume</th>
+              <th className="py-2 pl-3 text-right font-normal">Your position</th>
             </tr>
           </thead>
           <tbody>
@@ -44,9 +45,9 @@ export function PoolsTable() {
               return (
                 <tr key={p.pair} className="border-t border-line hover:bg-panel-2/60">
                   <td className="py-3">
-                    <Link href={`/pool/${p.pair}`} className="flex items-center gap-2 font-semibold hover:text-accent">
+                    <Link href={`/pool/${p.pair}`} className="flex items-center gap-2 whitespace-nowrap font-semibold hover:text-accent">
                       {p.base} / {p.quote}
-                      {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : <Pill tone="warn">not created</Pill>}
+                      {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : pool ? <Pill tone="warn">not created</Pill> : null}
                     </Link>
                   </td>
                   {!pool ? (
@@ -55,13 +56,13 @@ export function PoolsTable() {
                     </td>
                   ) : (
                     <>
-                      <td className="py-3 text-right">{st && st.price > 0 ? `$${fmtUnits(st.price)}` : "—"}</td>
-                      <td className="py-3 text-right">{s ? usd(st!.reserveUsd) : "—"}</td>
-                      <td className="py-3 text-right text-dim">{s ? usd(st!.custodyUsd) : "—"}</td>
-                      <td className="py-3 text-right">{st?.shareValue ? st.shareValue.toFixed(4) : "—"}</td>
-                      <td className="py-3 text-right">{fmtPct(st?.apr7d ?? null)}</td>
-                      <td className="py-3 text-right text-cyan">hidden</td>
-                      <td className="py-3 text-right text-xs">
+                      <td className="py-3 pl-3 text-right">{st && st.price > 0 ? `$${fmtUnits(st.price)}` : "—"}</td>
+                      <td className="py-3 pl-3 text-right">{s ? usd(st!.reserveUsd) : "—"}</td>
+                      <td className="hidden py-3 pl-3 text-right text-dim lg:table-cell">{s ? usd(st!.custodyUsd) : "—"}</td>
+                      <td className="hidden py-3 pl-3 text-right lg:table-cell">{st?.shareValue ? st.shareValue.toFixed(4) : "—"}</td>
+                      <td className="hidden py-3 pl-3 text-right sm:table-cell">{fmtPct(st?.apr7d ?? null)}</td>
+                      <td className="hidden py-3 pl-3 text-right text-cyan lg:table-cell">hidden</td>
+                      <td className="py-3 pl-3 text-right text-xs">
                         {!key ? (
                           <span className="text-faint">locked</span>
                         ) : custodyUsd === null || !mine ? (

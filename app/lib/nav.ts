@@ -10,6 +10,8 @@ export interface NavItem {
   icon: NavIcon;
   /** Not built yet: the page is a preview and the sidebar tags it "Soon". */
   preview?: boolean;
+  /** Live, but on devnet only (devnet tokens have no value): the sidebar tags it "Devnet". */
+  devnet?: boolean;
   /** Exact match only, so /agents doesn't also light up under /agents/mine. */
   exact?: boolean;
 }
@@ -23,9 +25,9 @@ export const NAV: NavGroup[] = [
   {
     group: "Trade",
     items: [
-      { href: "/swap", label: "Swap", icon: "swap", preview: true },
+      { href: "/swap", label: "Swap", icon: "swap", devnet: true },
       { href: "/perps", label: "Perps", icon: "perps", preview: true },
-      { href: "/pool", label: "Pools", icon: "pool", preview: true },
+      { href: "/pool", label: "Pools", icon: "pool", devnet: true },
     ],
   },
   {
