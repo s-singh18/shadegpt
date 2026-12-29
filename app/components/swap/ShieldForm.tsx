@@ -3,19 +3,16 @@
 // up. Shielded: private, and what swaps and agents spend. The moves themselves are public (amount and
 // wallet); what you hold afterwards, and every swap in between, is not. The swap page
 // stacks them in a card beside the swap; the account drawer and the pool page show them side by side.
-import { LEDGER_ACCOUNT_BYTES, depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
+import { depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
-import { SHADE_POOL, ledgerPublicKey } from "@/lib/client/shadePool";
+import { SHADE_POOL, ledgerPublicKey, ledgerRentSol } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { MASK } from "../account/Holdings";
 import { Button, ErrorNote, cx, fmtUnits } from "../ui";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
 import { amountText, walletSpendable } from "./funding";
-
-/** Rent for a new ledger account (plus Solana's 128-byte account overhead). */
-const LEDGER_RENT_SOL = ((LEDGER_ACCOUNT_BYTES + 128) * 6960) / 1e9;
 
 /** Shielding and unshielding, with what each needs to know first. */
 function useShield() {
@@ -241,6 +238,11 @@ function MoveForm({ move, shield: sh, hidden, locked, onClose }: { move: Move; s
   const amount = parseAmount(text, side);
   const max = out ? sh.shielded(side) : sh.spendable(side);
   const verb = out ? "Unshield" : "Shield";
+  const opens = !out && !!key && !ledger;
+  const [rent, setRent] = useState<number | null>(null);
+  useEffect(() => {
+    if (opens) ledgerRentSol().then(setRent, () => {}); // the note reads fine without the number
+  }, [opens]);
   const need = !out && side === move.side ? move.need : undefined;
 
   let label = amount ? `${verb} ${amountText(amount, side)} ${side}` : "Enter an amount";
@@ -343,7 +345,7 @@ function MoveForm({ move, shield: sh, hidden, locked, onClose }: { move: Move; s
           )}
           <p className="text-xs text-faint">
             The amount you {verb.toLowerCase()} is public.
-            {!out && !ledger && ` Your first shield also pays about ${LEDGER_RENT_SOL.toFixed(4)} SOL of rent to open the balance.`}
+            {opens && ` Your first shield also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open the balance.`}
             {out && !settled && " Your last swap has to settle first, about a minute."}
             {out && side === "SOL" && " SOL needs a second signature, to unwrap it."}
           </p>

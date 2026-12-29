@@ -7,6 +7,7 @@
 import {
   ARCIUM_DEVNET_CLUSTER_OFFSET,
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
+  LEDGER_ACCOUNT_BYTES,
   LEDGER_KEY_MESSAGE,
   PYTH_SOL_USD_FEED_ID,
   PYTH_SOL_USD_PUSH_ACCOUNT,
@@ -146,6 +147,17 @@ export async function readLedger(owner: string): Promise<LedgerState | null> {
   const cfg = SHADE_POOL!;
   const [data] = await accounts([await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner)]);
   return data ? decodeLedger(data) : null;
+}
+
+let rent: Promise<number> | null = null;
+/** SOL of rent a new ledger account pays. Asked of the chain, once per tab, because the network's rate changes. */
+export function ledgerRentSol(): Promise<number> {
+  rent ??= rpc
+    .getMinimumBalanceForRentExemption(BigInt(LEDGER_ACCOUNT_BYTES))
+    .send()
+    .then((lamports) => Number(lamports) / 1e9);
+  rent.catch(() => (rent = null)); // ask again next time
+  return rent;
 }
 
 /** Your balance from your copy of the opening, verified against the public commitment. */
