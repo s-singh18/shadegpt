@@ -910,6 +910,8 @@ export async function tick(d: Deps): Promise<TickSummary> {
           paused: o.work.status === "paused" || o.state.pausedReason !== null,
           pausedReason: o.state.pausedReason,
           lastEvalAt: o.state.lastEvalAt,
+          lifetimeTrades: o.state.lifetimeTrades,
+          ...(o.payload.levers.maxLifetimeTrades !== undefined ? { maxLifetimeTrades: o.payload.levers.maxLifetimeTrades } : {}),
           ...(o.payload.lp && o.state.lp?.summary && o.state.lp.wallet && d.lp
             ? { lp: { summary: o.state.lp.summary, wallet: o.state.lp.wallet, venue: d.lp.venue.kind } }
             : {}),

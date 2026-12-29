@@ -192,6 +192,9 @@ export const StrategyHealth = z.object({
   paused: z.boolean(),
   pausedReason: z.string().nullable(),
   lastEvalAt: z.number().nullable(),
+  /** Trades this run has executed (the agent's own counter, which Max trades checks), and the Max trades lever if set. */
+  lifetimeTrades: z.number().int().min(0).optional(),
+  maxLifetimeTrades: z.number().int().min(0).optional(),
   /** LP strategies: the position, the wallet that owns it, and which venue (mock is sample data; paper is virtual on live Orca reads). */
   lp: z
     .object({
@@ -209,6 +212,7 @@ export const StrategyHealth = z.object({
     })
     .optional(),
 });
+export type StrategyHealth = z.infer<typeof StrategyHealth>;
 
 /** Per-account dashboard data, sealed to the user each tick. */
 export const AccountSnapshot = z.object({

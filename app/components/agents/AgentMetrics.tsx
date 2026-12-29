@@ -3,6 +3,7 @@
 // agent's own sealed receipts; nothing here comes from our server in plaintext.
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import type { StrategyHealth } from "@shade/shared";
 import { AGENT_TYPES, type AgentType } from "@/lib/agentTypes";
 import { useAction } from "@/lib/client/action";
 import { api } from "@/lib/client/api";
@@ -56,13 +57,23 @@ const PAUSE_REASON: Record<string, string> = {
   failing: "Stood down: execution failed several times in a row. Check your trading account's balances, then resume.",
 };
 
+/** Why the agent paused itself, in words; "complete" names the agent's own trade count, since the activity log may not show every trade. */
+function pauseReasonText(h: StrategyHealth | undefined): string | null {
+  const reason = h?.pausedReason;
+  if (!reason) return null;
+  if (reason === "complete" && h.lifetimeTrades !== undefined && h.maxLifetimeTrades !== undefined) {
+    return `Complete: it made ${h.lifetimeTrades} of ${h.maxLifetimeTrades} allowed trades (Max lifetime trades). Raise Max lifetime trades before resuming, or Restart to run it again from 0.`;
+  }
+  return PAUSE_REASON[reason] ?? null;
+}
+
 /** Why the agent paused itself, or the model's advice to pause. Read from sealed data in this browser. */
 function PauseNote({ id, status, onPause, loading, disabled }: { id: string; status: string; onPause: () => void; loading: boolean; disabled: boolean }) {
   const { data: receipts } = useReceipts();
   const { data: snap } = useSnapshot();
-  const reason = snap?.snapshot?.strategies.find((s) => s.id === id)?.pausedReason ?? null;
+  const reasonText = pauseReasonText(snap?.snapshot?.strategies.find((s) => s.id === id));
   if (status !== "active") {
-    return reason && PAUSE_REASON[reason] ? <p className="mb-3 text-sm text-warn">{PAUSE_REASON[reason]}</p> : null;
+    return reasonText ? <p className="mb-3 text-sm text-warn">{reasonText}</p> : null;
   }
   // The newest model decision only: an older suggestion the model has since dropped is stale.
   const latest = (receipts ?? []).filter((r) => r.strategyId === id && r.decision).sort((a, b) => b.at - a.at)[0];
@@ -112,8 +123,7 @@ function watchResume(accountId: string, id: string, baselineAt: number) {
     pending: "Waiting for the agent's next run",
     success: () => ({ title: "Agent resumed" }),
     failure: (d) => {
-      const reason = d?.snapshot?.strategies.find((x) => x.id === id)?.pausedReason;
-      return { title: "Agent paused itself again", body: (reason && PAUSE_REASON[reason]) || "Check the activity log for why." };
+      return { title: "Agent paused itself again", body: pauseReasonText(d?.snapshot?.strategies.find((x) => x.id === id)) || "Check the activity log for why." };
     },
     // The agent also marks the strategy paused on the server; show that now rather than on the next poll.
     onSettled: (outcome) => {
