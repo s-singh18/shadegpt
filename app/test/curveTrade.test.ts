@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SOL_FEE_RESERVE_LAMPORTS, minOutFor, parseUnits, shieldable, unitsText } from "../lib/client/curveTrade";
+import { lpAdd } from "@shade/shared/amm";
+import { SOL_FEE_RESERVE_LAMPORTS, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
   it("parses amounts at any mint's decimals, rounding down", () => {
@@ -37,5 +38,34 @@ describe("curve trade helpers", () => {
     expect(() => minOutFor(100n, -1)).toThrow();
     expect(() => minOutFor(100n, 1.5)).toThrow();
     expect(() => minOutFor(0n, 100)).toThrow();
+  });
+
+  it("pairs an add at the pool ratio so the mint uses the typed side in full", () => {
+    // The devnet test pool: 0.05 SOL, 2.949 USDC, 5,898,000 shares.
+    const pool = { reserveBase: 50_000_000n, reserveQuote: 2_949_000n, totalShares: 5_898_000n };
+    const quote = 1_000_000n;
+    const base = pairedAmount(quote, pool.reserveQuote, pool.reserveBase)!;
+    expect(base).toBe(16_954_900n); // ceil(1e6 · 5e7 / 2.949e6)
+    const add = lpAdd(quote, base, pool);
+    expect(add.ok).toBe(true);
+    expect(add.minted).toBe(2_000_000n);
+    expect(add.usedQuote).toBeLessThanOrEqual(quote);
+    expect(add.usedBase).toBeLessThanOrEqual(base);
+    // From the base side too, for random amounts: the offer always covers what the mint takes.
+    for (let i = 1n; i < 400n; i++) {
+      const b = i * 123_457n;
+      const q = pairedAmount(b, pool.reserveBase, pool.reserveQuote)!;
+      const r = lpAdd(q, b, pool);
+      if (r.ok) expect(r.usedQuote <= q && r.usedBase <= b).toBe(true);
+    }
+    expect(pairedAmount(1n, 0n, 5n)).toBeNull();
+    expect(pairedAmount(0n, 5n, 5n)).toBeNull();
+  });
+
+  it("takes a percentage of shares, rounded down, and refuses a bad one", () => {
+    expect(sharesFraction(1_000n, 25)).toBe(250n);
+    expect(sharesFraction(3n, 50)).toBe(1n);
+    expect(sharesFraction(7n, 100)).toBe(7n);
+    for (const bad of [0, 101, -5, 2.5]) expect(() => sharesFraction(10n, bad)).toThrow();
   });
 });

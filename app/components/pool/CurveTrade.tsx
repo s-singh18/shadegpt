@@ -4,13 +4,15 @@
 // pool's and from any other curve pool's; the key that opens it is the same one, derived from one
 // wallet signature (shadePool.ts). The order (side, size and its minimum fill) is sealed in this tab
 // to the Arcium cluster; the chain sees only that your ledger was touched.
-import { quoteSwap } from "@shade/shared/amm";
+import { lpAdd, lpRemove, quoteSwap } from "@shade/shared/amm";
 import { WSOL_MINT } from "@shade/shared";
 import {
   depositFromWalletIxs,
+  encryptAmmLpOrder,
   encryptAmmOrder,
   initLedgerIx,
   ledgerAddress,
+  provideAmmIx,
   swapAmmIx,
   unwrapSolIxs,
   withdrawSettled,
@@ -19,7 +21,7 @@ import {
 import { address, createNoopSigner } from "@solana/kit";
 import { useEffect, useState } from "react";
 import { type CurvePool, curvePoolConfig, readCurveLedger } from "@/lib/client/ammPools";
-import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, minOutFor, parseUnits, shieldable, unitsText } from "@/lib/client/curveTrade";
+import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "@/lib/client/curveTrade";
 import { pollKeys, useCurveLedger, useCurveWallet, useLedgerKey } from "@/lib/client/hooks";
 import { ledgerPublicKey, ledgerRentSol, openLedger } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
@@ -56,6 +58,8 @@ function useCurveTrade(pool: CurvePool) {
     reload,
     /** Shielded balance in base units; zero before the first shield; null while locked or unreadable. */
     balance: opened?.verified ? { base: opened.base, quote: opened.quote } : key && accountId && ledger.data === null && !ledger.error ? { base: 0n, quote: 0n } : null,
+    /** Your liquidity shares in this pool, null while locked or unreadable. */
+    shares: opened?.verified ? opened.shares : key && accountId && ledger.data === null && !ledger.error ? 0n : null,
     unreadable: !!l?.funded && !!key && !!pool.mxeKey && (!opened || !opened.verified),
     lastOk: opened?.ok ?? true,
     /** [base, quote] the wallet holds, null while unread. */
@@ -359,6 +363,171 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
           ? `${s.ordersInEpoch} order${s.ordersInEpoch === 1 ? " is" : "s are"} already in this epoch. If any are on your side, your fill is lower than this quote; the minimum protects you.`
           : "The quote is exact for the first order of an epoch. Later orders on the same side pay a little more."}{" "}
         Your order fills inside your private balance at once; tokens move between the pool&apos;s accounts only as the epoch&apos;s net, when it settles.
+      </p>
+      <ErrorNote error={error} />
+    </Card>
+  );
+}
+
+/**
+ * Two-sided liquidity from your private balance in this pool. Adding offers both tokens at the
+ * reserve ratio and the circuit mints shares, taking only what the mint needs (the rest stays
+ * shielded); removing burns shares for both tokens pro rata, paid into your shielded balance. Both
+ * are priced against the reserves at the epoch's start, and sealed: nobody sees which you did, or how much.
+ */
+export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
+  const t = useCurveTrade(pool);
+  const { step, busy, error } = useShadeAction(t.reload);
+  const [add, setAdd] = useState(true);
+  // The side typed last; the other follows at the pool ratio.
+  const [typed, setTyped] = useState<{ isBase: boolean; text: string }>({ isBase: false, text: "" });
+  const [sharesText, setSharesText] = useState("");
+  const s = pool.state;
+  const cfg = curvePoolConfig(s);
+  const r = { reserveQuote: pool.reserves.quote, reserveBase: pool.reserves.base, totalShares: s.totalShares };
+
+  const typedAmount = parseUnits(typed.text, typed.isBase ? pair.bd : pair.qd);
+  const paired = typedAmount === null ? null : typed.isBase ? pairedAmount(typedAmount, r.reserveBase, r.reserveQuote) : pairedAmount(typedAmount, r.reserveQuote, r.reserveBase);
+  const offer = typedAmount !== null && paired !== null ? (typed.isBase ? { base: typedAmount, quote: paired } : { quote: typedAmount, base: paired }) : null;
+  const minted = offer ? lpAdd(offer.quote, offer.base, r) : null;
+  const shares = /^\d+$/.test(sharesText.trim()) ? BigInt(sharesText.trim()) : null;
+  const out = shares ? lpRemove(shares, r) : null;
+  const mine = t.shares;
+  const value = mine ? lpRemove(mine, r) : null;
+  const blocked = notReady(pool);
+
+  let label = add ? "Add liquidity" : "Remove liquidity";
+  let disabled = false;
+  if (!t.accountId) [label, disabled] = ["Connect wallet", true];
+  else if (blocked) [label, disabled] = ["Pool not available", true];
+  else if (!t.key) [label, disabled] = ["Unlock your balance first", true];
+  else if (t.unreadable) [label, disabled] = ["Can't read this balance", true];
+  else if (busy) [label, disabled] = [add ? "Adding…" : "Removing…", true];
+  else if (t.pending) [label, disabled] = ["Waiting for your last request…", true];
+  else if (s.settleSince !== 0n || s.closing) [label, disabled] = ["Epoch settling…", true];
+  else if (add) {
+    if (!offer) [label, disabled] = ["Enter an amount", true];
+    else if (!minted?.ok) [label, disabled] = ["Too small to mint a share", true];
+    else if (!t.balance || offer.quote > t.balance.quote || offer.base > t.balance.base) [label, disabled] = ["Shield both tokens first", true];
+  } else {
+    if (!shares) [label, disabled] = ["Enter shares", true];
+    else if (mine === null || shares > mine) [label, disabled] = ["More than your shares", true];
+    else if (!out?.ok) [label, disabled] = ["Too small to pay out", true];
+  }
+
+  async function submit() {
+    if (disabled || !t.key || !pool.mxeKey || !t.accountId) return;
+    const order = add ? { add: true, quote: offer!.quote, base: offer!.base, shares: 0n } : { add: false, quote: 0n, base: 0n, shares: shares! };
+    const owner = t.accountId;
+    const key = t.key;
+    const mxe = pool.mxeKey;
+    const ok = await step(
+      add ? "add" : "remove",
+      async (offset) => [
+        await provideAmmIx({
+          cfg,
+          payer: owner,
+          pool: pool.address,
+          ledger: await ledgerAddress(cfg.programId, pool.address, owner),
+          reserveBase: s.reserveBase,
+          reserveQuote: s.reserveQuote,
+          offset,
+          order: encryptAmmLpOrder(key, mxe, order),
+        }),
+      ],
+      add ? "Liquidity added privately" : "Liquidity removed to your shielded balance",
+      "Sealing your liquidity order for the Arcium cluster…",
+      t.idle,
+    );
+    if (ok) {
+      setTyped({ isBase: typed.isBase, text: "" });
+      setSharesText("");
+    }
+  }
+
+  const fmt = (n: bigint, d: number) => fmtUnits(Number(n) / 10 ** d);
+  const pct = (n: bigint, total = s.totalShares) => (total > 0n ? `${((Number(n) / Number(total)) * 100).toFixed(2)}%` : "—");
+
+  return (
+    <Card title="Liquidity" flat className={card}>
+      <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim" data-testid="curve-lp">
+        <dt>Your shares</dt>
+        <dd className="text-right">{mine === null ? "—" : `${mine.toString()} (${pct(mine)})`}</dd>
+        <dt>Worth now</dt>
+        <dd className="text-right">{value?.ok ? `${fmt(value.base, pair.bd)} ${pair.base} + ${fmt(value.quote, pair.qd)} ${pair.quote}` : "—"}</dd>
+        <dt>Fee earned by LPs</dt>
+        <dd className="text-right">{s.feeBps / 100}% of each swap</dd>
+      </dl>
+      <div className="mt-4 flex gap-2">
+        {[true, false].map((b) => (
+          <button
+            key={String(b)}
+            type="button"
+            aria-pressed={add === b}
+            disabled={!!busy}
+            onClick={() => setAdd(b)}
+            className={cx("rounded-sm border px-3 py-1 font-mono text-xs", add === b ? "border-accent text-accent" : "border-line-bright text-dim")}
+          >
+            {b ? "Add" : "Remove"}
+          </button>
+        ))}
+      </div>
+      {add ? (
+        <div className="mt-2 grid gap-2">
+          {(
+            [
+              [false, pair.quote, pair.qd],
+              [true, pair.base, pair.bd],
+            ] as const
+          ).map(([isBase, sym, d]) => (
+            <label key={sym} className="block text-xs text-faint">
+              {sym} from your shielded balance
+              <input
+                className={input}
+                inputMode="decimal"
+                placeholder="0.0"
+                disabled={!!busy}
+                value={typed.isBase === isBase ? typed.text : offer ? unitsText(isBase ? offer.base : offer.quote, d) : ""}
+                onChange={(e) => setTyped({ isBase, text: e.target.value.replace(",", ".") })}
+              />
+            </label>
+          ))}
+          {minted?.ok && (
+            <p className="font-mono text-xs text-dim">
+              ≈ {minted.minted.toString()} shares ({pct(minted.minted, s.totalShares + minted.minted)} of the pool after it lands), using {fmt(minted.usedBase, pair.bd)} {pair.base} + {fmt(minted.usedQuote, pair.qd)}{" "}
+              {pair.quote}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="mt-2 grid gap-2">
+          <label className="block text-xs text-faint">
+            Shares to remove
+            <input className={input} inputMode="numeric" placeholder={mine ? mine.toString() : "0"} disabled={!!busy} value={sharesText} onChange={(e) => setSharesText(e.target.value.trim())} />
+          </label>
+          {mine !== null && mine > 0n && (
+            <div className="flex gap-2">
+              {[25, 50, 100].map((p) => (
+                <button key={p} type="button" className="rounded-sm border border-line-bright px-2 py-0.5 font-mono text-xs text-dim hover:text-accent" onClick={() => setSharesText(sharesFraction(mine, p).toString())}>
+                  {p}%
+                </button>
+              ))}
+            </div>
+          )}
+          {out?.ok && (
+            <p className="font-mono text-xs text-dim">
+              ≈ {fmt(out.base, pair.bd)} {pair.base} + {fmt(out.quote, pair.qd)} {pair.quote} into your shielded balance
+            </p>
+          )}
+        </div>
+      )}
+      <Button variant="ghost" className="mt-3 w-full" loading={busy === "add" || busy === "remove"} disabled={disabled} onClick={() => void submit()}>
+        {label}
+      </Button>
+      {!t.lastOk && <p className="mt-2 text-xs text-warn">The pool&apos;s circuit refused your last request. Nothing moved.</p>}
+      <p className="mt-2 text-xs text-faint">
+        Sealed: nobody sees whether you added or removed, or how much. Priced against the reserves at this epoch&apos;s start; the reserves move when the epoch settles, and an
+        unshield waits for that. Shares are worth a pro-rata part of both reserves, so their mix shifts as people trade.
       </p>
       <ErrorNote error={error} />
     </Card>
