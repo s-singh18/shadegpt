@@ -242,13 +242,14 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
   const amount = parseUnits(text, payD);
   // The circuit prices against the reserves at the epoch's start plus this epoch's earlier orders on
   // the same side, which are sealed. The quote assumes none; with orders already in, the fill can be lower.
-  const q = amount
+  // A ranged pool prices from virtual reserves (amm.ts `pricingReserves`); full range, the real ones.
+  const q =
+    amount && pool.pricing
     ? quoteSwap({
         buyBase,
         amount,
         minOut: 0n,
-        priceQuote: pool.reserves.quote,
-        priceBase: pool.reserves.base,
+        ...pool.pricing,
         prevIn: 0n,
         feeBps: BigInt(s.feeBps),
         maxFlowBps: pool.config?.maxFlowBps ?? 1000n,
@@ -257,7 +258,16 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
   const minOut = q?.ok ? minOutFor(q.out, slippageBps) : null;
   const shielded = t.balance ? (buyBase ? t.balance.quote : t.balance.base) : null;
   const blocked = notReady(pool);
-  const refused = q && !q.ok ? { zero_reserve: "The pool is empty.", over_flow_cap: "Over this epoch's flow cap: try a smaller order.", dust: "Too small to fill.", below_min_out: "" }[q.reason!] : null;
+  // The circuit refuses a fill the real reserve can't pay: on a ranged pool, a swap past the range's bound.
+  const pastBound = !!q?.ok && q.out > (buyBase ? pool.reserves.base : pool.reserves.quote);
+  const refused =
+    amount && !pool.pricing
+      ? "The pool can't be priced right now."
+      : q && !q.ok
+        ? { zero_reserve: "The pool is empty.", over_flow_cap: "Over this epoch's flow cap: try a smaller order.", dust: "Too small to fill.", below_min_out: "" }[q.reason!]
+        : pastBound
+          ? `More than the pool holds: this would take the price past its range. Try a smaller order.`
+          : null;
 
   let label = "Swap privately";
   let disabled = false;
@@ -269,7 +279,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
   else if (t.pending) [label, disabled] = ["Waiting for your last request…", true];
   else if (s.settleSince !== 0n || s.closing) [label, disabled] = ["Epoch settling…", true];
   else if (!amount) [label, disabled] = ["Enter an amount", true];
-  else if (!q?.ok || minOut === null) disabled = true;
+  else if (!q?.ok || minOut === null || pastBound) disabled = true;
   else if (shielded === null || amount > shielded) [label, disabled] = [`Shield ${paySym} first`, true];
 
   async function swap() {
@@ -329,9 +339,9 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
         <input className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value.replace(",", "."))} placeholder="0.0" />
       </label>
       <p className="mt-3 font-mono text-sm" data-testid="curve-quote">
-        {q?.ok ? `≈ ${fmtUnits(Number(q.out) / 10 ** getD)} ${getSym}` : refused ? <span className="text-warn">{refused}</span> : "—"}
+        {q?.ok && !pastBound ? `≈ ${fmtUnits(Number(q.out) / 10 ** getD)} ${getSym}` : refused ? <span className="text-warn">{refused}</span> : "—"}
       </p>
-      {minOut !== null && (
+      {minOut !== null && !pastBound && (
         <p className="font-mono text-xs text-dim">
           At least {fmtUnits(Number(minOut) / 10 ** getD)} {getSym}, or refused
         </p>
@@ -355,7 +365,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
       </Button>
       {!t.lastOk && (
         <p className="mt-2 text-xs text-warn">
-          The pool&apos;s circuit refused your last request: below your minimum fill, over this epoch&apos;s flow cap, or more than your balance. Nothing moved.
+          The pool&apos;s circuit refused your last request: below your minimum fill, over this epoch&apos;s flow cap, past the pool&apos;s price range, or more than your balance. Nothing moved.
         </p>
       )}
       <p className="mt-2 text-xs text-faint">

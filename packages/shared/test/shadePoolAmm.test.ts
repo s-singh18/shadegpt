@@ -24,6 +24,7 @@ import {
   ammSlotAddress,
   createAmmPoolFromWalletIxs,
   curvePoolIndex,
+  curvePoolRange,
   decodeAmmConfig,
   decodeAmmSlot,
   decodePool,
@@ -94,11 +95,11 @@ describe("curve pool instructions", () => {
   });
 
   it("encodes init_amm_pool's arguments in the IDL's order and widths", async () => {
-    const params = { ...DEVNET_AMM_PARAMS, feeBps: 100n, epochSlots: 1n, stallSlots: 2n, lpExitDelaySlots: 3n, maxFlowBps: 500n, creatorLockSecs: 4n };
+    const params = { ...DEVNET_AMM_PARAMS, feeBps: 100n, epochSlots: 1n, stallSlots: 2n, lpExitDelaySlots: 3n, maxFlowBps: 500n, creatorLockSecs: 4n, priceMin: 8n, priceMax: 9n };
     const { ix } = await initAmmPoolIx({ programId: cfg.programId, creator: A, baseMint: B, quoteMint: C, creatorBase: D, creatorQuote: E, params, index: 5n, baseAmount: 6n, quoteAmount: 7n });
     const le = (n: number, w: number) => toHex(Array.from({ length: w }, (_, i) => (i === 0 ? n : 0)));
     expect(toHex(ix.data!.slice(8))).toBe(
-      "6400" + le(1, 8) + le(2, 8) + le(3, 8) + "f401" + le(4, 8) + le(5, 8) + le(6, 8) + le(7, 8),
+      "6400" + le(1, 8) + le(2, 8) + le(3, 8) + "f401" + le(4, 8) + le(8, 8) + le(9, 8) + le(5, 8) + le(6, 8) + le(7, 8),
     );
   });
 
@@ -134,6 +135,10 @@ describe("curve pool accounts", () => {
   it("reads a curve pool's index from the feed-id bytes", () => {
     const feed = toHex(le(258n, 8)) + "00".repeat(24);
     expect(curvePoolIndex({ expectedFeedId: feed })).toBe(258n);
+    expect(curvePoolRange({ expectedFeedId: feed })).toEqual({ priceMin: 0n, priceMax: 0n });
+    const ranged = toHex(le(258n, 8)) + toHex(le(59_000_000n, 8)) + toHex(le(61_000_000n, 8)) + "00".repeat(8);
+    expect(curvePoolRange({ expectedFeedId: ranged })).toEqual({ priceMin: 59_000_000n, priceMax: 61_000_000n });
+    expect(curvePoolIndex({ expectedFeedId: ranged })).toBe(258n);
     expect(isCurvePool({ priceSource: 2 })).toBe(true);
     expect(isCurvePool({ priceSource: 1 })).toBe(false);
   });

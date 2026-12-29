@@ -3432,6 +3432,18 @@
               "The creator's liquidity can't be removed for this long, in exit mode as well."
             ],
             "type": "i64"
+          },
+          {
+            "name": "price_min",
+            "docs": [
+              "The pool-wide price range, in the pool's price units (quote base units per whole base",
+              "token). Both 0: full range. Otherwise see `check_range` and `amm_offsets`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "price_max",
+            "type": "u64"
           }
         ]
       }
@@ -3472,6 +3484,17 @@
           {
             "name": "lock_until",
             "type": "i64"
+          },
+          {
+            "name": "price_min",
+            "docs": [
+              "The price range; both 0 for full range."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "price_max",
+            "type": "u64"
           }
         ]
       }

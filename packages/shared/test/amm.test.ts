@@ -4,12 +4,18 @@ import {
   DEVNET_AMM_PARAMS as P,
   MIN_LOCKED_SHARES,
   checkAmmParams,
+  checkRange,
   exactCurveOut,
+  isqrt,
+  pricingReserves,
+  rangeOffsets,
+  rangeRoot,
   initShares,
   lpAdd,
   lpRemove,
   quoteSwap,
   spotPrice,
+  U64_MAX as U64,
   type SwapInput,
 } from "../src/amm";
 
@@ -109,6 +115,94 @@ describe("swaps (golden: swap_amm_v4 must return these exact numbers)", () => {
       // A little slack for float error in the reference only.
       expect(Number(q.out)).toBeLessThanOrEqual(exactCurveOut(rIn, rOut, prevIn, q.afterFee) * (1 + 1e-12) + 1);
     }
+  });
+});
+
+describe("price range (golden: lib.rs amm_offsets must return these exact numbers)", () => {
+  // 50 SOL / 3,000 USDC in a 59–61 USDC range.
+  const LO = 59_000_000n;
+  const HI = 61_000_000n;
+  const ranged = pricingReserves(50n * SOL, 3_000n * USDC, LO, HI, SOL)!;
+
+  it("checks the range: full, or 0 < min < max, at least 1% wide, under 2^31 apart", () => {
+    expect(checkRange(0n, 0n)).toBeNull();
+    expect(checkRange(LO, HI)).toBeNull();
+    expect(checkRange(100n, 101n)).toBeNull();
+    expect(checkRange(0n, HI)).not.toBeNull();
+    expect(checkRange(HI, LO)).not.toBeNull();
+    expect(checkRange(LO, LO)).not.toBeNull();
+    expect(checkRange(1_000n, 1_009n)).not.toBeNull();
+    expect(checkRange(1n, 1n << 31n)).not.toBeNull();
+    expect(checkRange(1n, (1n << 31n) - 1n)).toBeNull();
+    expect(checkAmmParams({ ...P, priceMin: LO, priceMax: LO })).not.toBeNull();
+  });
+
+  it("takes integer square roots exactly", () => {
+    for (const n of [0n, 1n, 2n, 3n, 4n, 15n, 16n, 17n, (1n << 64n) - 1n, (1n << 127n) + 12345n, (1n << 128n) - 1n]) {
+      const r = isqrt(n);
+      expect(r * r <= n && (r + 1n) * (r + 1n) > n).toBe(true);
+    }
+  });
+
+  it("golden roots and offsets", () => {
+    expect([rangeRoot(LO, HI), rangeRoot(40_000_000n, 80_000_000n), rangeRoot(1_000n, 1_000_000_000_000n), rangeRoot(100n, 101n)]).toEqual([
+      286_205_979_913_901n,
+      398_065_729_532_860n,
+      8_901_020_307_485_223_212n,
+      282_878_850_639_999n,
+    ]);
+    expect(rangeOffsets(50n * SOL, 3_000n * USDC, LO, HI, SOL)).toEqual({ vx: 5_974_894_109_006n, vy: 358_443_852_298n });
+    expect(rangeOffsets(50_000_000n, 2_949_000n, 40_000_000n, 80_000_000n, SOL)).toEqual({ vx: 269_883_884n, vy: 15_266_938n });
+    expect(rangeOffsets(50n * SOL, 3_000n * USDC, 1_000n, 1_000_000_000_000n, SOL)).toEqual({ vx: 389_601_873n, vy: 12_320_293n });
+    expect(rangeOffsets(0n, 3_000n * USDC, LO, HI, SOL)).toEqual({ vx: 2_975_204_903_785n, vy: 178_487_499_131n });
+    expect(rangeOffsets(50n * SOL, 0n, LO, HI, SOL)).toEqual({ vx: 2_974_791_651_802n, vy: 178_462_707_456n });
+    expect(rangeOffsets(0n, 0n, LO, HI, SOL)).toBeNull();
+    expect(rangeOffsets(50n * SOL, 3_000n * USDC, 0n, 0n, SOL)).toEqual({ vx: 0n, vy: 0n });
+  });
+
+  it("prices inside the range, at its bounds when a side runs out", () => {
+    expect(spotPrice(ranged.priceQuote, ranged.priceBase, SOL)).toBe(59_991_735n);
+    const noBase = pricingReserves(0n, 3_000n * USDC, LO, HI, SOL)!;
+    expect(spotPrice(noBase.priceQuote, noBase.priceBase, SOL)).toBe(HI);
+    // At the lower bound rounding lands a unit under: the program keeps the price inside the range.
+    const noQuote = pricingReserves(50n * SOL, 0n, LO, HI, SOL)!;
+    expect(spotPrice(noQuote.priceQuote, noQuote.priceBase, SOL)).toBe(LO - 1n);
+  });
+
+  it("holds the invariant (x + vx)(y + vy) = L² to a few parts in 10^9", () => {
+    const next = rng(11);
+    for (let i = 0; i < 300; i++) {
+      const lo = 1_000n + next(1_000_000_000n);
+      const hi = lo + (lo * (100n + next(1_000_000n))) / 10_000n;
+      if (checkRange(lo, hi)) continue;
+      const x = 1_000_000n + next(1_000_000_000_000n);
+      const y = 1_000_000n + next(1_000_000_000_000n);
+      const o = rangeOffsets(x, y, lo, hi, SOL);
+      if (!o) continue;
+      const L2 = Number(o.vx) * Number(o.vy) * Math.sqrt(Number(hi) / Number(lo));
+      expect(Math.abs((Number(x + o.vx) * Number(y + o.vy)) / L2 - 1)).toBeLessThan(1e-6);
+      const p = pricingReserves(x, y, lo, hi, SOL);
+      if (!p) continue;
+      const spot = spotPrice(p.priceQuote, p.priceBase, SOL);
+      expect(spot >= lo - 1n && spot <= hi + 1n).toBe(true);
+    }
+  });
+
+  it("refuses a pool past u64 pricing reserves", () => {
+    expect(pricingReserves(U64 - 1n, U64 - 1n, 1_000_000_000n, 1_100_000_000n, SOL)).toBeNull();
+  });
+
+  it("mints quote plus base at the opening price; full range stays 2 × quote", () => {
+    expect(initShares(50n * SOL, 3_000n * USDC, ranged)).toEqual({ totalShares: 5_999_586_762n, creatorShares: 5_999_585_762n });
+    expect(initShares(50_000_000n, 2_949_000n, pricingReserves(50_000_000n, 2_949_000n, 0n, 0n, SOL)!)).toEqual({ totalShares: 5_898_000n, creatorShares: 5_897_000n });
+  });
+
+  it("deepens the book: the same buy gets more at a narrow range", () => {
+    const q = quoteSwap(swap({ ...ranged }));
+    expect(q).toEqual({ ok: true, reason: null, out: 996_972_311n, afterFee: 59_820_000n });
+    expect(q.out).toBeGreaterThan(quoteSwap(swap()).out);
+    // Buying past the real base prices more than the pool holds: the circuit's solvency check refuses it.
+    expect(quoteSwap(swap({ ...ranged, amount: 3_100n * USDC })).out).toBeGreaterThan(50n * SOL);
   });
 });
 

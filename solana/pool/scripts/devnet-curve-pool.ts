@@ -3,7 +3,10 @@
 // the same transaction and closes the wrapper afterwards. Claims the settle computation's rent back.
 //
 //   ANCHOR_PROVIDER_URL=https://api.devnet.solana.com ANCHOR_WALLET=~/.config/solana/id.json \
-//     npx ts-node -P ./tsconfig.json scripts/devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps=30] [lockSecs=86400]
+//     npx ts-node -P ./tsconfig.json scripts/devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps=30] [lockSecs=86400] [priceMin priceMax]
+//
+// priceMin/priceMax: a pool-wide price range in quote base units per whole SOL (e.g. 40000000 80000000
+// for 40–80 USDC); left out, the pool is full range.
 import * as anchor from "@anchor-lang/core";
 import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import {
@@ -32,10 +35,10 @@ const CLUSTER_OFFSET = 456;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  const [baseArg, quoteArg, feeArg = "30", lockArg = "86400"] = process.argv.slice(2);
-  if (!baseArg || !quoteArg) throw new Error("usage: devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps] [lockSecs]");
+  const [baseArg, quoteArg, feeArg = "30", lockArg = "86400", minArg = "0", maxArg = "0"] = process.argv.slice(2);
+  if (!baseArg || !quoteArg) throw new Error("usage: devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps] [lockSecs] [priceMin priceMax]");
   const base = BigInt(baseArg), quote = BigInt(quoteArg), feeBps = Number(feeArg);
-  const idl = JSON.parse(fs.readFileSync("target/devnet-v4/shade_pool.json", "utf8"));
+  const idl = JSON.parse(fs.readFileSync("target/devnet-v5/shade_pool.json", "utf8"));
   const provider = anchor.AnchorProvider.env();
   const program = new anchor.Program(idl, provider) as any;
   const arcium = getArciumProgram(provider) as any;
@@ -66,6 +69,8 @@ async function main() {
         lpExitDelaySlots: new anchor.BN(216_000),
         maxFlowBps: 1_000,
         creatorLockSecs: new anchor.BN(lockArg),
+        priceMin: new anchor.BN(minArg),
+        priceMax: new anchor.BN(maxArg),
       },
       new anchor.BN(index.toString()),
       new anchor.BN(base.toString()),

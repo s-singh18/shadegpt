@@ -81,6 +81,10 @@ pub const AMM_FEE_TIERS_BPS: [u16; 3] = [5, 30, 100];
 /// The per-epoch flow cap may not pass this share of the reserve: the circuit's second-order
 /// pricing pays a positive marginal price only below half the reserve.
 pub const MAX_FLOW_BPS_LIMIT: u16 = 2_500;
+/// A price range narrower than this (bps of its min) is refused. Mirrors amm.ts.
+pub const RANGE_MIN_WIDTH_BPS: u128 = 100;
+/// price_max / price_min must stay under 2^31: the range math's fixed-point bounds. Mirrors amm.ts.
+pub const RANGE_MAX_RATIO_LOG2: u32 = 31;
 
 /// Where the ARX nodes fetch each circuit, pinned by the SHA-256 compiled in by `circuit_hash!`.
 /// On localnet the circuits are uploaded on chain instead (free there), so nothing has to be
@@ -620,9 +624,12 @@ pub mod shade_pool {
     pub fn init_amm_pool(ctx: Context<InitAmmPool>, params: AmmParams, index: u64, base_amount: u64, quote_amount: u64) -> Result<()> {
         params.check()?;
         require_keys_neq!(ctx.accounts.base_mint.key(), ctx.accounts.quote_mint.key(), PoolError::BadParams);
-        let (total_shares, creator_shares) = amm_init_shares(base_amount, quote_amount)?;
         let base_scale = 10u64.checked_pow(ctx.accounts.base_mint.decimals as u32).ok_or(PoolError::BadParams)?;
-        let price = spot_price(quote_amount, base_amount, base_scale);
+        require!(base_amount > 0 && quote_amount > 0, PoolError::ZeroAmount);
+        // A ranged pool's opening price comes from its virtual reserves; refused if they don't fit.
+        let (price_base, price_quote) = amm_pricing(base_amount, quote_amount, params.price_min, params.price_max, base_scale)?;
+        let (total_shares, creator_shares) = amm_init_shares(base_amount, quote_amount, price_base, price_quote)?;
+        let price = amm_spot(base_amount, quote_amount, params.price_min, params.price_max, base_scale)?;
         // A price that rounds to zero would value every share at zero and break exit mode.
         require!(price > 0, PoolError::BadPrice);
         {
@@ -666,6 +673,8 @@ pub mod shade_pool {
         p.quote_scale = 10u64.checked_pow(p.quote_decimals as u32).ok_or(PoolError::BadParams)?;
         p.price_source = PRICE_SOURCE_CURVE;
         p.expected_feed_id[..8].copy_from_slice(&index.to_le_bytes());
+        p.expected_feed_id[8..16].copy_from_slice(&params.price_min.to_le_bytes());
+        p.expected_feed_id[16..24].copy_from_slice(&params.price_max.to_le_bytes());
         p.price = price;
         p.price_publish_time = clock.unix_timestamp;
         p.total_shares = total_shares;
@@ -700,6 +709,8 @@ pub mod shade_pool {
             quote_amount,
             shares: total_shares,
             lock_until: c.lock_until,
+            price_min: params.price_min,
+            price_max: params.price_max,
         });
         Ok(())
     }
@@ -717,8 +728,10 @@ pub mod shade_pool {
         require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
         require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
         let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
-        // The circuit divides by both.
-        require!(reserve_base > 0 && reserve_quote > 0, PoolError::NoReserve);
+        // The circuit divides by both pricing reserves (> 0, checked). On a ranged pool one real side
+        // may be empty at a bound: the circuit's solvency check then refuses swaps that would pass it.
+        let (price_min, price_max) = pool.amm_range();
+        let (price_base, price_quote) = amm_pricing(reserve_base, reserve_quote, price_min, price_max, pool.base_scale)?;
         let fee_bps = pool.fee_bps as u64;
         let max_flow_bps = ctx.accounts.amm_config.max_flow_bps as u64;
         let open_epoch = pool.epoch + 1;
@@ -741,8 +754,8 @@ pub mod shade_pool {
             .x25519_pubkey(l.agent_key())
             .packed_account(pool_key, ENC_OFFSET, FLOW_LEN)
             // Pricing reserves, then real ones for solvency: the same for a full-range pool.
-            .plaintext_u64(reserve_quote)
-            .plaintext_u64(reserve_base)
+            .plaintext_u64(price_quote)
+            .plaintext_u64(price_base)
             .plaintext_u64(reserve_quote)
             .plaintext_u64(reserve_base)
             .plaintext_u64(fee_bps)
@@ -1006,8 +1019,13 @@ pub mod shade_pool {
         };
         if pool.is_curve() {
             // The curve moved by the epoch's net: its new spot prices shares and, if it ever comes
-            // to that, exit mode.
-            pool.price = spot_price(rq, rb, pool.base_scale);
+            // to that, exit mode. A pool the range math can't price (absurd sizes) keeps its last
+            // price rather than block the settle; its swaps are refused by the same check.
+            let (lo, hi) = pool.amm_range();
+            match amm_spot(rb, rq, lo, hi, pool.base_scale) {
+                Ok(p) => pool.price = p,
+                Err(_) => msg!("curve price unchanged: reserves out of the range math's bounds"),
+            }
         }
         pool.refresh_share_value(rb, rq)?;
         pool.record_nav(clock.unix_timestamp);
@@ -1599,6 +1617,10 @@ pub struct AmmParams {
     pub max_flow_bps: u16,
     /// The creator's liquidity can't be removed for this long, in exit mode as well.
     pub creator_lock_secs: i64,
+    /// The pool-wide price range, in the pool's price units (quote base units per whole base
+    /// token). Both 0: full range. Otherwise see `check_range` and `amm_offsets`.
+    pub price_min: u64,
+    pub price_max: u64,
 }
 
 impl AmmParams {
@@ -1609,15 +1631,121 @@ impl AmmParams {
         require!(self.lp_exit_delay_slots >= self.stall_slots, PoolError::BadParams);
         require!(self.max_flow_bps > 0 && self.max_flow_bps <= MAX_FLOW_BPS_LIMIT, PoolError::BadParams);
         require!(self.creator_lock_secs >= 0, PoolError::BadParams);
-        Ok(())
+        check_range(self.price_min, self.price_max)
     }
 }
 
-/// `init_amm_pool`'s mint: 2 × quote shares (one per quote base unit of value at the initial price),
-/// MIN_LOCKED_SHARES of them owned by nobody. Returns (total, creator's). Mirrors amm.ts `initShares`.
-pub fn amm_init_shares(base_amount: u64, quote_amount: u64) -> Result<(u64, u64)> {
-    require!(base_amount > 0 && quote_amount > 0, PoolError::ZeroAmount);
-    let total = quote_amount.checked_mul(2).ok_or(PoolError::Overflow)?;
+/// Both zero (full range), or 0 < min < max, at least RANGE_MIN_WIDTH_BPS wide and less than
+/// 2^RANGE_MAX_RATIO_LOG2 apart. Mirrors amm.ts `checkRange`.
+pub fn check_range(price_min: u64, price_max: u64) -> Result<()> {
+    if price_min == 0 && price_max == 0 {
+        return Ok(());
+    }
+    let (lo, hi) = (price_min as u128, price_max as u128);
+    require!(lo > 0 && hi > lo, PoolError::BadParams);
+    require!(hi * 10_000 >= lo * (10_000 + RANGE_MIN_WIDTH_BPS), PoolError::BadParams);
+    require!(hi < lo << RANGE_MAX_RATIO_LOG2, PoolError::BadParams);
+    Ok(())
+}
+
+// ---- price range (Phase B) ---------------------------------------------------------------------
+//
+// A ranged curve pool is x·y=k on virtual reserves (x + vx, y + vy); its price stays inside
+// [price_min, price_max], reaching a bound exactly when one real side runs out, which the circuit's
+// solvency check (against the real reserves) refuses to pass. Only the two bounds are stored: the
+// offsets follow from the real reserves every time. Derivation and rounding: amm.ts, which these
+// functions mirror step for step (golden tests on both sides). Every step stays inside u128.
+
+const Q48: u128 = 1 << 48;
+const Q64: u128 = 1 << 64;
+
+/// floor(√n). Newton from above. Mirrors amm.ts `isqrt`.
+pub fn isqrt_u128(n: u128) -> u128 {
+    if n < 2 {
+        return n;
+    }
+    let bits = 128 - n.leading_zeros();
+    let mut x: u128 = 1 << bits.div_ceil(2);
+    loop {
+        let y = (x + n / x) >> 1;
+        if y >= x {
+            return x;
+        }
+        x = y;
+    }
+}
+
+/// √(price_max / price_min) in Q48, rounded down; the range must have passed `check_range`.
+/// Mirrors amm.ts `rangeRoot`.
+pub fn range_root(price_min: u64, price_max: u64) -> u128 {
+    let (lo, hi) = (price_min as u128, price_max as u128);
+    // floor(hi · 2^96 / lo) by long division, so no step passes 2^128.
+    let q = hi / lo;
+    let r = hi % lo;
+    let d1 = (r << 64) / lo;
+    let r1 = (r << 64) % lo;
+    let d2 = (r1 << 32) / lo;
+    isqrt_u128((q << 96) + (d1 << 32) + d2)
+}
+
+/// The offsets (vx added to the real base, vy to the real quote) of a ranged pool; (0, 0) at full
+/// range. Refused when the reserve is empty or a step would pass u128. Mirrors amm.ts `rangeOffsets`.
+pub fn amm_offsets(reserve_base: u64, reserve_quote: u64, price_min: u64, price_max: u64, base_scale: u64) -> Result<(u128, u128)> {
+    if price_min == 0 {
+        return Ok((0, 0));
+    }
+    let r = range_root(price_min, price_max);
+    let m = r - Q48;
+    let s = base_scale as u128;
+    // X′: the base valued at √(min·max), in quote units; the first division's remainder is kept.
+    let n = (reserve_base as u128) * (price_min as u128);
+    let wr = (n / s).checked_mul(r).ok_or(PoolError::Overflow)?;
+    let xv = wr.checked_add((n % s) * r / s).ok_or(PoolError::Overflow)? >> 48;
+    let b = xv.checked_add(reserve_quote as u128).ok_or(PoolError::Overflow)?;
+    require!(b > 0, PoolError::NoReserve);
+    // Scale both down to 62 bits (vy is linear in them), solve, scale back.
+    let shift = (128 - b.leading_zeros()).saturating_sub(62);
+    let (xn, yn) = (xv >> shift, (reserve_quote as u128) >> shift);
+    let bn = xn + yn;
+    let fx = (xn << 64) / bn;
+    let fy = (yn << 64) / bn;
+    let u = (fx * fy) >> 64;
+    let t = (((u << 2) >> 16) * m) >> 32;
+    let root = isqrt_u128((Q64 + t) << 32);
+    let vyn = bn * (Q48 + root) / (2 * m);
+    require!(shift == 0 || vyn.leading_zeros() >= shift, PoolError::Overflow);
+    let vy = vyn << shift;
+    let k = vy.checked_mul(s).ok_or(PoolError::Overflow)?;
+    let kk = k / (price_min as u128);
+    require!(kk.leading_zeros() >= 48, PoolError::Overflow);
+    Ok(((kk << 48) / r, vy))
+}
+
+/// The reserves a swap is priced from: the real ones plus the range's offsets, each > 0 and within
+/// u64 (the circuit's inputs). Mirrors amm.ts `pricingReserves`. Returns (base, quote).
+pub fn amm_pricing(reserve_base: u64, reserve_quote: u64, price_min: u64, price_max: u64, base_scale: u64) -> Result<(u64, u64)> {
+    let (vx, vy) = amm_offsets(reserve_base, reserve_quote, price_min, price_max, base_scale)?;
+    let pb = u64::try_from(reserve_base as u128 + vx).map_err(|_| PoolError::Overflow)?;
+    let pq = u64::try_from(reserve_quote as u128 + vy).map_err(|_| PoolError::Overflow)?;
+    require!(pb > 0 && pq > 0, PoolError::NoReserve);
+    Ok((pb, pq))
+}
+
+/// A curve pool's spot price from its pricing reserves. Rounding can land a unit outside a range
+/// (amm.ts tests show it at the lower bound); the true price can't, so it is held inside.
+pub fn amm_spot(reserve_base: u64, reserve_quote: u64, price_min: u64, price_max: u64, base_scale: u64) -> Result<u64> {
+    let (pb, pq) = amm_pricing(reserve_base, reserve_quote, price_min, price_max, base_scale)?;
+    let p = spot_price(pq, pb, base_scale);
+    Ok(if price_min == 0 { p } else { p.clamp(price_min, price_max) })
+}
+
+/// `init_amm_pool`'s mint: one share per quote base unit of value at the opening price, read from the
+/// pricing reserves (`price_base`, `price_quote`): exactly 2 × quote at full range. MIN_LOCKED_SHARES
+/// of them are owned by nobody. Returns (total, creator's). Mirrors amm.ts `initShares`.
+pub fn amm_init_shares(base_amount: u64, quote_amount: u64, price_base: u64, price_quote: u64) -> Result<(u64, u64)> {
+    require!(base_amount > 0 && quote_amount > 0 && price_base > 0, PoolError::ZeroAmount);
+    let base_value = (base_amount as u128) * (price_quote as u128) / (price_base as u128);
+    let total = u64::try_from(quote_amount as u128 + base_value).map_err(|_| PoolError::Overflow)?;
     require!(total > MIN_LOCKED_SHARES, PoolError::ZeroAmount);
     Ok((total, total - MIN_LOCKED_SHARES))
 }
@@ -1709,6 +1837,14 @@ impl Pool {
     /// for a feed: the account layout must not change (the devnet oracle pool has to keep loading).
     fn amm_index(&self) -> u64 {
         u64::from_le_bytes(self.expected_feed_id[..8].try_into().unwrap())
+    }
+    /// A curve pool's price range, (price_min, price_max), in the next 16 bytes; (0, 0) is full range,
+    /// which is what every pool created before ranges reads.
+    fn amm_range(&self) -> (u64, u64) {
+        (
+            u64::from_le_bytes(self.expected_feed_id[8..16].try_into().unwrap()),
+            u64::from_le_bytes(self.expected_feed_id[16..24].try_into().unwrap()),
+        )
     }
     fn signer(&self) -> PoolSigner {
         PoolSigner {
@@ -2544,6 +2680,9 @@ pub struct AmmPoolCreated {
     pub quote_amount: u64,
     pub shares: u64,
     pub lock_until: i64,
+    /// The price range; both 0 for full range.
+    pub price_min: u64,
+    pub price_max: u64,
 }
 
 #[event]
@@ -3205,7 +3344,7 @@ a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860
     // ---- curve pools (v4) ----
 
     fn amm_params() -> AmmParams {
-        AmmParams { fee_bps: 30, epoch_slots: 150, stall_slots: 216_000, lp_exit_delay_slots: 216_000, max_flow_bps: 1_000, creator_lock_secs: 86_400 }
+        AmmParams { fee_bps: 30, epoch_slots: 150, stall_slots: 216_000, lp_exit_delay_slots: 216_000, max_flow_bps: 1_000, creator_lock_secs: 86_400, price_min: 0, price_max: 0 }
     }
 
     #[test]
@@ -3219,16 +3358,77 @@ a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860
         assert!(AmmParams { max_flow_bps: MAX_FLOW_BPS_LIMIT + 1, ..amm_params() }.check().is_err());
         assert!(AmmParams { lp_exit_delay_slots: 215_999, ..amm_params() }.check().is_err());
         assert!(AmmParams { creator_lock_secs: -1, ..amm_params() }.check().is_err());
+        assert!(AmmParams { price_min: 59_000_000, price_max: 61_000_000, ..amm_params() }.check().is_ok());
+        assert!(AmmParams { price_min: 59_000_000, price_max: 59_000_000, ..amm_params() }.check().is_err());
+    }
+
+    /// The same cases as amm.test.ts "checks the range".
+    #[test]
+    fn range_check_matches_the_spec() {
+        assert!(check_range(0, 0).is_ok());
+        assert!(check_range(59_000_000, 61_000_000).is_ok());
+        assert!(check_range(100, 101).is_ok());
+        assert!(check_range(0, 61_000_000).is_err());
+        assert!(check_range(61_000_000, 59_000_000).is_err());
+        assert!(check_range(1_000, 1_009).is_err(), "under 1% wide");
+        assert!(check_range(1, 1 << 31).is_err(), "too wide");
+        assert!(check_range(1, (1 << 31) - 1).is_ok());
+    }
+
+    #[test]
+    fn isqrt_is_exact() {
+        for n in [0u128, 1, 2, 3, 4, 15, 16, 17, u64::MAX as u128, (1u128 << 127) + 12_345, u128::MAX] {
+            let r = isqrt_u128(n);
+            assert!(r * r <= n && (r + 1).checked_mul(r + 1).map_or(true, |s| s > n), "{n}");
+        }
+    }
+
+    /// Golden values shared with amm.test.ts ("golden roots and offsets"): the range math must
+    /// agree to the unit.
+    #[test]
+    fn range_offsets_match_the_spec() {
+        const SOL: u64 = 1_000_000_000;
+        assert_eq!(range_root(59_000_000, 61_000_000), 286_205_979_913_901);
+        assert_eq!(range_root(40_000_000, 80_000_000), 398_065_729_532_860);
+        assert_eq!(range_root(1_000, 1_000_000_000_000), 8_901_020_307_485_223_212);
+        assert_eq!(range_root(100, 101), 282_878_850_639_999);
+        assert_eq!(amm_offsets(50 * SOL, 3_000_000_000, 59_000_000, 61_000_000, SOL).unwrap(), (5_974_894_109_006, 358_443_852_298));
+        assert_eq!(amm_offsets(50_000_000, 2_949_000, 40_000_000, 80_000_000, SOL).unwrap(), (269_883_884, 15_266_938));
+        assert_eq!(amm_offsets(50 * SOL, 3_000_000_000, 1_000, 1_000_000_000_000, SOL).unwrap(), (389_601_873, 12_320_293));
+        assert_eq!(amm_offsets(0, 3_000_000_000, 59_000_000, 61_000_000, SOL).unwrap(), (2_975_204_903_785, 178_487_499_131));
+        assert_eq!(amm_offsets(50 * SOL, 0, 59_000_000, 61_000_000, SOL).unwrap(), (2_974_791_651_802, 178_462_707_456));
+        assert!(amm_offsets(0, 0, 59_000_000, 61_000_000, SOL).is_err());
+        assert_eq!(amm_offsets(50 * SOL, 3_000_000_000, 0, 0, SOL).unwrap(), (0, 0));
+        assert!(amm_pricing(u64::MAX - 1, u64::MAX - 1, 1_000_000_000, 1_100_000_000, SOL).is_err(), "past u64");
+        // Spot inside the range, at its bounds when a side runs out (the lower one held inside).
+        assert_eq!(amm_spot(50 * SOL, 3_000_000_000, 59_000_000, 61_000_000, SOL).unwrap(), 59_991_735);
+        assert_eq!(amm_spot(0, 3_000_000_000, 59_000_000, 61_000_000, SOL).unwrap(), 61_000_000);
+        assert_eq!(amm_spot(50 * SOL, 0, 59_000_000, 61_000_000, SOL).unwrap(), 59_000_000);
+        assert_eq!(amm_spot(50 * SOL, 3_000_000_000, 0, 0, SOL).unwrap(), 60_000_000);
+        // A ranged pool mints quote plus base at its opening price.
+        let (pb, pq) = amm_pricing(50 * SOL, 3_000_000_000, 59_000_000, 61_000_000, SOL).unwrap();
+        assert_eq!(amm_init_shares(50 * SOL, 3_000_000_000, pb, pq).unwrap(), (5_999_586_762, 5_999_586_762 - MIN_LOCKED_SHARES));
+    }
+
+    #[test]
+    fn range_is_read_from_the_pool() {
+        let mut p = Pool { price_source: PRICE_SOURCE_CURVE, ..Default::default() };
+        assert_eq!(p.amm_range(), (0, 0), "pools from before ranges are full range");
+        p.expected_feed_id[..8].copy_from_slice(&7u64.to_le_bytes());
+        p.expected_feed_id[8..16].copy_from_slice(&59_000_000u64.to_le_bytes());
+        p.expected_feed_id[16..24].copy_from_slice(&61_000_000u64.to_le_bytes());
+        assert_eq!((p.amm_index(), p.amm_range()), (7, (59_000_000, 61_000_000)));
     }
 
     /// Golden values shared with amm.test.ts ("creation").
     #[test]
     fn amm_init_shares_matches_the_spec() {
-        assert_eq!(amm_init_shares(50_000_000_000, 3_000_000_000).unwrap(), (6_000_000_000, 6_000_000_000 - MIN_LOCKED_SHARES));
-        assert!(amm_init_shares(0, 1_000_000).is_err());
-        assert!(amm_init_shares(1, 0).is_err());
-        assert!(amm_init_shares(1, 500).is_err(), "all lock, nothing for the creator");
-        assert!(amm_init_shares(1, u64::MAX).is_err(), "overflow");
+        let full = |b: u64, q: u64| amm_init_shares(b, q, b.max(1), q);
+        assert_eq!(full(50_000_000_000, 3_000_000_000).unwrap(), (6_000_000_000, 6_000_000_000 - MIN_LOCKED_SHARES));
+        assert!(full(0, 1_000_000).is_err());
+        assert!(full(1, 0).is_err());
+        assert!(full(1, 500).is_err(), "all lock, nothing for the creator");
+        assert!(full(1, u64::MAX).is_err(), "overflow");
         assert_eq!(spot_price(3_000_000_000, 50_000_000_000, 1_000_000_000), 60_000_000);
         assert_eq!(spot_price(1, 0, 1_000_000_000), 0);
     }

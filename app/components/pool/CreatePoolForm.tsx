@@ -3,7 +3,8 @@
 // amounts sets the opening price; MIN_LOCKED_SHARES of the shares stay locked forever and the rest
 // are the creator's, which can't leave before the lock the creator picks (exit mode included).
 // One wallet transaction creates the pool, a second starts its first epoch (the encrypted zero).
-import { AMM_FEE_TIERS_BPS, type AmmParams, DEVNET_AMM_PARAMS, MIN_LOCKED_SHARES, checkAmmParams, initShares, spotPrice } from "@shade/shared/amm";
+// Optionally the creator concentrates the liquidity in a price range (amm.ts, "price range").
+import { AMM_FEE_TIERS_BPS, type AmmParams, DEVNET_AMM_PARAMS, MIN_LOCKED_SHARES, checkAmmParams, curveSpotPrice, initShares, pricingReserves } from "@shade/shared/amm";
 import { WSOL_MINT } from "@shade/shared";
 import { ammPoolAddress, createAmmPoolFromWalletIxs, settleEpochIx } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
@@ -48,6 +49,9 @@ export function CreatePoolForm() {
   const [lock, setLock] = useState<bigint>(LOCKS[0]!.secs);
   const [baseText, setBaseText] = useState("");
   const [quoteText, setQuoteText] = useState("");
+  const [ranged, setRanged] = useState(false);
+  const [minText, setMinText] = useState("");
+  const [maxText, setMaxText] = useState("");
   // What the chain says about the chosen mints and fee, keyed by them so a stale answer reads as none.
   const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex } | null>(null);
   const [created, setCreated] = useState<string | null>(null);
@@ -77,9 +81,15 @@ export function CreatePoolForm() {
 
   const baseAmount = decimals.base === null ? null : parseUnits(baseText, decimals.base);
   const quoteAmount = decimals.quote === null ? null : parseUnits(quoteText, decimals.quote);
-  const params: AmmParams = { ...DEVNET_AMM_PARAMS, feeBps: fee, creatorLockSecs: lock };
-  const shares = baseAmount && quoteAmount ? initShares(baseAmount, quoteAmount) : null;
-  const price = baseAmount && quoteAmount && decimals.base !== null ? spotPrice(quoteAmount, baseAmount, 10n ** BigInt(decimals.base)) : null;
+  // The range is typed as prices (quote per whole base token) and kept in quote base units.
+  const priceMin = ranged && decimals.quote !== null ? parseUnits(minText, decimals.quote) : 0n;
+  const priceMax = ranged && decimals.quote !== null ? parseUnits(maxText, decimals.quote) : 0n;
+  const params: AmmParams = { ...DEVNET_AMM_PARAMS, feeBps: fee, creatorLockSecs: lock, priceMin: priceMin ?? 0n, priceMax: priceMax ?? 0n };
+  const baseScale = decimals.base !== null ? 10n ** BigInt(decimals.base) : null;
+  const rangeTyped = !ranged || (priceMin !== null && priceMax !== null);
+  const pricing = baseAmount && quoteAmount && baseScale && rangeTyped && !checkAmmParams(params) ? pricingReserves(baseAmount, quoteAmount, params.priceMin, params.priceMax, baseScale) : null;
+  const shares = baseAmount && quoteAmount && pricing ? initShares(baseAmount, quoteAmount, pricing) : null;
+  const price = baseAmount && quoteAmount && baseScale && pricing ? curveSpotPrice(baseAmount, quoteAmount, params.priceMin, params.priceMax, baseScale) : null;
   const priceHuman = price !== null && decimals.quote !== null ? Number(price) / 10 ** decimals.quote : null;
   const problem = !mintsOk
     ? "Enter two different mint addresses."
@@ -89,8 +99,10 @@ export function CreatePoolForm() {
         ? "One of those addresses isn't a token mint on this cluster."
       : slot && !slot.ok
         ? slot.reason
-        : (checkAmmParams(params) ??
-          (!baseAmount || !quoteAmount ? "Enter both amounts." : !shares ? `The quote amount must be over ${MIN_LOCKED_SHARES / 2n} base units.` : price === 0n ? "That price rounds to zero: add more of the quote token." : null));
+        : !rangeTyped
+          ? "Enter the range's low and high price."
+          : (checkAmmParams(params) ??
+          (!baseAmount || !quoteAmount ? "Enter both amounts." : !pricing ? "Those amounts are too large for this range." : !shares ? `The quote amount must be over ${MIN_LOCKED_SHARES / 2n} base units.` : price === 0n ? "That price rounds to zero: add more of the quote token." : null));
 
   const create = async () => {
     if (!accountId || !slot?.ok || !baseAmount || !quoteAmount) return;
@@ -196,6 +208,35 @@ export function CreatePoolForm() {
             </label>
           </div>
 
+          <fieldset className="mb-4">
+            <legend className="mb-2 text-xs text-faint">Price range</legend>
+            <div className="flex gap-2">
+              {([false, true] as const).map((r) => (
+                <button
+                  key={String(r)}
+                  type="button"
+                  aria-pressed={ranged === r}
+                  onClick={() => setRanged(r)}
+                  className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", ranged === r ? "border-accent text-accent" : "border-line-bright text-dim")}
+                >
+                  {r ? "Custom range" : "Full range"}
+                </button>
+              ))}
+            </div>
+            {ranged && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <label className="text-xs text-faint">
+                  Low price ({preset === "sol-usdc" ? "USDC per SOL" : "quote per base"})
+                  <input className={input} inputMode="decimal" value={minText} onChange={(e) => setMinText(e.target.value)} placeholder="0.0" />
+                </label>
+                <label className="text-xs text-faint">
+                  High price
+                  <input className={input} inputMode="decimal" value={maxText} onChange={(e) => setMaxText(e.target.value)} placeholder="0.0" />
+                </label>
+              </div>
+            )}
+          </fieldset>
+
           <fieldset className="mb-5">
             <legend className="mb-2 text-xs text-faint">Your liquidity is locked for</legend>
             <div className="flex gap-2">
@@ -239,13 +280,22 @@ export function CreatePoolForm() {
             <dd className="text-right">{MIN_LOCKED_SHARES.toString()}</dd>
             <dt>Yours</dt>
             <dd className="text-right">{shares ? shares.creatorShares.toString() : "—"}</dd>
+            <dt>Range</dt>
+            <dd className="text-right">
+              {params.priceMin === 0n || decimals.quote === null
+                ? "full"
+                : `${fmtUnits(Number(params.priceMin) / 10 ** decimals.quote)} – ${fmtUnits(Number(params.priceMax) / 10 ** decimals.quote)}`}
+            </dd>
             <dt>Flow cap</dt>
             <dd className="text-right">{Number(params.maxFlowBps) / 100}% / epoch</dd>
             <dt>Pool</dt>
             <dd className="text-right">{slot?.ok ? (slot.index === 0n ? <Pill tone="good">new</Pill> : <Pill tone="warn">replaces #{String(slot.index - 1n)}</Pill>) : "—"}</dd>
           </dl>
           <p className="mt-4 text-xs text-faint">
-            The two amounts set the price. Swaps then move it along x·y=k, once per epoch, by the epoch&apos;s net. Each side can take at most {Number(params.maxFlowBps) / 100}% of
+            The two amounts set the price{ranged ? ", within the range you pick" : ""}. Swaps then move it along x·y=k, once per epoch, by the epoch&apos;s net.
+            {ranged
+              ? " A range puts all the liquidity between its two prices: fills are deeper there, and the pool stops selling one side when the price reaches a bound."
+              : ""} Each side can take at most {Number(params.maxFlowBps) / 100}% of
             the reserve per epoch. One pool runs per pair and fee; a new one can take over only when the last is in exit mode or empty.
           </p>
           <p className="mt-2 text-xs text-faint">
