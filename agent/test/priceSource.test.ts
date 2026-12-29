@@ -2,7 +2,7 @@
 import { PRICE_UPDATE_V2, PYTH_RECEIVER_ID } from "@shade/shared";
 import { hexToBytes } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
-import { MockPriceSource, PriceSourceError, PythPullPriceSource, type ReadOwnedAccounts } from "../src/adapters/priceSource";
+import { FallbackPriceSource, HermesPriceSource, MockPriceSource, PriceSourceError, PythPullPriceSource, type ReadOwnedAccounts } from "../src/adapters/priceSource";
 import { PYTH_FEEDS } from "../src/adapters/solanaVault";
 
 /** Same bytes as packages/shared/test/pythPull.test.ts and the Rust golden test. */
@@ -93,5 +93,64 @@ describe("MockPriceSource", () => {
   it("refuses a non-positive price", () => {
     expect(() => new MockPriceSource(0n)).toThrow(PriceSourceError);
     expect(() => new MockPriceSource(1n).set(-1n)).toThrow(PriceSourceError);
+  });
+});
+
+describe("HermesPriceSource", () => {
+  // The golden update's raw fields, so the off-chain conversion is checked against the on-chain one.
+  const g = new DataView(hexToBytes(GOLDEN).buffer);
+  const raw = { price: g.getBigInt64(PRICE_UPDATE_V2.PRICE, true), conf: g.getBigUint64(PRICE_UPDATE_V2.CONF, true), expo: g.getInt32(PRICE_UPDATE_V2.EXPONENT, true) };
+  const feed = PYTH_FEEDS.SOL.replace(/^0x/, "");
+  const hermes = (body: unknown, status = 200) => {
+    const calls: { url: string; auth: string | null }[] = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, auth: (init?.headers as Record<string, string> | undefined)?.Authorization ?? null });
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+    return { fetchFn, calls };
+  };
+  const body = (publishTime: number) => ({ parsed: [{ id: feed, price: { price: raw.price.toString(), conf: raw.conf.toString(), expo: raw.expo, publish_time: publishTime } }] });
+  const src = (fetchFn: typeof fetch, now = T + 10, apiKey: string | null = "k") =>
+    new HermesPriceSource({ hermesUrl: "https://hermes.test/", apiKey, feedId: PYTH_FEEDS.SOL, quoteDecimals: 6, maxAgeSecs: 120, fetchFn, now: () => now });
+
+  it("converts exactly as the on-chain decoder does, with no account to refresh from", async () => {
+    const onChain = await source({ A: pyth(update(T)) }).latest();
+    const { fetchFn, calls } = hermes(body(T));
+    const p = await src(fetchFn).latest();
+    expect(p.price).toBe(onChain.price);
+    expect(p.confBps).toBe(onChain.confBps);
+    expect(p.publishTime).toBe(T);
+    expect(p.account).toBeNull();
+    expect(calls[0]!.url).toBe(`https://hermes.test/v2/updates/price/latest?ids[]=0x${feed}&parsed=true`);
+    expect(calls[0]!.auth).toBe("Bearer k");
+  });
+
+  it("refuses a stale price, a missing feed and an HTTP error, never guessing", async () => {
+    await expect(src(hermes(body(T)).fetchFn, T + 116).latest()).rejects.toThrow(/stale/);
+    await expect(src(hermes({ parsed: [] }).fetchFn).latest()).rejects.toBeInstanceOf(PriceSourceError);
+    await expect(src(hermes({}, 401).fetchFn).latest()).rejects.toThrow(/401/);
+  });
+
+  it("sends no Authorization header without a key", async () => {
+    const { fetchFn, calls } = hermes(body(T));
+    await src(fetchFn, T + 10, null).latest();
+    expect(calls[0]!.auth).toBeNull();
+  });
+});
+
+describe("FallbackPriceSource", () => {
+  it("uses the first fresh source, and the next only when it fails", async () => {
+    const fresh = new MockPriceSource(150_000_000n);
+    const onChain = source({ A: pyth(update(T)) });
+    expect((await new FallbackPriceSource(onChain, fresh).latest()).account).toBe("A");
+    const stale = source({ A: pyth(update(T - 1000)) });
+    expect((await new FallbackPriceSource(stale, fresh).latest()).price).toBe(150_000_000n);
+  });
+
+  it("names every refusal when none has a price", async () => {
+    const stale = source({ A: pyth(update(T - 1000)) });
+    const err = await new FallbackPriceSource(stale, stale).latest().catch((e) => e);
+    expect(err).toBeInstanceOf(PriceSourceError);
+    expect(err.message).toMatch(/^no fresh price \(pyth-pull: .*StalePrice.*; pyth-pull: .*\)$/);
   });
 });

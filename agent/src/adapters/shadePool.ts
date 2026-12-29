@@ -362,7 +362,9 @@ export class ShadePoolMarket implements Market {
     if (view.state.exitMode) throw new Error("the pool is in exit mode");
     checkDecimals(view.state);
     const fresh = await this.price.latest();
-    const p = fillPrice(view.state, fresh);
+    // An estimate: an off-chain (Hermes) price counts here even though no swap can refresh from it.
+    // The executor re-prices from a freshly posted on-chain update and refuses below the minimum.
+    const p = fillPrice(view.state, { ...fresh, account: fresh.account ?? "off-chain" });
     const buyBase = req.fromAsset === QUOTE_ASSET;
     const amountIn = BigInt(toBaseUnits(req.fromAsset, req.amountIn));
     const q = quoteSwap({ ...view.state, price: p.price, confBps: p.confBps }, view.reserves, buyBase, amountIn);

@@ -15,7 +15,7 @@ import { MockMarket } from "../adapters/market";
 import { PYTH_FEEDS, SolanaVaultMarket, VaultSwapExecutor } from "../adapters/solanaVault";
 import { type Activator, MockActivator } from "../adapters/tradingAccount";
 import { MockWithdrawer } from "../adapters/withdraw";
-import { PythPullPriceSource, rpcOwnedAccountReader } from "../adapters/priceSource";
+import { FallbackPriceSource, HermesPriceSource, PythPullPriceSource, rpcOwnedAccountReader } from "../adapters/priceSource";
 import { ConfidentialSwapExecutor, PoolKeeper, RpcShadePoolVenue, ShadePoolMarket } from "../adapters/shadePool";
 import type { EnclaveKeys } from "../enclave/keys";
 import type { ChainBackend } from "./types";
@@ -153,8 +153,16 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
     // (15 s, DEVNET_APP_POOL_PARAMS). Quotes for the model and the guardrails may be older, since
     // the executor re-prices from a freshly posted update and refuses below the approved minimum.
     const price = pythSource(15);
-    const quotePrice = pythSource(QUOTE_PRICE_MAX_AGE_SECS);
-    const canPost = sp.pythPost && (!!cfg.solana.pythApiKey || !hermesNeedsKey(cfg.solana.hermesUrl));
+    const hermesOk = !!cfg.solana.pythApiKey || !hermesNeedsKey(cfg.solana.hermesUrl);
+    // Nobody keeps a devnet SOL/USD push account fresh any more (7UVim… moves only when we post), so
+    // with no fresh account the quotes fall back to Hermes rather than failing every evaluation.
+    const quotePrice = hermesOk
+      ? new FallbackPriceSource(
+          pythSource(QUOTE_PRICE_MAX_AGE_SECS),
+          new HermesPriceSource({ hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey, feedId: PYTH_FEEDS.SOL, quoteDecimals: 6, maxAgeSecs: QUOTE_PRICE_MAX_AGE_SECS }),
+        )
+      : pythSource(QUOTE_PRICE_MAX_AGE_SECS);
+    const canPost = sp.pythPost && hermesOk;
     if (sp.pythPost && !canPost) console.warn("[agent] shade_pool: PYTH_API_KEY is not set, so no fresh Pyth price is posted before swaps; devnet swaps will fail StalePrice");
     const poster = canPost ? new SdkPythPoster({ rpcUrl: cfg.solana.rpcUrl, hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey }) : null;
     const keeper = sp.keeper ? new PoolKeeper(venue, keys.solanaKeeper().secretKey) : null;
