@@ -2,7 +2,7 @@
 // /pool/amm/[address]: one curve pool. Its reserves, the price they set, its epoch, and a quote for
 // a swap against it (amm.ts, the same math the circuit runs). The creator takes liquidity back here
 // once the lock has passed. Starting and settling epochs is open to anyone, like the oracle pool's.
-import { MIN_LOCKED_SHARES, lpRemove, quoteSwap } from "@shade/shared/amm";
+import { MIN_LOCKED_SHARES, lpRemove } from "@shade/shared/amm";
 import { WSOL_MINT } from "@shade/shared";
 import { removeCreatorLiquidityToWalletIxs, settleEpochIx } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
@@ -12,9 +12,10 @@ import { type CurvePool, readCurvePool } from "@/lib/client/ammPools";
 import { useCurvePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL, explorerUrl } from "@/lib/client/solana";
+import { CurveBalanceCard, CurveSwapCard } from "./CurveTrade";
 import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
-import { Button, Card, ErrorNote, Loading, Pill, cx, fmtUnits, useNow } from "../ui";
+import { Button, Card, ErrorNote, Loading, Pill, fmtUnits, useNow } from "../ui";
 import { approxSecs, slotsToSecs, useShadeAction } from "../swap/common";
 
 const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
@@ -29,14 +30,6 @@ export function mintLabel(mint: string): string {
 
 const decimalsOfScale = (scale: bigint) => scale.toString().length - 1;
 const human = (n: bigint, decimals: number) => Number(n) / 10 ** decimals;
-
-function parseUnits(text: string, decimals: number): bigint | null {
-  const t = text.trim();
-  if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
-  const [w = "0", f = ""] = t.split(".");
-  const n = BigInt((w || "0") + (f + "0".repeat(decimals)).slice(0, decimals));
-  return n > 0n ? n : null;
-}
 
 export function CurvePoolDetail({ address: addr }: { address: string }) {
   const { data: pool, error } = useCurvePool(addr);
@@ -54,6 +47,7 @@ function Detail({ pool }: { pool: CurvePool }) {
   const qd = s.quoteDecimals;
   const price = human(s.price, qd);
   const tvl = human(pool.reserves.quote, qd) + human(pool.reserves.base, bd) * price;
+  const pair = { base, quote, bd, qd };
   return (
     <>
       <PageTitle
@@ -68,8 +62,8 @@ function Detail({ pool }: { pool: CurvePool }) {
         A private x·y=k pool. Orders are sealed and fill inside Arcium&apos;s MPC against the reserves as they stood at the epoch&apos;s start; only the epoch&apos;s net moves the price.
       </PageTitle>
       <PreviewNote>
-        {SOLANA_CLUSTER} only. Curve pools are new and have had no external audit. Sealed swaps and liquidity on curve pools run in the program and its tests today; this page shows
-        quotes and the creator&apos;s controls, and trading here comes next.
+        {SOLANA_CLUSTER} only. Curve pools are new and have had no external audit. Shield and swap here are live on {SOLANA_CLUSTER} with test funds; adding liquidity to a
+        curve pool from the app comes next.
       </PreviewNote>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="grid gap-5">
@@ -105,62 +99,15 @@ function Detail({ pool }: { pool: CurvePool }) {
               </dd>
             </dl>
           </Card>
-          <QuoteCard pool={pool} base={base} quote={quote} bd={bd} qd={qd} />
+          <CurveSwapCard pool={pool} pair={pair} />
         </div>
         <div className="grid content-start gap-5">
+          <CurveBalanceCard pool={pool} pair={pair} />
           <EpochPanel pool={pool} />
           <CreatorPanel pool={pool} base={base} quote={quote} bd={bd} qd={qd} />
         </div>
       </div>
     </>
-  );
-}
-
-/** What a swap would fill at right now: amm.ts's quote, the circuit's exact math and rounding. */
-function QuoteCard({ pool, base, quote, bd, qd }: { pool: CurvePool; base: string; quote: string; bd: number; qd: number }) {
-  const [buyBase, setBuyBase] = useState(true);
-  const [text, setText] = useState("");
-  const amount = parseUnits(text, buyBase ? qd : bd);
-  const q = amount
-    ? quoteSwap({
-        buyBase,
-        amount,
-        minOut: 0n,
-        priceQuote: pool.reserves.quote,
-        priceBase: pool.reserves.base,
-        prevIn: 0n,
-        feeBps: BigInt(pool.state.feeBps),
-        maxFlowBps: pool.config?.maxFlowBps ?? 1000n,
-      })
-    : null;
-  const outLabel = buyBase ? base : quote;
-  const outHuman = q?.ok ? human(q.out, buyBase ? bd : qd) : null;
-  const reason = q && !q.ok ? { zero_reserve: "The pool is empty.", over_flow_cap: "Over this epoch's flow cap: try a smaller order.", dust: "Too small to fill.", below_min_out: "" }[q.reason!] : null;
-  return (
-    <Card title="Quote" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
-      <div className="mb-3 flex gap-2">
-        {[true, false].map((b) => (
-          <button
-            key={String(b)}
-            type="button"
-            aria-pressed={buyBase === b}
-            onClick={() => setBuyBase(b)}
-            className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", buyBase === b ? "border-accent text-accent" : "border-line-bright text-dim")}
-          >
-            {b ? `Buy ${base}` : `Sell ${base}`}
-          </button>
-        ))}
-      </div>
-      <label className="text-xs text-faint">
-        {buyBase ? quote : base} to pay
-        <input className={input} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} placeholder="0.0" />
-      </label>
-      <p className="mt-3 font-mono text-sm">{outHuman !== null ? `≈ ${fmtUnits(outHuman)} ${outLabel}` : reason ? <span className="text-warn">{reason}</span> : "—"}</p>
-      <p className="mt-2 text-xs text-faint">
-        For the first order of an epoch. Later orders in the same epoch pay a little more, because the curve already moved for the ones before them; a sealed order carries a
-        minimum fill and is refused below it, never filled worse.
-      </p>
-    </Card>
   );
 }
 

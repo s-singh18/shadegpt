@@ -5,17 +5,25 @@
 import {
   type AmmConfigState,
   type AmmSlotState,
+  type LedgerState,
   POOL_PRICE_SOURCE_OFFSET,
   type PoolState,
+  SHADE_POOL_AMM_CIRCUITS,
+  type ShadePoolConfig,
   ammConfigAddress,
   ammSlotAddress,
+  compDefAddress,
   curvePoolIndex,
   decodeAmmConfig,
   decodeAmmSlot,
+  decodeLedger,
+  decodeMxeX25519,
   decodePool,
   isCurvePool,
+  ledgerAddress,
+  mxeAddress,
 } from "@shade/shared/shadePool";
-import { accountDiscriminator } from "@shade/shared";
+import { WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
 import { MIN_LOCKED_SHARES } from "@shade/shared/amm";
 import { address, getBase58Decoder } from "@solana/kit";
 import { rpc } from "./solana";
@@ -31,7 +39,14 @@ export interface CurvePool {
   reserves: { base: bigint; quote: bigint };
   custody: { base: bigint; quote: bigint };
   slot: bigint;
+  /** The MXE's x25519 key (one per program), null while keygen hasn't finished. */
+  mxeKey: Uint8Array | null;
+  /** Every circuit a curve pool runs is registered on this cluster. */
+  compDefsReady: boolean;
 }
+
+/** The circuits a curve pool needs: shield, unshield and settle are shared with the oracle pool. */
+const CURVE_POOL_CIRCUITS = ["deposit_v2", "withdraw_v2", "settle_epoch_v2", ...SHADE_POOL_AMM_CIRCUITS] as const;
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const tokenAmount = (data: Uint8Array | null) => (data ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
@@ -85,7 +100,11 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
   const configs = await Promise.all(pools.map((p) => ammConfigAddress(cfg.programId, p.address)));
   const slots = await Promise.all(pools.map((p) => ammSlotAddress(cfg.programId, p.state.baseMint, p.state.quoteMint, BigInt(p.state.feeBps))));
   const tokens = pools.flatMap((p) => [p.state.reserveBase, p.state.reserveQuote, p.state.custodyBase, p.state.custodyQuote]);
-  const data = await accounts([...configs, ...slots, ...tokens]);
+  const shared = [await mxeAddress(cfg.programId), ...(await Promise.all(CURVE_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c))))];
+  const data = await accounts([...configs, ...slots, ...tokens, ...shared]);
+  const [mxe, ...defs] = data.slice(data.length - shared.length);
+  const mxeKey = mxe ? decodeMxeX25519(mxe) : null;
+  const compDefsReady = defs.every((d) => d !== null);
   const slot = BigInt(await rpc.getSlot({ commitment: "confirmed" }).send());
   const n = pools.length;
   return pools
@@ -103,6 +122,8 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
         reserves: { base: t(0), quote: t(1) },
         custody: { base: t(2), quote: t(3) },
         slot,
+        mxeKey,
+        compDefsReady,
       };
     })
     .sort((a, b) => (a.state.baseMint + a.state.quoteMint + a.state.feeBps).localeCompare(b.state.baseMint + b.state.quoteMint + b.state.feeBps) || Number(b.index - a.index));
@@ -138,3 +159,22 @@ export async function mintDecimals(mint: string): Promise<number | null> {
 
 export const curvePoolHref = (addr: string) => `/pool/amm/${addr}`;
 export { ammConfigAddress };
+
+/** The config the shared instruction builders take, for this pool's own pair. */
+export const curvePoolConfig = (state: Pick<PoolState, "baseMint" | "quoteMint">): ShadePoolConfig => ({ ...SHADE_POOL!, baseMint: state.baseMint, quoteMint: state.quoteMint });
+
+/** Your ledger on one curve pool (ledgers are per pool), still encrypted. Null before your first shield. */
+export async function readCurveLedger(pool: string, owner: string): Promise<LedgerState | null> {
+  const [data] = await accounts([await ledgerAddress(SHADE_POOL!.programId, pool, owner)]);
+  return data ? decodeLedger(data) : null;
+}
+
+/**
+ * What the wallet holds of each mint, in base units: native SOL for wrapped SOL (shielding wraps it
+ * in the same transaction), otherwise the associated token account, which is what a shield spends.
+ */
+export async function readWalletMints(owner: string, mints: string[]): Promise<bigint[]> {
+  const atas = await Promise.all(mints.map((m) => ataAddress(owner, m)));
+  const [data, lamports] = await Promise.all([accounts(atas), rpc.getBalance(address(owner), { commitment: "confirmed" }).send()]);
+  return mints.map((m, i) => (m === WSOL_MINT ? BigInt(lamports.value) : tokenAmount(data[i] ?? null)));
+}

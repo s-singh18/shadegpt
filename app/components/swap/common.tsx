@@ -69,11 +69,12 @@ export function useUnlock() {
 }
 
 /** Runs wallet actions with the toasts and reloads the rest of the app uses. */
-export function useShadeAction() {
+export function useShadeAction(reloadKeys?: string[]) {
   const { accountId, requireWallet } = useApp();
   const { run, busy } = useAction();
   const [error, setError] = useState<string | null>(null);
-  const reload = accountId ? [pollKeys.shadePool(), pollKeys.ledger(accountId), pollKeys.walletHoldings(accountId)] : [pollKeys.shadePool()];
+  // A curve pool names its own keys; the default is the oracle pool's.
+  const reload = reloadKeys ?? (accountId ? [pollKeys.shadePool(), pollKeys.ledger(accountId), pollKeys.walletHoldings(accountId)] : [pollKeys.shadePool()]);
 
   const finish = (r: Awaited<ReturnType<typeof run>>) => {
     if (r && !r.ok && !r.cancelled) setError(r.error);
