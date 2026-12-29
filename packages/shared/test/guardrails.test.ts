@@ -126,6 +126,16 @@ describe("validateDecision", () => {
     expect(rules(r)).toContain(rule);
   });
 
+  it.each([
+    [50.03, "50.1"],
+    [50.4, "50.4"],
+    [120, "120.0"],
+  ])("says how far over the slippage limit a quote is, rounded up: %s bps", (bps, shown) => {
+    const q = { fromAsset: "USDC" as const, toAsset: "SOL" as const, amountInUsd: 200, amountOutUsd: 200 * (1 - bps / 10_000), expiresAt: now + 1 };
+    const r = validateDecision(swap(200), ctx({ quote: q, levers: levers({ maxSlippageBps: 50 }) }));
+    expect(r.violations.find((v) => v.rule === "slippage")?.message).toBe(`Price impact ${shown} bps is over the 50 bps limit.`);
+  });
+
   it("checks allocation after the trade using the quote output", () => {
     // 1000 USDC → SOL in a 2000 portfolio makes SOL ~50%, over the 40% balanced ceiling.
     const small = { ...balances, USDC: 2000 };
