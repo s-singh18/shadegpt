@@ -280,6 +280,14 @@ export function readAgentBalance(ledger: LedgerState, ledgerSecret: Uint8Array, 
 export const AGENT_COPY_PENDING =
   "Can't read your private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent. Make one on the Swap page; holding until then.";
 
+/**
+ * The owner's private balance holds funds but doesn't name this enclave's key: never named, named
+ * another key, or revoked. A revoke leaves the agent's last sealed copy readable, so without this
+ * check the agent would keep proposing trades the executor can only refuse after the user approves.
+ */
+export const NO_AGENT_ACCESS =
+  "This agent doesn't have access to your private balance. Grant it access in the account drawer; holding until then.";
+
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // ---- market -------------------------------------------------------------------------------------
@@ -316,15 +324,17 @@ export class ShadePoolMarket implements Market {
     const out = zeroAmounts();
     if (!ledger || ledger.exited) return out;
     const secret = this.ledgerKeyFor(accountId);
+    // Nothing shielded yet: an empty balance, whoever is named.
+    if (!ledger.funded) return out;
+    // Funded, but this enclave's key isn't the one named (never named, another key, or revoked).
+    // Checked before decrypting: a revoked agent can still open the copy it was last sealed.
+    const named = !!ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(secret));
+    if (!named) throw new BalanceUnreadableError(NO_AGENT_ACCESS);
     const bal = readAgentBalance(ledger, secret, await this.venue.mxeKey());
-    if (!bal) {
-      // Named, but the agent's copy is still sealed to the owner's key: set_delegate only stores
-      // the key, and the program re-seals the copy at the ledger's next MPC step. Say so rather
-      // than report an empty balance the model would act on.
-      if (ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(secret))) throw new BalanceUnreadableError(AGENT_COPY_PENDING);
-      // Not named: the agent sees nothing to trade until the owner names this enclave's key.
-      return out;
-    }
+    // Named, but the agent's copy is still sealed to the owner's key: set_delegate only stores the
+    // key, and the program re-seals the copy at the ledger's next MPC step. Say so rather than
+    // report an empty balance the model would act on.
+    if (!bal) throw new BalanceUnreadableError(AGENT_COPY_PENDING);
     out[BASE_ASSET] = fromUnits(bal.base.toString(), 9);
     out[QUOTE_ASSET] = fromUnits(bal.quote.toString(), 6);
     return out;
@@ -438,7 +448,7 @@ export class ConfidentialSwapExecutor implements Executor {
     if (ledger.pendingSince !== 0n) return fail("A request on this private balance is still in flight.");
     const key = this.ledgerKeyFor(accountId);
     if (ledger.delegate !== agentKey.publicKey || !sameBytes(ledger.delegateX25519, key.publicKey)) {
-      return fail("Name this agent as your private balance's delegate on the Swap page first.");
+      return fail(NO_AGENT_ACCESS.replace("; holding until then.", "."));
     }
     const buyBase = proposal.fromAsset === QUOTE_ASSET;
     const amountIn = BigInt(checked.amountIn);

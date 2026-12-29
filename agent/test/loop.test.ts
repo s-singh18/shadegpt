@@ -870,6 +870,12 @@ describe("prompt", () => {
     expect(system!.content).toContain("suggestPause");
     expect(system!.content).toMatch(/cannot terminate the strategy, change its limits, or clear its memory/);
   });
+
+  it("tells the model its SWAP is only a request, so its notes never claim a trade executed", () => {
+    const [system] = buildMessages(input());
+    expect(system!.content).toMatch(/A SWAP you return is a request, not a trade/);
+    expect(system!.content).toMatch(/never write in memoryNote that a trade was executed/);
+  });
 });
 
 describe("trade frequency", () => {

@@ -163,6 +163,13 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     Object.assign(l, { delegate, delegateX25519, caps: { canProvide: false, ...caps } });
   }
 
+  /** Like the program's revoke_delegate: clears the key and caps. The agent's last copy stays sealed to it. */
+  revokeDelegate(owner: string): void {
+    const l = this.ledgers.get(owner);
+    if (!l) throw new Error("no ledger");
+    Object.assign(l, { delegate: null, delegateX25519: new Uint8Array(32), caps: { maxInQuote: 0n, maxInBase: 0n, maxTradesPerDay: 0, canProvide: false } });
+  }
+
   /** An MPC step re-seals the agent's copy to the ledger's current agent key. */
   private reseal(l: MockLedger): void {
     l.agentSealedTo = l.delegate ? l.delegateX25519 : l.ownerX25519;

@@ -6,7 +6,7 @@ import { MockPythPoster } from "@shade/shared/pythPost";
 import { encryptLpOrder } from "@shade/shared/shadePool";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PoolPriceSource } from "../src/adapters/priceSource";
-import { ConfidentialSwapExecutor, PoolKeeper, ShadePoolMarket } from "../src/adapters/shadePool";
+import { ConfidentialSwapExecutor, NO_AGENT_ACCESS, PoolKeeper, ShadePoolMarket } from "../src/adapters/shadePool";
 import { MockShadePoolVenue } from "../src/adapters/shadePoolMock";
 import { BalanceUnreadableError } from "../src/adapters/market";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
@@ -53,8 +53,8 @@ beforeEach(() => {
 });
 
 describe("ShadePoolMarket", () => {
-  it("sees nothing until the owner names this enclave's key, then the private balance", async () => {
-    expect((await market().balances(OWNER)).USDC).toBe(0);
+  it("a funded balance not yet shared: says it has no access instead of reporting zero, then the balance", async () => {
+    await expect(market().balances(OWNER)).rejects.toThrow(/doesn't have access.*account drawer/);
     nameAgent();
     expect(await market().balances(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
     expect(market().balanceSource).toBe("ledger-private");
@@ -88,10 +88,20 @@ describe("ShadePoolMarket", () => {
     expect(got.get(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
   });
 
-  it("another key named: sees nothing, without the re-seal message", async () => {
+  it("another key named: no access, without the re-seal message", async () => {
     venue.setDelegate(OWNER, delegate().publicKey, x25519.getPublicKey(x25519.utils.randomSecretKey()), { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
     venue.deposit(OWNER, x25519.getPublicKey(ownerX), {});
-    expect((await market().balances(OWNER)).USDC).toBe(0);
+    await expect(market().balances(OWNER)).rejects.toThrow(NO_AGENT_ACCESS);
+  });
+
+  it("revoked: no access, although the agent's last copy still opens", async () => {
+    nameAgent();
+    expect(await market().balances(OWNER)).toMatchObject({ USDC: 500 });
+    venue.revokeDelegate(OWNER);
+    await expect(market().balances(OWNER)).rejects.toBeInstanceOf(BalanceUnreadableError);
+    await expect(market().balances(OWNER)).rejects.toThrow(NO_AGENT_ACCESS);
+    const got = await market().balancesMany([OWNER]);
+    expect(got.get(OWNER)).toBeInstanceOf(BalanceUnreadableError);
   });
 
   it("sees nothing for an account with no ledger", async () => {
@@ -149,9 +159,9 @@ describe("ConfidentialSwapExecutor", () => {
 
   it("refuses until the owner names the agent, and refuses a different delegate", async () => {
     const { q, proposal } = await buy(100);
-    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/delegate/);
+    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/account drawer/);
     venue.setDelegate(OWNER, delegate().publicKey, x25519.getPublicKey(x25519.utils.randomSecretKey()), { maxInQuote: 10n ** 12n, maxInBase: 10n ** 12n, maxTradesPerDay: 5 });
-    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/delegate/);
+    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/account drawer/);
     expect(venue.swaps).toEqual([]);
   });
 
@@ -250,7 +260,7 @@ describe("ConfidentialSwapExecutor", () => {
     it("doesn't post with EXECUTION_ENABLED=0, or when the chain would refuse the order anyway", async () => {
       const { q, proposal } = await buy(10);
       const { poster, ex } = posting();
-      expect((await ex().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/delegate/); // not named yet
+      expect((await ex().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).note).toMatch(/account drawer/); // not named yet
       nameAgent();
       expect((await ex(false).execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q })).status).toBe("simulated");
       expect(poster.calls).toEqual([]);
