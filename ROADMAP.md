@@ -270,6 +270,37 @@ So far the app has been exercised mostly on mocks. The next milestones are provi
 - ⬜ **Launch LP inside the privacy pool — explored 2026-12-27, nothing decided or built.** Whether launch and memecoin LP should eventually run as a contract-owned position giving users an anonymity set, rather than from a per-user local wallet. Write-up: [docs/lp-privacy-pool.md](docs/lp-privacy-pool.md). Findings: (a) `shade_pool`'s `reserve_value` (`solana/pool/programs/shade_pool/src/lib.rs:1241`) reads two token-account balances, so a contract-held DLMM position must be valued **on-chain, in the same instruction**, or share minting becomes a dilution vector — an off-chain valuation from the keeper is not an option, it would put the keeper back in the trust path; (b) pooling promotes the memecoin oracle gap from a bad-trade risk to a **theft primitive**, because the price becomes an input to a NAV function over other people's money and the attacker's payoff is no longer bounded by their own capital, so a price source good enough to gate a trade is not automatically good enough to price NAV; (c) `split_value` pays only what the reserve accounts hold, so deployed liquidity would strand the Arcium cluster-stall escape hatch — needs a **permissionless `force_close_position`** in exit mode, following the pattern `refresh_price` already uses; (d) pools are per-pair (`seeds = [POOL_SEED, base, quote]`), so this is a single-asset fund deploying into external pools, a different program from `shade_pool`, and a pooled actively-managed vehicle is a harder counsel question than passive SOL/USDC providing, not an easier one; (e) pooling raises user privacy but **lowers strategy privacy** — the pool's own transactions publish which launch pool and when, from one known address, which is the asset in this strategy and invites a pool engineered to attract it; (f) the strongest argument *for* pooling is economic, not private: it amortises the rent floor above that makes small individual positions pointless. Suggested staging: stage 0 local wallet (no contract), stage 1 pool with oracle-backed bases only, stage 2 memecoins — so the un-oracled valuation problem is solved where a mistake is cheapest. **Caveat: there is still no evidence the strategy makes money** (family 6 was a clean null, 1 of 168 variants against ~4 expected from chance; the forward screener has hours of data)
 - ⬜ **Backtest follow-ups:** the pool's liquidity history instead of one snapshot, 1-minute bars, a rising and a flat market, hedge costs and funding, and yield-bearing tokens an agent can hold through a plain Jupiter swap (JLP, staked SOL), which need no new program code
 
+**Public DEX: permissionless pool creation** (planned 2026-12-28; build after perps. Design and Phase 0 findings: [docs/dex-pool-creation.md](docs/dex-pool-creation.md))
+- ✅ **Decided 2026-12-28 (Sohil):**
+  - anyone creates an AMM (Meteora **DAMM v2**) or CLMM (Meteora **DLMM**) pool on Meteora's canonical programs, not forks;
+  - the minimum base + quote deposit is enforced on chain by our own factory;
+  - the UI lists a pool only if its tokens pass the screen.
+- ✅ **Phase 0, read-only checks (2026-12-28):**
+  - both programs are live on devnet and mainnet, and 672 public DAMM v2 static configs exist, so v1 needs nothing from Meteora;
+  - DAMM v2 sends the position NFT to `creator` and takes tokens from `payer`;
+  - `lock_position` and `permanent_lock_position` are signed by the owner;
+  - customizable pools are one per pair across all of Meteora, so the factory doesn't use them;
+  - DAMM v2 has no partner fee;
+  - DLMM locking is still open;
+  - a pool costs about 0.01 SOL (DAMM v2) or 0.06–0.11 SOL (DLMM).
+- ⬜ **Phase 1:** settle DLMM position locking with a devnet simulation (fallback: a factory PDA owns the position with only a time-gated release). Then the `shade_dex_factory` Anchor program (`solana/dex/`):
+  - `FactoryConfig`: quote allow-list with per-mint minimums, fee tiers, minimum lock;
+  - `create_amm_pool` and `create_clmm_pool`: below the minimum is rejected, never clamped; base-mint checks (freeze authority none, Token-2022 extension allow-list); a CPI into Meteora with the factory PDA as payer; the initial position locked in the same transaction; a `PoolRecord`;
+  - DLMM's creator on/off control forced off;
+  - LiteSVM tests against the cloned programs.
+- ⬜ **Phase 1, shared:** `packages/shared/src/tokenScreen.ts`, where UNKNOWN fails. The same predicate serves the planned LP guardrail allow-list above and DEX listing.
+- ⬜ **Phase 2:** the `/pool/create` wizard (AMM or CLMM, fee tier, price or range, amounts, lock, screen preview), a Public pools tab beside Private pools, a public pool page reusing `PoolDetail`/`LiquidityPanel`/`PositionPanel`, an indexer for `PoolRecord`s, a mock adapter, and a `PreviewNote` while on devnet.
+- ⬜ **Phase 3:** `agent/src/adapters/dammV2.ts` LP venue. A devnet smoke test of one pool of each type, with the cost stated first.
+- ⬜ **Phase 4 (future, gated on counsel):** a private pool plus token launch.
+  - A private CPMM on Arcium with epoch-batched sealed orders: the curve moves by net flow only, since launch tokens have no oracle.
+  - A Ventari-style launch curve with sealed buys, graduating into the private CPMM or into DAMM v2 through the factory.
+  - The `docs/lp-privacy-pool.md` constraints apply.
+- ⬜ **Open:**
+  - the mainnet minimum quote and the minimum lock (or permanent);
+  - revenue (a creation fee, or a Meteora dynamic config keyed to our PDA);
+  - whether a revoked mint authority is required;
+  - a counsel check on a permissionless DEX plus launchpad.
+
 **System liquidity, arbitrage and flash loans** (planned 2026-12-26)
 - ⬜ **Reserve rebalancer:** after an epoch, trade the reserve's net imbalance on Jupiter or Orca, so a thin `shade_pool` reserve can keep quoting both sides, the way prop AMMs turn a small inventory over many times. Treasury funds only. Open design: the protocol LP's own shares, or a keeper path exempt from the fee
 - ⬜ **Custody line for any system account:** it never holds users' funds (the 2026-12-06 rule against pooled or platform-controlled balances). Users' LP positions stay in each user's vault. Exchange accounts, if any, hold treasury money only
