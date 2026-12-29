@@ -639,7 +639,13 @@ export function ErrorNote({ error }: { error: string | null }) {
 }
 
 export const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n < 10 ? 2 : 0 });
-export const fmtUnits = (n: number) => (n === 0 ? "0" : n < 0.001 ? n.toExponential(2) : n.toLocaleString("en-US", { maximumFractionDigits: n < 1 ? 6 : 4 }));
+/** Token amounts and prices: tiny ones as plain decimals to 3 significant digits ("0.000000017"), never "1.70e-8". */
+export const fmtUnits = (n: number) => {
+  if (n === 0) return "0";
+  const a = Math.abs(n);
+  if (a < 0.001) return n.toLocaleString("en-US", { maximumSignificantDigits: 3 });
+  return n.toLocaleString("en-US", { maximumFractionDigits: a < 1 ? 6 : 4 });
+};
 export const ago = (ms: number) => {
   const s = Math.round((Date.now() - ms) / 1000);
   if (s < 60) return `${s}s ago`;
