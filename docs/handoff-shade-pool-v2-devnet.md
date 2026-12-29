@@ -52,19 +52,21 @@ What v2 is: [solana/pool/README.md](../solana/pool/README.md) § Reserve shares,
 
 **After the upgrade, v1 instructions stop existing.** The v1 pool and ledgers stay on chain, but nothing can move tokens out of the v1 vaults, since only the v1 pool PDA (seed `"pool"`) can sign for them. That's why step 1 comes first.
 
-## Where things stand now (read from devnet 2026-12-28)
+## Where things stand now (read from devnet 2026-12-29 21:40 UTC)
 
 | | |
 |---|---|
-| Program | `FgRb…XhLo`, **v2**, last deployed in slot 537065218 (2026-12-25 20:26 UTC). Program data is 882,912 bytes, 2.2739 SOL of rent (up about 0.197 from v1) |
-| Circuits | the `shade-pool-circuits-v2` prerelease, published 2026-12-25 20:32 UTC: 5 `_v2.arcis` and `SHA256SUMS` |
-| App pool | `pool_v2` `7FowPhKmn7G53gtTqVhWbss13brBySTsnSStM9Fg3fa6` (wSOL / Circle devnet USDC), LP `2H89…aB4`, fee 20 bps, price age 15 s. Epoch 6, nothing pending |
-| Reserve | 0.6065 SOL and 23.95 USDC. Shares: 60.42 in total, 60.12 the protocol LP's, so about 0.30 from private provides |
-| Custody | 0.1345 SOL and 16.05 USDC (users' private balances) |
-| Share value | 1.00006 → 0.99999 → 0.99416 → 0.99467. It fell with SOL (about $60 → $59.6), since the reserve holds SOL |
-| Sohil's ledger | `4r72QjzLdG2QSJW8ASx7t5ocw9fSzFjiCvJkZ9KHP9rS`, delegate `7UkzM2tYg2h4B8UhNpdWsDjhshoptSzVcxZdwE8vdgbL`: 50 USDC and 0.25 SOL a trade, 10 a day, `can_provide` off. 1 agent trade so far |
-| Agent keys | delegate `7Ukz…dgbL` holds 0.0499 SOL for fees. Keeper `6ud8yYKuoeKZLefsaB3bTZ1d4W4HT2ucgKN3rbno67Mk` holds **0.0100 SOL**; top it up before long autopilot runs |
-| App Pyth poster | `pqWFQWDvTYUJcvgUoRn4SG9YU3Ai17uwJGDJLjYVzij` (`PYTH_POSTER_SECRET` in `app/.env.local`), about 0.0498 SOL |
+| Program | `FgRb…XhLo`, v2 with the curve pools: upgraded in place in slot 538523805 (2026-12-29 21:31 UTC). Program data is 1,102,504 bytes, 2.8394 SOL of rent (0.571 more than the 882,912-byte v2 of 12-25). The oracle pool's layout is unchanged and it still loads; the curve pools are recorded in `ROADMAP.md` and `solana/pool/README.md` |
+| Circuits | the `shade-pool-circuits-v2` prerelease, published 2026-12-25 20:32 UTC: 5 `_v2.arcis` and `SHA256SUMS`. The curve pools add `swap_amm_v4` and `provide_amm_v4` from the `shade-pool-circuits-v4` prerelease |
+| App pool | `pool_v2` `7FowPhKmn7G53gtTqVhWbss13brBySTsnSStM9Fg3fa6` (wSOL / Circle devnet USDC), LP `2H89…aB4`, fee 20 bps, price age 15 s. Epoch 14, nothing pending; last price $58.86 |
+| Reserve | 0.6565 SOL and 21.00 USDC. Shares unchanged: 60.42 in total, 60.12 the protocol LP's, so about 0.30 from private provides |
+| Custody | 0.6085 SOL and 17.82 USDC (users' private balances, all ledgers together) |
+| Share value | NAV ring (7 points, 12-26 to 12-29): 1.00006 → 0.99999 → 0.99416 → 0.99467 → 0.99399 → 0.98756 → 0.98637; now 0.98713. It fell with SOL (about $60 → $58.9), since the reserve holds SOL |
+| Sohil's ledger | `4r72QjzLdG2QSJW8ASx7t5ocw9fSzFjiCvJkZ9KHP9rS`, delegate `7UkzM2tYg2h4B8UhNpdWsDjhshoptSzVcxZdwE8vdgbL`: 50 USDC and 0.25 SOL a trade, 10 a day, `can_provide` off. 1 agent trade so far (12-28), `swap_epoch` 6 |
+| Dev wallet's ledger | `7BXhr8tNaf8ADn3Uwg4d6gKQxbQeKjCCsTaKMMUW8dWJ`, owner `APoWfTKQCrvou1dnjSTXt1Fo9wkemiEvLaQXBx6B6Abz` (key only in the test browser profile's localStorage), delegate `FFAQWFcW6EXULd1tcfQorMyG3drmF7zS1gNyyKbpnJBD`: same caps, `can_provide` off. 3 trades on 12-29, `swap_epoch` 14. The wallet holds 4.9068 SOL |
+| Agent keys | delegate `7Ukz…dgbL` holds 0.0499 SOL for fees; the dev wallet's delegate `FFAQ…JnBD` holds 0.0300. Keeper `6ud8yYKuoeKZLefsaB3bTZ1d4W4HT2ucgKN3rbno67Mk` holds **0.0200 SOL**: topped up on 2026-12-29 from 0.005934617 with 0.014065383 SOL from the deploy wallet `4SQP…DvPQ` (`2RFKJDutrt9ZWZygKUYpRgvB5Bbz8MuGLFKZ5aDbctbNUTKYn1p2GAdoCEBnuGZMgkAAaf8xH8bfsJXG4nTPVAqe`), which kept 0.178287 SOL. Each settle holds about 0.0019 SOL as a deposit until it finishes; top it up again before long autopilot runs |
+| App Pyth poster | `pqWFQWDvTYUJcvgUoRn4SG9YU3Ai17uwJGDJLjYVzij` (`PYTH_POSTER_SECRET` in `app/.env.local`), about 0.0497 SOL |
+| Deploy wallet | `4SQPGm4Kk5etc1a953LWTAEjzERKEzscnfGJHcNKDvPQ` (the CLI default key) holds 0.1783 SOL, the upgrade authority. It kept 0.299995 after the 12-29 sweep; Sohil then topped it up for the curve-pools work (the upgrade's 0.571 SOL more rent and the test pool), and the keeper top-up came from it too |
 | Failed transactions | only Arcium's duplicate callbacks (`AlreadyCallbackedComputation`, 6204), sent and paid for by the nodes after the first callback lands. That's normal |
 
 ### What ran on devnet
