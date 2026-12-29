@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--isolated",
+        "--blocked-origins",
+        "http://127.0.0.1:3001;http://localhost:3001;http://127.0.0.1:8081;http://localhost:8081"
+      ],
+      "env": {
+        "PLAYWRIGHT_MCP_HEADLESS": "${PW_HEADLESS:-true}"
+      }
+    }
+  }
+}
