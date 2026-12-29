@@ -933,4 +933,221 @@ mod circuits {
             book.reveal(),
         )
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // v4: constant-product (x·y=k) curve pools. The spec is packages/shared/src/amm.ts, with the same
+    // rounding, and its golden tests pin the numbers these must return. A curve pool uses the v2
+    // ledger, Flow, deposit, withdraw and settle unchanged; only swaps and liquidity moves differ.
+    //
+    // Fills are priced against the reserves as they stood at the epoch's start (public), with the
+    // epoch's earlier inflow on the same side (Flow.quote_in / base_in, hidden) as the curve's
+    // progress. Every division is by a public number: the hidden direction only selects between two
+    // results that were each computed with public divisors.
+    // ---------------------------------------------------------------------------------------------
+
+    pub struct AmmOrder {
+        /// true: spend quote for base. false: spend base for quote.
+        pub buy_base: bool,
+        /// In the spent asset's base units, before the fee. Zero is a valid no-op order.
+        pub amount: u64,
+        /// Refused unless at least this much is received (slippage protection).
+        pub min_out: u64,
+    }
+
+    pub struct AmmLpOrder {
+        /// true: custody → reserve (mint shares). false: shares → custody (both assets).
+        pub add: bool,
+        /// Add: the most quote and base offered; only what the mint needs is taken.
+        pub quote: u64,
+        pub base: u64,
+        /// Remove: shares to burn.
+        pub shares: u64,
+    }
+
+    /// amm.ts `quoteSwap`'s curve term for one direction: what `a` (after the fee) receives when the
+    /// epoch already paid `prev` into a reserve of `r_in`, from a reserve of `r_out`. Rounded down
+    /// (the subtracted term rounds up). The cap check is separate.
+    fn amm_out(a: u128, prev: u128, r_in: u128, r_out: u128) -> u128 {
+        let first = r_out * a / r_in;
+        let t = ceil_div(a * (2 * prev + a), r_in);
+        let second = ceil_div(r_out * t, r_in);
+        sub_floor(first, second)
+    }
+
+    /// Swap custody against a curve pool. As swap_v2: nothing per swap is revealed except the new
+    /// commitment, and a refusal changes nothing and shows only in the openings.
+    ///
+    /// `price_quote`/`price_base`: the reserves the price is read from (equal to the real ones for a
+    /// full-range pool; virtual ones for a ranged pool later). `reserve_quote`/`reserve_base`: the real
+    /// reserves, for solvency. All four are > 0 (the program checks).
+    ///
+    /// Refused when the balance can't cover the order, it's over the delegate's caps, the epoch's
+    /// inflow on this side would pass `max_flow_bps` of the reserve, the fill rounds to zero, it's
+    /// under `min_out`, a total would pass u64::MAX, or the reserve couldn't pay. Never reduced.
+    #[instruction]
+    pub fn swap_amm_v4(
+        stored: Enc<Mxe, Balances>,
+        order: Enc<Shared, AmmOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        price_quote: u64,
+        price_base: u64,
+        reserve_quote: u64,
+        reserve_base: u64,
+        fee_bps: u64,
+        max_flow_bps: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+    ) -> (Enc<Mxe, Balances>, Enc<Shared, Opening>, Enc<Shared, Opening>, Enc<Mxe, Flow>, [u8; 32]) {
+        let mut b = stored.to_arcis();
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        // u128 throughout, narrowed only once known to fit (see swap_v2 on Arcis integer semantics).
+        let max = u64::MAX as u128;
+        let bps = 10_000u128;
+        let amount = o.amount as u128;
+        let pq = price_quote as u128;
+        let pb = price_base as u128;
+        let a = amount * (bps - fee_bps as u128) / bps;
+
+        // Both directions, each with public divisors; the hidden side only selects.
+        let out_buy = amm_out(a, f.quote_in as u128, pq, pb);
+        let out_sell = amm_out(a, f.base_in as u128, pb, pq);
+        let out = if o.buy_base { out_buy } else { out_sell };
+        let under_cap_buy = ((f.quote_in as u128) + amount) * bps <= pq * (max_flow_bps as u128);
+        let under_cap_sell = ((f.base_in as u128) + amount) * bps <= pb * (max_flow_bps as u128);
+        let under_cap = if o.buy_base { under_cap_buy } else { under_cap_sell };
+
+        let covered = if o.buy_base { o.amount <= b.quote } else { o.amount <= b.base };
+        let capped = if o.buy_base { o.amount <= max_in_quote } else { o.amount <= max_in_base };
+        let filled = o.amount == 0 || out > 0;
+        let enough = o.amount == 0 || out >= (o.min_out as u128);
+
+        let credited = if o.buy_base { (b.base as u128) + out } else { (b.quote as u128) + out };
+        let quote_in = if o.buy_base { (f.quote_in as u128) + amount } else { f.quote_in as u128 };
+        let base_in = if o.buy_base { f.base_in as u128 } else { (f.base_in as u128) + amount };
+        let base_paid = if o.buy_base { (f.base_out as u128) + out } else { f.base_out as u128 };
+        let quote_paid = if o.buy_base { f.quote_out as u128 } else { (f.quote_out as u128) + out };
+        let fits = credited <= max && quote_in <= max && base_in <= max && base_paid <= max && quote_paid <= max;
+        let solvent = base_paid <= (reserve_base as u128) + base_in && quote_paid <= (reserve_quote as u128) + quote_in;
+
+        let ok = covered && capped && under_cap && filled && enough && fits && solvent;
+        if ok {
+            if o.buy_base {
+                b.quote = b.quote - o.amount;
+                b.base = credited as u64;
+            } else {
+                b.base = b.base - o.amount;
+                b.quote = credited as u64;
+            }
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+        }
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit(&b, salt);
+        let op = opening(&b, salt, ok);
+        let ap = opening(&b, salt, ok);
+        (
+            stored.owner.from_arcis(b),
+            Shared::new(owner_key).from_arcis(op),
+            Shared::new(agent_key).from_arcis(ap),
+            flow_in.owner.from_arcis(f),
+            c.reveal(),
+        )
+    }
+
+    /// Two-sided liquidity for a curve pool (amm.ts `lpAdd` / `lpRemove`). Add mints at the pool
+    /// ratio and takes only what the mint needs (rounded up); remove pays both assets pro rata
+    /// (rounded down). `reserve_*` and `total_shares` are public and > 0 (the program checks), as of
+    /// the epoch's start. Refusals mirror provide_v2. An all-zero order is a valid no-op.
+    #[instruction]
+    pub fn provide_amm_v4(
+        stored: Enc<Mxe, Balances>,
+        order: Enc<Shared, AmmLpOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        reserve_quote: u64,
+        reserve_base: u64,
+        total_shares: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+    ) -> (Enc<Mxe, Balances>, Enc<Shared, Opening>, Enc<Shared, Opening>, Enc<Mxe, Flow>, [u8; 32]) {
+        let mut b = stored.to_arcis();
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        let max = u64::MAX as u128;
+        let rq = reserve_quote as u128;
+        let rb = reserve_base as u128;
+        let ts = total_shares as u128;
+        let offer_q = o.quote as u128;
+        let offer_b = o.base as u128;
+        let burn = o.shares as u128;
+
+        // Add.
+        let by_quote = offer_q * ts / rq;
+        let by_base = offer_b * ts / rb;
+        let minted = if by_quote < by_base { by_quote } else { by_base };
+        let used_q = ceil_div(minted * rq, ts);
+        let used_b = ceil_div(minted * rb, ts);
+        // Remove.
+        let out_q = burn * rq / ts;
+        let out_b = burn * rb / ts;
+
+        let noop = if o.add { o.quote == 0 && o.base == 0 } else { o.shares == 0 };
+        let covered = if o.add { o.quote <= b.quote && o.base <= b.base } else { o.shares <= b.shares };
+        // The delegate's caps bound what moves: taken in when adding, paid out when removing.
+        let moved_q = if o.add { used_q } else { out_q };
+        let moved_b = if o.add { used_b } else { out_b };
+        let capped = moved_q <= max_in_quote as u128 && moved_b <= max_in_base as u128;
+        let filled = noop || (if o.add { minted > 0 } else { out_q > 0 || out_b > 0 });
+
+        let new_shares = if o.add { (b.shares as u128) + minted } else { (b.shares as u128) - burn };
+        let quote_after = if o.add { (b.quote as u128) - used_q } else { (b.quote as u128) + out_q };
+        let base_after = if o.add { (b.base as u128) - used_b } else { (b.base as u128) + out_b };
+        let quote_in = if o.add { (f.quote_in as u128) + used_q } else { f.quote_in as u128 };
+        let base_in = if o.add { (f.base_in as u128) + used_b } else { f.base_in as u128 };
+        let quote_paid = if o.add { f.quote_out as u128 } else { (f.quote_out as u128) + out_q };
+        let base_paid = if o.add { f.base_out as u128 } else { (f.base_out as u128) + out_b };
+        let minted_total = if o.add { (f.shares_minted as u128) + minted } else { f.shares_minted as u128 };
+        let burned_total = if o.add { f.shares_burned as u128 } else { (f.shares_burned as u128) + burn };
+
+        let fits = new_shares <= max
+            && quote_after <= max
+            && base_after <= max
+            && quote_in <= max
+            && base_in <= max
+            && quote_paid <= max
+            && base_paid <= max
+            && minted_total <= max
+            && burned_total <= max;
+        let solvent = base_paid <= rb + base_in && quote_paid <= rq + quote_in;
+
+        let ok = covered && capped && filled && fits && solvent;
+        if ok {
+            b.quote = quote_after as u64;
+            b.base = base_after as u64;
+            b.shares = new_shares as u64;
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+            f.shares_minted = minted_total as u64;
+            f.shares_burned = burned_total as u64;
+        }
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit(&b, salt);
+        let op = opening(&b, salt, ok);
+        let ap = opening(&b, salt, ok);
+        (
+            stored.owner.from_arcis(b),
+            Shared::new(owner_key).from_arcis(op),
+            Shared::new(agent_key).from_arcis(ap),
+            flow_in.owner.from_arcis(f),
+            c.reveal(),
+        )
+    }
 }

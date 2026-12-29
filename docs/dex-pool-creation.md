@@ -1,6 +1,19 @@
 # Public DEX: permissionless pool creation
 
-_Written 2026-12-28. **Status: planned, build after the perps work.** Phase 0 (read-only checks) is done and recorded below. No code yet._
+_Written 2026-12-28. **Status: superseded 2026-12-29.** Sohil chose to extend our own `shade_pool` with AMM (curve) pools instead of a factory over Meteora, and to build them before perps v3. Nothing below was built. The Phase 0 findings stay as background on Meteora._
+
+## What replaced it (2026-12-29)
+
+Curve pools inside `shade_pool` (`solana/pool`), private like the oracle pool:
+
+- **Creation:** `init_amm_pool`. Anyone deposits both tokens; their ratio sets the price. The fee is one of 5, 30 or 100 bps. 1,000 shares are locked forever, and the creator's shares can't leave before a lock the creator picks, in exit mode as well (so forcing exit mode only delays the creator).
+- **One live pool per pair and fee.** The pool address carries an index, and an `AmmSlot` account points at the live one. A new pool may take over only when the live one is in exit mode or emptied down to its locked shares, so a dead pool never blocks a fee tier.
+- **Swaps:** `swap_amm` queues `swap_amm_v4`, a sealed order (direction, amount, minimum fill). The circuit prices it along x·y=k against the reserves at the epoch's start, plus what this epoch already paid in on that side. It uses a second-order expansion that always pays at most the exact curve and only divides by public numbers. It refuses an order past the per-epoch flow cap (default 10% of the reserve) or below its minimum, and never fills it worse.
+- **Liquidity:** `provide_amm` / `provide_amm_v4`, two-sided at the reserve ratio; removal pays both tokens pro rata.
+- **Settle** moves only the epoch's net, as on the oracle pool, then sets the pool's price to the reserves' spot price. That price drives share values and exit mode.
+- The `Pool` layout is unchanged. Curve-only state lives in `AmmConfig` and `AmmSlot`, so the deployed devnet pool keeps working.
+
+The spec the circuits mirror is `packages/shared/src/amm.ts`. Status and next steps are in `ROADMAP.md` ("Private AMM pools in shade_pool").
 
 Audience: Sohil, and any session that builds this.
 

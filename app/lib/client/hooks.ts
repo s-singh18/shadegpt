@@ -3,6 +3,7 @@
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
 import { SHADE_POOL, ledgerKeyFor, readLedger, readPool, subscribeLedgerKey } from "./shadePool";
+import { readCurvePool, readCurvePools } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
@@ -43,6 +44,8 @@ export const pollKeys = {
   shadePool: () => "shade-pool",
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
   aiCredits: (accountId: string) => `ai-credits:${accountId}`,
+  curvePools: () => "curve-pools",
+  curvePool: (addr: string) => `curve-pool:${addr}`,
 };
 
 /** The shade_pool pool, its public reserves and the MXE key. Null key where shade_pool isn't deployed. */
@@ -58,7 +61,7 @@ export function useLedger() {
   return usePolling(on ? pollKeys.ledger(accountId!) : null, on ? load : null, 6_000);
 }
 
-/** This tab's ledger key for the signed-in account, once unlocked. Memory only. */
+/** This tab's ledger key for the signed-in account, once unlocked or restored. */
 export function useLedgerKey(): Uint8Array | null {
   const { accountId } = useApp();
   const get = useCallback(() => ledgerKeyFor(accountId), [accountId]);
@@ -183,4 +186,15 @@ export function useApprovals() {
     });
   }, [receiptKey]);
   return usePolling(accountId && receiptKey ? pollKeys.approvals(accountId) : null, accountId && receiptKey ? load : null, 5_000);
+}
+
+/** Every curve pool on shade_pool (found on chain). Empty where shade_pool isn't deployed. */
+export function useCurvePools() {
+  return usePolling(SHADE_POOL ? pollKeys.curvePools() : null, SHADE_POOL ? readCurvePools : null, 15_000);
+}
+
+/** One curve pool, by address. */
+export function useCurvePool(addr: string) {
+  const load = useCallback(() => readCurvePool(addr), [addr]);
+  return usePolling(SHADE_POOL ? pollKeys.curvePool(addr) : null, SHADE_POOL ? load : null, 6_000);
 }

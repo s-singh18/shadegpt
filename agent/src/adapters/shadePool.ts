@@ -28,13 +28,14 @@
 // What the pool does NOT protect against: it has no on-chain minimum out. The executor checks the
 // fill against the approved quote just before sending, but the price can still move in the
 // seconds before the transaction lands. Keep the pool's max_price_age_secs short (5–15 s).
-import { type Amounts, type Asset, type TradeProposal, fromUnits, priceImpactBps, sha256Hex, toBaseUnits, zeroAmounts } from "@shade/shared";
+import { type Amounts, type Asset, POOL_PRICE_SOURCE, type TradeProposal, accountDiscriminator, fromUnits, priceImpactBps, sha256Hex, toBaseUnits, zeroAmounts } from "@shade/shared";
 import {
   type EncryptedLpOrder,
   type EncryptedOrder,
   type LedgerState,
   type PoolState,
   type ShadePoolConfig,
+  POOL_PRICE_SOURCE_OFFSET,
   claimComputationRentIx,
   computationAddress,
   decodeLedger,
@@ -43,6 +44,7 @@ import {
   decryptOpening,
   encryptOrder,
   fillPrice,
+  isCurvePool,
   ledgerAddress,
   ledgerCipher,
   mxeAddress,
@@ -65,6 +67,7 @@ import {
   createKeyPairSignerFromPrivateKeyBytes,
   createSolanaRpc,
   createTransactionMessage,
+  getBase58Decoder,
   getBase64EncodedWireTransaction,
   getSignatureFromTransaction,
   pipe,
@@ -111,8 +114,10 @@ export interface ShadePoolVenue {
    * guardrails first (ROADMAP: agent automated LP).
    */
   queueProvide(p: { signerSecret: Uint8Array; owner: string; order: EncryptedLpOrder; priceAccount: string | null }): Promise<{ signature: string; offset: bigint }>;
-  /** Queue settle_epoch (or, if swaps are in flight, close the epoch: no computation then). */
-  settle(signerSecret: Uint8Array): Promise<{ signature: string; offset: bigint | null }>;
+  /** Queue settle_epoch (or, if swaps are in flight, close the epoch: no computation then). `pool` defaults to the configured pool. */
+  settle(signerSecret: Uint8Array, pool?: string): Promise<{ signature: string; offset: bigint | null }>;
+  /** Curve pools the program owns (anyone creates them), for the keeper to settle. Optional. */
+  curvePools?(): Promise<PoolView[]>;
   /** Claim a finished computation's rent back to its payer. False if it isn't finished yet. */
   claimRent(signerSecret: Uint8Array, offset: bigint): Promise<boolean>;
 }
@@ -229,14 +234,42 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     return { signature: await this.send(p.signerSecret, ixs), offset };
   }
 
-  async settle(signerSecret: Uint8Array) {
+  async settle(signerSecret: Uint8Array, at?: string) {
     const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
-    const pool = await this.address();
+    const pool = at ?? (await this.address());
     const offset = randomComputationOffset();
     const signature = await this.send(signerSecret, [await settleEpochIx({ cfg: this.cfg, payer: signer.address, pool, offset })]);
     // A settle that only closed the epoch queued nothing, so there's no computation to claim.
     const queued = (await this.account(await computationAddress(this.cfg.clusterOffset, offset))) !== null;
     return { signature, offset: queued ? offset : null };
+  }
+
+  async curvePools(): Promise<PoolView[]> {
+    const disc = getBase58Decoder().decode(accountDiscriminator("Pool"));
+    const curve = getBase58Decoder().decode(Uint8Array.of(POOL_PRICE_SOURCE.curve));
+    const found = await this.rpc
+      .getProgramAccounts(address(this.cfg.programId), {
+        encoding: "base64",
+        commitment: "confirmed",
+        filters: [
+          { memcmp: { offset: 0n, bytes: disc as never, encoding: "base58" } },
+          { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: curve as never, encoding: "base58" } },
+        ],
+      })
+      .send();
+    const pools = found.map((a) => ({ address: String(a.pubkey), state: decodePool(Buffer.from(a.account.data[0], "base64")) })).filter((p) => isCurvePool(p.state));
+    const out: PoolView[] = [];
+    for (const group of chunks(pools, MAX_ACCOUNTS_PER_RPC / 2)) {
+      const { value } = await this.rpc
+        .getMultipleAccounts(
+          group.flatMap((p) => [address(p.state.reserveBase), address(p.state.reserveQuote)]),
+          { encoding: "base64", commitment: "confirmed" },
+        )
+        .send();
+      const amount = (v: (typeof value)[number]) => (v ? Buffer.from(v.data[0], "base64").readBigUInt64LE(64) : 0n);
+      group.forEach((p, i) => out.push({ ...p, reserves: { base: amount(value[2 * i]!), quote: amount(value[2 * i + 1]!) } }));
+    }
+    return out;
   }
 
   async claimRent(signerSecret: Uint8Array, offset: bigint): Promise<boolean> {
@@ -407,7 +440,7 @@ export class ShadePoolMarket implements Market {
 
 // ---- executor -----------------------------------------------------------------------------------
 
-const fail = (note: string, intentHash: string | null = null): ExecutionResult => ({ status: "failed", intentHash, settled: false, note });
+const fail = (note: string, intentHash: string | null = null, reason?: string): ExecutionResult => ({ status: "failed", intentHash, settled: false, note, ...(reason ? { reason } : {}) });
 
 export class ConfidentialSwapExecutor implements Executor {
   constructor(
@@ -445,23 +478,23 @@ export class ConfidentialSwapExecutor implements Executor {
 
     // The chain's own refusals, checked first so a doomed order costs nothing.
     const ledger = await this.venue.ledger(accountId);
-    if (!ledger || !ledger.funded) return fail("No private balance yet: shield SOL or USDC on the Swap page first.");
+    if (!ledger || !ledger.funded) return fail("No private balance yet: shield SOL or USDC on the Swap page first.", null, "no_private_balance");
     if (ledger.exited) return fail("This private balance has exited the pool.");
     if (ledger.pendingSince !== 0n) return fail("A request on this private balance is still in flight.");
     const key = this.ledgerKeyFor(accountId);
     if (ledger.delegate !== agentKey.publicKey || !sameBytes(ledger.delegateX25519, key.publicKey)) {
-      return fail(NO_AGENT_ACCESS.replace("; holding until then.", "."));
+      return fail(NO_AGENT_ACCESS.replace("; holding until then.", "."), null, "no_agent_access");
     }
     const buyBase = proposal.fromAsset === QUOTE_ASSET;
     const amountIn = BigInt(checked.amountIn);
     const cap = buyBase ? ledger.maxInQuote : ledger.maxInBase;
-    if (amountIn > cap) return fail("Over the per-trade cap you set on your private balance.");
+    if (amountIn > cap) return fail("Over the per-trade cap you set on your private balance.", null, "onchain_cap");
     const day = BigInt(Math.floor((this.opts.now ?? Date.now)() / 1000 / SECONDS_PER_DAY));
-    if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.");
+    if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.", null, "onchain_daily_limit");
     const mxe = await this.venue.mxeKey();
     const bal = readAgentBalance(ledger, key.secretKey, mxe);
     if (!bal) return fail("Can't read the private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent.");
-    if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.");
+    if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.", null, "private_balance_short");
 
     // Post a fresh price first (live only), so the re-price below reads it and refresh_price can
     // copy it. Nothing is retried here: a failed post fails this order, never a later one.
@@ -511,36 +544,73 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 export type KeeperOutcome = "settled" | "first-epoch" | "closed" | "not-due" | "in-flight" | "no-pool" | "exit-mode" | "failed";
 
+export interface PoolKeeperOptions {
+  /**
+   * The most curve pools settled per tick (anyone can create one, and each settle costs the keeper
+   * an Arcium fee). 0 settles none. A curve pool's first epoch is left to its creator's app.
+   */
+  maxCurvePools?: number;
+}
+
 export class PoolKeeper {
   /** Settles whose computation rent hasn't been claimed back yet. */
   private readonly unclaimed: bigint[] = [];
+  /** The last tick's outcome per curve pool address. */
+  readonly curveOutcomes = new Map<string, KeeperOutcome>();
 
   constructor(
     private readonly venue: ShadePoolVenue,
     private readonly keeperSecret: Uint8Array,
+    private readonly opts: PoolKeeperOptions = {},
   ) {}
 
+  /** Settles the configured pool, then any curve pools that are due. Returns the configured pool's outcome. */
   async tick(): Promise<KeeperOutcome> {
+    let outcome: KeeperOutcome;
     try {
       const view = await this.venue.pool();
-      if (!view) return "no-pool";
-      const s = view.state;
-      if (s.exitMode) return "exit-mode";
-      if (s.settleSince !== 0n) return "in-flight";
-      await this.claimPending();
-      if (!s.flowSeeded) return this.settle("first-epoch");
-      const due = s.ordersInEpoch >= Math.max(s.minOrders, 1) && (await this.venue.slot()) >= s.epochStartSlot + s.epochSlots;
-      if (!due) return "not-due";
-      // With swaps in flight a settle only closes the epoch; once closed, wait for them to land.
-      if (s.swapsPending > 0 && s.closing) return "in-flight";
-      return this.settle(s.swapsPending > 0 ? "closed" : "settled");
+      outcome = view ? await this.decide(view, true) : "no-pool";
     } catch {
-      return "failed";
+      outcome = "failed";
+    }
+    await this.tickCurvePools();
+    return outcome;
+  }
+
+  private async tickCurvePools(): Promise<void> {
+    const max = this.opts.maxCurvePools ?? 0;
+    if (max <= 0 || !this.venue.curvePools) return;
+    let pools: PoolView[];
+    try {
+      pools = await this.venue.curvePools();
+    } catch {
+      return;
+    }
+    let settled = 0;
+    for (const view of pools) {
+      if (settled >= max) break;
+      const outcome = await this.decide(view, false).catch((): KeeperOutcome => "failed");
+      this.curveOutcomes.set(view.address, outcome);
+      if (outcome === "settled" || outcome === "closed") settled++;
     }
   }
 
-  private async settle(outcome: KeeperOutcome): Promise<KeeperOutcome> {
-    const { offset } = await this.venue.settle(this.keeperSecret);
+  /** One pool's step. `seed`: also start a pool's first epoch (only the configured pool's). */
+  private async decide(view: PoolView, seed: boolean): Promise<KeeperOutcome> {
+    const s = view.state;
+    if (s.exitMode) return "exit-mode";
+    if (s.settleSince !== 0n) return "in-flight";
+    await this.claimPending();
+    if (!s.flowSeeded) return seed ? this.settle("first-epoch") : "not-due";
+    const due = s.ordersInEpoch >= Math.max(s.minOrders, 1) && (await this.venue.slot()) >= s.epochStartSlot + s.epochSlots;
+    if (!due) return "not-due";
+    // With swaps in flight a settle only closes the epoch; once closed, wait for them to land.
+    if (s.swapsPending > 0 && s.closing) return "in-flight";
+    return this.settle(s.swapsPending > 0 ? "closed" : "settled", seed ? undefined : view.address);
+  }
+
+  private async settle(outcome: KeeperOutcome, pool?: string): Promise<KeeperOutcome> {
+    const { offset } = await this.venue.settle(this.keeperSecret, pool);
     if (offset !== null) this.unclaimed.push(offset);
     return outcome;
   }

@@ -2,11 +2,14 @@
 // /pool: every private pool, one row each, like Orca's pool list. Volume is shown as hidden on
 // purpose: each swap's size is encrypted, and only an epoch's net ever moves on chain.
 import Link from "next/link";
+import { curvePoolHref } from "@/lib/client/ammPools";
+import { useCurvePools } from "@/lib/client/hooks";
 import { SHADE_POOLS } from "@/lib/client/pools";
 import { SOLANA_CLUSTER } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
 import { Card, Loading, Pill, fmtUnits, usd } from "../ui";
 import { human, usePrivateBalance } from "../swap/common";
+import { mintLabel } from "./CurvePoolDetail";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
 export function PoolsTable() {
@@ -21,9 +24,9 @@ export function PoolsTable() {
         internal review, not an external audit.
       </PreviewNote>
       {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
-      <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5">
+      <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-4 sm:p-5">
         {/* Narrow screens keep pool, price, liquidity and your position; the rest needs a wide content area. */}
-        <table className="w-full font-mono text-sm lg:min-w-[760px]" data-testid="pools-table">
+        <table className="w-full font-mono text-xs sm:text-sm lg:min-w-[760px]" data-testid="pools-table">
           <thead>
             <tr className="text-left text-xs text-faint">
               <th className="py-2 font-normal">Pool</th>
@@ -45,7 +48,7 @@ export function PoolsTable() {
               return (
                 <tr key={p.pair} className="border-t border-line hover:bg-panel-2/60">
                   <td className="py-3">
-                    <Link href={`/pool/${p.pair}`} className="flex items-center gap-2 whitespace-nowrap font-semibold hover:text-accent">
+                    <Link href={`/pool/${p.pair}`} className="flex flex-col items-start gap-1 whitespace-nowrap font-semibold hover:text-accent sm:flex-row sm:items-center sm:gap-2">
                       {p.base} / {p.quote}
                       {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : pool ? <Pill tone="warn">not created</Pill> : null}
                     </Link>
@@ -68,8 +71,12 @@ export function PoolsTable() {
                         ) : custodyUsd === null || !mine ? (
                           "—"
                         ) : (
-                          <span>
-                            {usd(custodyUsd)} <span className="text-faint">private</span> · {usd(mine.usd)} <span className="text-faint">in pool</span>
+                          // Two lines below lg, so a phone-width table doesn't squeeze this into fragments.
+                          <span className="whitespace-nowrap">
+                            {usd(custodyUsd)} <span className="text-faint">private</span>
+                            <span className="hidden lg:inline"> · </span>
+                            <br className="lg:hidden" />
+                            {usd(mine.usd)} <span className="text-faint">in pool</span>
                           </span>
                         )}
                       </td>
@@ -86,6 +93,69 @@ export function PoolsTable() {
           each epoch&apos;s net moves on chain.
         </p>
       </Card>
+      <CurvePoolsCard />
     </>
+  );
+}
+
+/** Pools anyone created by depositing both sides, priced by their reserves (x·y=k), found on chain. */
+function CurvePoolsCard() {
+  const { data, error } = useCurvePools();
+  // Replaced pools stay reachable by address for exits; the list shows the live one per pair and fee.
+  const pools = (data ?? []).filter((p) => p.current || p.state.exitMode);
+  return (
+    <Card
+      title="Curve pools"
+      flat
+      className="mt-5 overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5"
+      action={
+        <Link href="/pool/create" className="text-sm text-accent hover:underline">
+          + Create a pool
+        </Link>
+      }
+    >
+      {error && !data && <p className="text-sm text-bad">Couldn&apos;t list curve pools: {error}</p>}
+      {data === null && !error ? (
+        <Loading label="Finding curve pools…" />
+      ) : pools.length === 0 ? (
+        <p className="text-sm text-dim">No curve pools yet. Create the first: deposit both tokens and your deposit sets the price.</p>
+      ) : (
+        <table className="w-full font-mono text-sm" data-testid="curve-pools-table">
+          <thead>
+            <tr className="text-left text-xs text-faint">
+              <th className="py-2 font-normal">Pool</th>
+              <th className="py-2 pl-3 text-right font-normal">Price</th>
+              <th className="py-2 pl-3 text-right font-normal">Reserves</th>
+              <th className="py-2 pl-3 text-right font-normal">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pools.map((p) => {
+              const s = p.state;
+              const [b, q] = [mintLabel(s.baseMint), mintLabel(s.quoteMint)];
+              const bd = s.baseScale.toString().length - 1;
+              const price = Number(s.price) / 10 ** s.quoteDecimals;
+              return (
+                <tr key={p.address} className="border-t border-line hover:bg-panel-2/60">
+                  <td className="py-3">
+                    <Link href={curvePoolHref(p.address)} className="flex items-center gap-2 whitespace-nowrap font-semibold hover:text-accent">
+                      {b} / {q} <Pill tone="dim">{s.feeBps / 100}%</Pill>
+                    </Link>
+                  </td>
+                  <td className="py-3 pl-3 text-right">{fmtUnits(price)}</td>
+                  <td className="py-3 pl-3 text-right text-dim">
+                    {fmtUnits(Number(p.reserves.base) / 10 ** bd)} {b} · {fmtUnits(Number(p.reserves.quote) / 10 ** s.quoteDecimals)} {q}
+                  </td>
+                  <td className="py-3 pl-3 text-right">{s.exitMode ? <Pill tone="bad">exit mode</Pill> : !s.flowSeeded ? <Pill tone="warn">starting</Pill> : <Pill tone="good">live</Pill>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-3 text-xs text-faint">
+        Anyone can open one for any pair. Swaps fill along the curve against the reserves at the epoch&apos;s start, sealed like the pool above; each epoch&apos;s net moves the price.
+      </p>
+    </Card>
   );
 }

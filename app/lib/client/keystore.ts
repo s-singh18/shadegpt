@@ -95,3 +95,36 @@ export function receiptKey(accountId: string): Promise<ReceiptKey> {
   }
   return p;
 }
+
+// ---- ledger keys (shade_pool private balance) ----------------------------------------------------
+// Derived from a wallet signature (shadePool.ts), kept here so a reload doesn't ask for it again.
+// Wrapped like the receipt key, and deleted on disconnect or when the session has ended.
+
+const LEDGER_PREFIX = "ledger-x25519:";
+
+export async function saveLedgerSecret(accountId: string, secret: Uint8Array): Promise<void> {
+  const id = LEDGER_PREFIX + accountId;
+  const k = await wrapKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(id) }, k, secret as BufferSource));
+  const t = (await db()).transaction(STORE, "readwrite");
+  t.objectStore(STORE).put({ iv, ct } satisfies WrappedSecret, id);
+  await done(t);
+}
+
+export async function loadLedgerSecret(accountId: string): Promise<Uint8Array | null> {
+  const id = LEDGER_PREFIX + accountId;
+  const wrapped = (await req((await db()).transaction(STORE).objectStore(STORE).get(id))) as WrappedSecret | undefined;
+  if (!wrapped) return null;
+  const k = await wrapKey();
+  return new Uint8Array(
+    await crypto.subtle.decrypt({ name: "AES-GCM", iv: wrapped.iv as BufferSource, additionalData: new TextEncoder().encode(id) }, k, wrapped.ct as BufferSource),
+  );
+}
+
+/** Every account's: a disconnect or an ended session leaves none behind. */
+export async function deleteLedgerSecrets(): Promise<void> {
+  const t = (await db()).transaction(STORE, "readwrite");
+  t.objectStore(STORE).delete(IDBKeyRange.bound(LEDGER_PREFIX, `${LEDGER_PREFIX}\uffff`));
+  await done(t);
+}

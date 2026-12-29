@@ -32,7 +32,10 @@ function FinancialStats({ id }: { id: string }) {
   const trades = mine.filter((r) => r.status === "simulated" || r.status === "submitted");
   const blocked = mine.filter((r) => r.status === "blocked").length;
   const volume = trades.reduce((s, r) => s + (r.quote?.amountInUsd ?? r.proposal?.amountUsd ?? 0), 0);
-  const pnl = mine.length >= 2 ? mine[mine.length - 1].portfolioValueUsd - mine[0].portfolioValueUsd : null;
+  // A receipt written before balances could be read (an error) carries $0; counting from it would
+  // report the whole portfolio as profit, so only valued receipts count (as in memory.ts).
+  const valued = mine.filter((r) => r.portfolioValueUsd > 0);
+  const pnl = valued.length >= 2 ? valued[valued.length - 1].portfolioValueUsd - valued[0].portfolioValueUsd : null;
   const health = snap?.snapshot?.strategies.find((s) => s.id === id);
   return (
     <div data-testid="agent-metrics">

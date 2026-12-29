@@ -32,6 +32,9 @@ export function balanceSourceLabel(s: Snapshot["balanceSource"]): string {
   }
 }
 
+/** Private sources read as good; public or mock ones as a warning. */
+const sourceTone = (s: Snapshot["balanceSource"]) => (s === "confidential" || s === "ledger-private" ? "good" : "warn");
+
 export function DayChange({ s, hidden }: { s: Snapshot; hidden: boolean }) {
   if (s.dayStartValueUsd === null || s.dayStartValueUsd <= 0) return null;
   const pct = ((s.valueUsd - s.dayStartValueUsd) / s.dayStartValueUsd) * 100;
@@ -148,6 +151,13 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
           </div>
         )}
         <WalletHoldings hidden={hidden} prices={s && !s.error ? s.prices : undefined} samplePrices={s?.balanceSource === "mock"} />
+        {s && !s.error && (
+          // What the agent itself reports trading from, so a private (shade_pool) or mock source is visible here too.
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-faint" data-testid="agent-balance-source">
+            Your agents trade from
+            <Pill tone={sourceTone(s.balanceSource)}>{balanceSourceLabel(s.balanceSource)}</Pill>
+          </p>
+        )}
       </>
     );
   }
@@ -158,7 +168,7 @@ export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean
     <div data-testid="balance-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-pixel text-[10px] uppercase fire-text">Holdings</span>
-        <Pill tone={s.balanceSource === "confidential" ? "good" : "warn"}>{balanceSourceLabel(s.balanceSource)}</Pill>
+        <Pill tone={sourceTone(s.balanceSource)}>{balanceSourceLabel(s.balanceSource)}</Pill>
       </div>
       <ul className="mt-3 divide-y divide-line">
         {shown.map((a) => (

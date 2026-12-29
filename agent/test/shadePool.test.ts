@@ -169,7 +169,7 @@ describe("ConfidentialSwapExecutor", () => {
     nameAgent({ maxInQuote: 50_000_000n, maxInBase: 0n, maxTradesPerDay: 5 });
     const { q, proposal } = await buy(100);
     const r = await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q });
-    expect(r).toMatchObject({ status: "failed", note: "Over the per-trade cap you set on your private balance." });
+    expect(r).toMatchObject({ status: "failed", note: "Over the per-trade cap you set on your private balance.", reason: "onchain_cap" });
     expect(venue.swaps).toEqual([]);
   });
 
@@ -178,7 +178,9 @@ describe("ConfidentialSwapExecutor", () => {
     const first = await buy(10);
     expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: first.proposal, quote: first.q })).status).toBe("submitted");
     const second = await buy(10);
-    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: second.proposal, quote: second.q })).note).toMatch(/daily trade limit/);
+    const r = await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: second.proposal, quote: second.q });
+    expect(r.note).toMatch(/daily trade limit/);
+    expect(r.reason).toBe("onchain_daily_limit");
     expect(venue.swaps).toHaveLength(1);
   });
 
@@ -347,5 +349,28 @@ describe("PoolKeeper", () => {
   it("does nothing in exit mode", async () => {
     venue.state.exitMode = true;
     expect(await new PoolKeeper(venue, keeperSecret).tick()).toBe("exit-mode");
+  });
+
+  it("settles due curve pools up to its cap, and leaves their first epoch to the creator", async () => {
+    const curve = (address: string, over: Partial<typeof venue.state>) => ({ address, state: { ...venue.state, ...over }, reserves: { base: 1n, quote: 1n } });
+    const due = { flowSeeded: true, ordersInEpoch: 1, epochStartSlot: 0n, swapsPending: 0, closing: false, settleSince: 0n, exitMode: false };
+    const pools = [curve("A", due), curve("B", { ...due, flowSeeded: false }), curve("C", due), curve("D", due)];
+    const settledAt: (string | undefined)[] = [];
+    const stub = {
+      cfg: venue.cfg,
+      pool: async () => null,
+      slot: async () => 10_000n,
+      settle: async (_s: Uint8Array, at?: string) => (settledAt.push(at), { signature: "sig", offset: null }),
+      claimRent: async () => true,
+      curvePools: async () => pools,
+    } as unknown as ConstructorParameters<typeof PoolKeeper>[0];
+    const k = new PoolKeeper(stub, keeperSecret, { maxCurvePools: 2 });
+    expect(await k.tick()).toBe("no-pool");
+    expect(settledAt).toEqual(["A", "C"]);
+    expect(Object.fromEntries(k.curveOutcomes)).toEqual({ A: "settled", B: "not-due", C: "settled" });
+    // Off by default: no curve pool is touched.
+    settledAt.length = 0;
+    await new PoolKeeper(stub, keeperSecret).tick();
+    expect(settledAt).toEqual([]);
   });
 });

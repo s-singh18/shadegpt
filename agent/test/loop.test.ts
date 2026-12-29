@@ -533,6 +533,20 @@ describe("memory", () => {
     expect(ctx.short_term.recent_outcomes[0]).toMatchObject({ kind: "rejected", reason: "rejected_by_user" });
   });
 
+  it("records an executor's refusal code as the outcome, so the model knows an on-chain cap isn't transient", async () => {
+    const id = addStrategy({ autonomy: "autopilot" });
+    const refuses: Deps["executor"] = {
+      execute: async () => ({ status: "failed", intentHash: null, settled: false, note: "Over the per-trade cap you set on your private balance.", reason: "onchain_cap" }),
+    };
+    await tick({ ...deps(fixed({ amountUsd: 10 })), executor: refuses });
+    expect(stateOf(id).outcomes.at(-1)).toMatchObject({ kind: "failed", reason: "onchain_cap" });
+
+    const plain: Deps["executor"] = { execute: async () => ({ status: "failed", intentHash: null, settled: false, note: "rpc down" }) };
+    const other = addStrategy({ autonomy: "autopilot" });
+    await tick({ ...deps(fixed({ amountUsd: 10 })), executor: plain });
+    expect(stateOf(other).outcomes.at(-1)).toMatchObject({ kind: "failed", reason: "execution_failed" });
+  });
+
   it("keeps the model's memoryNote in state and in the receipt", async () => {
     const id = addStrategy({ autonomy: "autopilot" });
     await tick(deps(fixed({ amountUsd: 10, memoryNote: "  leg 1 of 6 done  " })));

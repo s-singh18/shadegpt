@@ -478,7 +478,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     }
     const proposal = { ...p, amountIn: guardrail.trade.amountIn };
     const result = await execute(o, proposal, quote);
-    if (result.status === "failed") recordOutcome(o, "failed", proposal, "execution_failed");
+    if (result.status === "failed") recordOutcome(o, "failed", proposal, result.reason ?? "execution_failed");
     addReceipt(o, {
       ...r,
       decision,
@@ -808,7 +808,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     }
 
     const result = await execute(o, proposal, quote);
-    if (result.status === "failed") recordOutcome(o, "failed", proposal, "execution_failed");
+    if (result.status === "failed") recordOutcome(o, "failed", proposal, result.reason ?? "execution_failed");
     addReceipt(o, { ...r, status: result.status as ReceiptStatus, intentHash: result.intentHash, note: result.note, tradeRecorded: countsAsTrade(result) });
     // That trade may have been the last one the strategy allows: stand down now, not next tick.
     if (countsAsTrade(result)) pauseIfComplete(o, await safeValue(o));

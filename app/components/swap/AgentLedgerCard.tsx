@@ -11,11 +11,19 @@ import { SHADE_POOL } from "@/lib/client/shadePool";
 import { explorerUrl, lamportsOf } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Mono, Pill, fmtUnits } from "../ui";
-import { human, parseAmount, usePrivateBalance, useShadeAction } from "./common";
+import { decimalsOf, human, parseAmount, type Side, usePrivateBalance, useShadeAction } from "./common";
 
 const input = "w-28 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono";
 const hexBytes = (h: string) => Uint8Array.from(h.match(/../g)!.map((x) => parseInt(x, 16)));
 const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** Base units as an exact, editable decimal ("0.001", "50"): no exponent, no thousands separator. */
+export function unitsText(n: bigint, a: Side): string {
+  const d = decimalsOf(a);
+  const s = n.toString().padStart(d + 1, "0");
+  const frac = s.slice(-d).replace(/0+$/, "");
+  return frac ? `${s.slice(0, -d)}.${frac}` : s.slice(0, -d);
+}
 
 export function AgentLedgerCard() {
   const { accountId, enclave } = useApp();
@@ -24,6 +32,16 @@ export function AgentLedgerCard() {
   const [maxUsdc, setMaxUsdc] = useState("50");
   const [maxSol, setMaxSol] = useState("0.25");
   const [perDay, setPerDay] = useState("10");
+  // Start the fields from the caps on chain, and follow them when they change (after an update,
+  // or a reload), so "Update caps" never quietly puts the defaults back.
+  const liveCaps = ledger && ledger.maxTradesPerDay > 0 ? `${ledger.maxInQuote}:${ledger.maxInBase}:${ledger.maxTradesPerDay}` : null;
+  const [seededFrom, setSeededFrom] = useState<string | null>(null);
+  if (ledger && liveCaps && liveCaps !== seededFrom) {
+    setSeededFrom(liveCaps);
+    setMaxUsdc(unitsText(ledger.maxInQuote, "USDC"));
+    setMaxSol(unitsText(ledger.maxInBase, "SOL"));
+    setPerDay(String(ledger.maxTradesPerDay));
+  }
   if (!SHADE_POOL || !accountId || !pool?.state || !ledger) return null;
   const cfg = SHADE_POOL;
   const stmt = enclave?.agentSolanaDelegate ?? null;

@@ -22,6 +22,11 @@ export interface ExecutionResult {
   /** Fills that actually happened (mock settles immediately). */
   settled: boolean;
   note: string | null;
+  /**
+   * A short code for the outcome log, set when a refusal is a standing condition the model should
+   * know about, e.g. `onchain_cap`: it won't clear by retrying. Absent means `execution_failed`.
+   */
+  reason?: string;
 }
 
 export interface Executor {

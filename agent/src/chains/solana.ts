@@ -165,7 +165,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
     const canPost = sp.pythPost && hermesOk;
     if (sp.pythPost && !canPost) console.warn("[agent] shade_pool: PYTH_API_KEY is not set, so no fresh Pyth price is posted before swaps; devnet swaps will fail StalePrice");
     const poster = canPost ? new SdkPythPoster({ rpcUrl: cfg.solana.rpcUrl, hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey }) : null;
-    const keeper = sp.keeper ? new PoolKeeper(venue, keys.solanaKeeper().secretKey) : null;
+    const keeper = sp.keeper ? new PoolKeeper(venue, keys.solanaKeeper().secretKey, { maxCurvePools: sp.keeperCurvePools }) : null;
     return {
       ...common,
       market: new ShadePoolMarket(venue, quotePrice, (a) => keys.solanaLedgerX25519For(a).secretKey),
