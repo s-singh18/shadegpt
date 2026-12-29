@@ -6,8 +6,10 @@ import { useState } from "react";
 import { useAction } from "@/lib/client/action";
 import { type ApprovalStatus, api } from "@/lib/client/api";
 import { type OpenedApproval, pollKeys, useApprovals } from "@/lib/client/hooks";
+import { ledgerCapIssue } from "@/lib/client/ledgerCaps";
 import { watchUntil } from "@/lib/client/toast";
 import { useApp } from "../Providers";
+import { usePrivateBalance } from "../swap/common";
 import { Button, Card, ErrorNote, Loading, Modal, Pill, ago, fmtUnits, usd, useNow } from "../ui";
 
 function Countdown({ until, now }: { until: number; now: number }) {
@@ -46,9 +48,13 @@ function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDo
   // Approve has two waits: the wallet's signature, then our API.
   const [phase, setPhase] = useState<"signing" | "submitting">("signing");
   const [error, setError] = useState<string | null>(null);
+  const { ledger } = usePrivateBalance();
   const r = a.request;
   if (!r) return <li className="py-3 text-sm text-dim">Sealed proposal (not readable in this browser)</li>;
   const pending = a.status === "pending" && a.expiresAt > now;
+  // The code guardrails ran in the enclave; the caps you set on chain are checked here too, since
+  // the enclave refuses a trade over them at execution.
+  const capIssue = pending ? ledgerCapIssue(r.proposal, ledger, now) : null;
 
   const decide = async (decision: "approve" | "reject") => {
     setError(null);
@@ -100,10 +106,16 @@ function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDo
         </span>
         <span>Max slippage {r.quote.slippageToleranceBps} bps</span>
         <span>Guardrails: {r.guardrail.ok ? "all passed" : "failed"}</span>
+        {ledger && ledger.maxTradesPerDay > 0 && pending && <span className={capIssue ? "text-warn" : undefined}>On-chain caps: {capIssue ? "over" : "within"}</span>}
       </div>
+      {capIssue && (
+        <p className="text-xs text-warn" data-testid="approval-cap-issue">
+          {capIssue} The agent would refuse it at execution. Raise the cap in Agent access, or reject it.
+        </p>
+      )}
       {pending && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="good" loading={busy === "approve"} disabled={!!busy} onClick={() => void decide("approve")}>
+          <Button variant="good" loading={busy === "approve"} disabled={!!busy || !!capIssue} onClick={() => void decide("approve")}>
             {busy === "approve" ? (phase === "signing" ? "Confirm in wallet…" : "Submitting…") : "Approve & sign"}
           </Button>
           <Button variant="ghost" loading={busy === "reject"} disabled={!!busy} onClick={() => void decide("reject")}>

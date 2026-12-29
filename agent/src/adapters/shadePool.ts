@@ -405,7 +405,7 @@ export class ShadePoolMarket implements Market {
 
 // ---- executor -----------------------------------------------------------------------------------
 
-const fail = (note: string, intentHash: string | null = null): ExecutionResult => ({ status: "failed", intentHash, settled: false, note });
+const fail = (note: string, intentHash: string | null = null, reason?: string): ExecutionResult => ({ status: "failed", intentHash, settled: false, note, ...(reason ? { reason } : {}) });
 
 export class ConfidentialSwapExecutor implements Executor {
   constructor(
@@ -443,23 +443,23 @@ export class ConfidentialSwapExecutor implements Executor {
 
     // The chain's own refusals, checked first so a doomed order costs nothing.
     const ledger = await this.venue.ledger(accountId);
-    if (!ledger || !ledger.funded) return fail("No private balance yet: shield SOL or USDC on the Swap page first.");
+    if (!ledger || !ledger.funded) return fail("No private balance yet: shield SOL or USDC on the Swap page first.", null, "no_private_balance");
     if (ledger.exited) return fail("This private balance has exited the pool.");
     if (ledger.pendingSince !== 0n) return fail("A request on this private balance is still in flight.");
     const key = this.ledgerKeyFor(accountId);
     if (ledger.delegate !== agentKey.publicKey || !sameBytes(ledger.delegateX25519, key.publicKey)) {
-      return fail(NO_AGENT_ACCESS.replace("; holding until then.", "."));
+      return fail(NO_AGENT_ACCESS.replace("; holding until then.", "."), null, "no_agent_access");
     }
     const buyBase = proposal.fromAsset === QUOTE_ASSET;
     const amountIn = BigInt(checked.amountIn);
     const cap = buyBase ? ledger.maxInQuote : ledger.maxInBase;
-    if (amountIn > cap) return fail("Over the per-trade cap you set on your private balance.");
+    if (amountIn > cap) return fail("Over the per-trade cap you set on your private balance.", null, "onchain_cap");
     const day = BigInt(Math.floor((this.opts.now ?? Date.now)() / 1000 / SECONDS_PER_DAY));
-    if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.");
+    if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.", null, "onchain_daily_limit");
     const mxe = await this.venue.mxeKey();
     const bal = readAgentBalance(ledger, key.secretKey, mxe);
     if (!bal) return fail("Can't read the private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent.");
-    if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.");
+    if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.", null, "private_balance_short");
 
     // Post a fresh price first (live only), so the re-price below reads it and refresh_price can
     // copy it. Nothing is retried here: a failed post fails this order, never a later one.

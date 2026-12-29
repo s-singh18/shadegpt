@@ -169,7 +169,7 @@ describe("ConfidentialSwapExecutor", () => {
     nameAgent({ maxInQuote: 50_000_000n, maxInBase: 0n, maxTradesPerDay: 5 });
     const { q, proposal } = await buy(100);
     const r = await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q });
-    expect(r).toMatchObject({ status: "failed", note: "Over the per-trade cap you set on your private balance." });
+    expect(r).toMatchObject({ status: "failed", note: "Over the per-trade cap you set on your private balance.", reason: "onchain_cap" });
     expect(venue.swaps).toEqual([]);
   });
 
@@ -178,7 +178,9 @@ describe("ConfidentialSwapExecutor", () => {
     const first = await buy(10);
     expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: first.proposal, quote: first.q })).status).toBe("submitted");
     const second = await buy(10);
-    expect((await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: second.proposal, quote: second.q })).note).toMatch(/daily trade limit/);
+    const r = await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal: second.proposal, quote: second.q });
+    expect(r.note).toMatch(/daily trade limit/);
+    expect(r.reason).toBe("onchain_daily_limit");
     expect(venue.swaps).toHaveLength(1);
   });
 
