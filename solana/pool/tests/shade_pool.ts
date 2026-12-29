@@ -1034,6 +1034,49 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     await settle();
   });
 
+  it("after revoke the agent can't swap, provide or re-grant itself, and the next step seals its copy to the owner", async () => {
+    const [a] = users;
+    const before = await program.account.ledger.fetch(a.ledger, "confirmed");
+    // Only the owner revokes.
+    await expectFail(() => program.methods.revokeDelegate().accountsPartial({ owner: agent.kp.publicKey, ledger: a.ledger }).signers([agent.kp]).rpc(), "NotAuthorized");
+    await program.methods.revokeDelegate().accountsPartial({ owner: a.kp.publicKey, ledger: a.ledger }).signers([a.kp]).rpc({ commitment: "confirmed" });
+    const l = await program.account.ledger.fetch(a.ledger, "confirmed");
+    expect(l.delegate.equals(PublicKey.default)).to.equal(true);
+    expect(Buffer.from(l.delegateX25519).equals(Buffer.alloc(32))).to.equal(true);
+    expect([l.maxInQuote.toString(), l.maxInBase.toString(), l.maxTradesPerDay, l.delegateCanProvide]).to.deep.equal(["0", "0", 0, false]);
+
+    // The revoked agent's orders are refused before anything is queued.
+    await expectFail(() => queueSwap(a, true, sc(1_000_000n), new anchor.BN(randomBytes(8), "hex"), agent, false), "NotAuthorized");
+    await expectFail(() => queueProvide(a, true, false, 1n, new anchor.BN(randomBytes(8), "hex"), agent, false), "NotAuthorized");
+    // It can't hand itself access back.
+    await expectFail(
+      () =>
+        program.methods
+          .setDelegate(agent.kp.publicKey, Array.from(agent.pk), new anchor.BN(1), new anchor.BN(1), 1, false)
+          .accountsPartial({ owner: agent.kp.publicKey, ledger: a.ledger })
+          .signers([agent.kp])
+          .rpc(),
+      "NotAuthorized",
+    );
+    expect((await program.account.ledger.fetch(a.ledger, "confirmed")).delegate.equals(PublicKey.default)).to.equal(true);
+
+    // The owner's next MPC step re-seals the agent copy under the owner's own key, so a revoked
+    // agent can't read the new balance.
+    const agentNonceBefore = BigInt(l.agentOpeningNonce.toString());
+    await deposit(a, false, 1n);
+    const o = await expectBalances(a, true, a.cipher);
+    expect(BigInt(o.ledger.agentOpeningNonce.toString())).to.not.equal(agentNonceBefore);
+    const asAgent = await opening(a, "agent", agent.cipher);
+    expect([asAgent.quote, asAgent.base, asAgent.shares, asAgent.salt]).to.not.deep.equal([o.quote, o.base, o.shares, o.salt]);
+
+    // Grant the same access back for the tests that follow; the next MPC step re-seals to the agent.
+    await program.methods
+      .setDelegate(before.delegate, Array.from(before.delegateX25519), before.maxInQuote, before.maxInBase, before.maxTradesPerDay, before.delegateCanProvide)
+      .accountsPartial({ owner: a.kp.publicKey, ledger: a.ledger })
+      .signers([a.kp])
+      .rpc({ commitment: "confirmed" });
+  });
+
   it("withdraws to the owner's own account, refuses another destination and an over-balance amount", async () => {
     const [a] = users;
     const tokenBefore = await amount(a.quote);
