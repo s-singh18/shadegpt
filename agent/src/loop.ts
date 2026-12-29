@@ -921,9 +921,12 @@ export async function tick(d: Deps): Promise<TickSummary> {
         })),
       };
       out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), snapshot) });
-    } catch {
+    } catch (e) {
       // Market down: keep the last good snapshot (onlyIfAbsent), but seal a dated error snapshot so
       // a new account whose first read fails shows a status instead of waiting on a spinner forever.
+      // Balance unreadable (no access, or the agent's copy not re-sealed yet) is different: the last
+      // good snapshot is no longer what the agent sees, so this one replaces it, with the reason.
+      const unreadableBalance = e instanceof BalanceUnreadableError;
       const errorSnapshot = {
         v: 1 as const,
         accountId,
@@ -934,9 +937,11 @@ export async function tick(d: Deps): Promise<TickSummary> {
         dayStartValueUsd: newest.state.dayStartValueUsd,
         balanceSource: d.market.balanceSource,
         strategies: list.map((o) => ({ id: o.work.id, paused: o.work.status === "paused" || o.state.pausedReason !== null, pausedReason: o.state.pausedReason, lastEvalAt: o.state.lastEvalAt })),
-        error: "balances_unavailable" as const,
+        ...(unreadableBalance
+          ? { error: "balance_unreadable" as const, errorNote: (e as Error).message.slice(0, 300) }
+          : { error: "balances_unavailable" as const }),
       };
-      out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), errorSnapshot), onlyIfAbsent: true });
+      out.snapshots.push({ accountId, envelope: seal(newest.receiptPub, aad.snapshot(accountId), errorSnapshot), onlyIfAbsent: !unreadableBalance });
     }
     // Add the user's recovery key to the trading account once it is funded. Not a trade, so it
     // runs outside the guardrails; the activator itself refuses without the user's signature.

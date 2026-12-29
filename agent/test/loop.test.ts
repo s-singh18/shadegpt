@@ -212,17 +212,34 @@ describe("tick", () => {
   it("seals an error snapshot (onlyIfAbsent) when the market can't be read", async () => {
     addStrategy();
     const down = async () => {
-      throw new BalanceUnreadableError("rpc down");
+      throw new Error("rpc down");
     };
     market.balances = down;
-    market.balancesMany = async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError("rpc down")]));
+    market.balancesMany = async (ids) => new Map(ids.map((id) => [id, new Error("rpc down")]));
     await tick(deps(new MockModel("hold")));
     const snapEntry = app.last.snapshots.find((s) => s.accountId === ACCOUNT)!;
     expect(snapEntry.onlyIfAbsent).toBe(true);
     const snap = open(user.secretKey, snapEntry.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
     expect(snap.error).toBe("balances_unavailable");
+    expect(snap.errorNote).toBeUndefined();
     expect(snap.valueUsd).toBe(0);
     expect(snap.strategies).toHaveLength(1);
+  });
+
+  it("an unreadable balance (no access) replaces the last good snapshot, with the reason", async () => {
+    addStrategy();
+    const why = "This agent doesn't have access to your private balance. Grant it access in the account drawer; holding until then.";
+    market.balances = async () => {
+      throw new BalanceUnreadableError(why);
+    };
+    market.balancesMany = async (ids) => new Map(ids.map((id) => [id, new BalanceUnreadableError(why)]));
+    await tick(deps(new MockModel("hold")));
+    const snapEntry = app.last.snapshots.find((s) => s.accountId === ACCOUNT)!;
+    expect(snapEntry.onlyIfAbsent).toBe(false);
+    const snap = open(user.secretKey, snapEntry.envelope, aad.snapshot(ACCOUNT), AccountSnapshot);
+    expect(snap.error).toBe("balance_unreadable");
+    expect(snap.errorNote).toBe(why);
+    expect(snap.valueUsd).toBe(0);
   });
 
   it("autopilot: the $500 hard cap blocks a bigger LLM proposal", async () => {

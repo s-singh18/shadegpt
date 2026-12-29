@@ -75,6 +75,14 @@ const WAITING = <p className="text-sm text-dim">Waiting for the agent&apos;s fir
 
 function SnapshotStatus({ data }: { data: SnapshotData }) {
   const s = data?.snapshot;
+  if (s?.error === "balance_unreadable") {
+    return (
+      <p className="text-sm text-warn" data-testid="snapshot-error">
+        {s.errorNote ?? "The agent can't read your balance."}
+        {data?.updatedAt ? ` (as of ${ago(data.updatedAt)})` : ""}
+      </p>
+    );
+  }
   if (s?.error === "balances_unavailable") {
     return (
       <p className="text-sm text-warn" data-testid="snapshot-error">

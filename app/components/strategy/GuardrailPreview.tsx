@@ -59,7 +59,7 @@ export function GuardrailPreview({
       )}
       <p className="text-xs text-faint">
         Against {balances ? "your latest portfolio snapshot" : "an example $10,000 USDC portfolio"}
-        {!balances && unreadable ? " (the agent can't read your balance yet)" : ""}. Slippage and quote checks run in the enclave against live
+        {!balances && unreadable ? " (the agent can't read your balance right now)" : ""}. Slippage and quote checks run in the enclave against live
         solver quotes.
       </p>
     </div>

@@ -226,11 +226,16 @@ export const AccountSnapshot = z.object({
   balanceSource: z.enum(["confidential", "intents-public", "testnet-public", "vault-public", "ledger-private", "mock"]),
   strategies: z.array(StrategyHealth),
   /**
-   * Set when the agent could not read this account's balances this tick (the market was down). The
-   * numeric fields are then placeholders — the browser shows the error, not stale balances — so a
-   * new account whose first read fails gets a dated status instead of an endless spinner. Absent on
-   * a good snapshot; optional so older sealed snapshots still open.
+   * Set when the agent could not read this account's balances this tick. The numeric fields are
+   * then placeholders: the browser shows the error, not stale balances. Absent on a good snapshot;
+   * optional so older sealed snapshots still open.
+   * - balances_unavailable: the market was down. Sent only if no snapshot exists yet, so a new
+   *   account gets a dated status instead of an endless spinner; otherwise the last good one stays.
+   * - balance_unreadable: the agent can't read the balance (no access, or its copy not re-sealed
+   *   yet). Replaces the last good snapshot, which no longer shows what the agent sees.
    */
-  error: z.enum(["balances_unavailable"]).optional(),
+  error: z.enum(["balances_unavailable", "balance_unreadable"]).optional(),
+  /** With balance_unreadable: why, in words the owner can act on (sealed to the owner). */
+  errorNote: z.string().max(300).optional(),
 });
 export type AccountSnapshot = z.infer<typeof AccountSnapshot>;
