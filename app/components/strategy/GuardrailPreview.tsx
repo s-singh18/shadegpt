@@ -6,7 +6,18 @@ import { useState } from "react";
 import { usd } from "../ui";
 import { APP_ASSETS } from "./LeverPanel";
 
-export function GuardrailPreview({ levers, balances, prices }: { levers: Levers; balances: Amounts | null; prices: Amounts | null }) {
+export function GuardrailPreview({
+  levers,
+  balances,
+  prices,
+  unreadable = false,
+}: {
+  levers: Levers;
+  balances: Amounts | null;
+  prices: Amounts | null;
+  /** The latest snapshot is an error snapshot: the agent couldn't read your balance, so the example stands in. */
+  unreadable?: boolean;
+}) {
   const [to, setTo] = useState<Asset>("SOL");
   const [amount, setAmount] = useState(200);
   const b = balances ?? { USDC: 10_000, NEAR: 0, ETH: 0, SOL: 0 };
@@ -47,7 +58,8 @@ export function GuardrailPreview({ levers, balances, prices }: { levers: Levers;
         </ul>
       )}
       <p className="text-xs text-faint">
-        Against {balances ? "your latest portfolio snapshot" : "an example $10,000 USDC portfolio"}. Slippage and quote checks run in the enclave against live
+        Against {balances ? "your latest portfolio snapshot" : "an example $10,000 USDC portfolio"}
+        {!balances && unreadable ? " (the agent can't read your balance yet)" : ""}. Slippage and quote checks run in the enclave against live
         solver quotes.
       </p>
     </div>

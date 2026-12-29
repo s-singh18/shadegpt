@@ -181,7 +181,13 @@ export function FinancialStrategyForm({
 
       <aside className="space-y-6 lg:sticky lg:top-20 lg:self-start">
         <Card title="Guardrail preview">
-          <GuardrailPreview levers={levers} balances={snap?.snapshot?.balances ?? null} prices={snap?.snapshot?.prices ?? null} />
+          {/* An error snapshot carries zeros, not your balance (the agent couldn't read it): use the example instead. */}
+          <GuardrailPreview
+            levers={levers}
+            balances={snap?.snapshot && !snap.snapshot.error ? snap.snapshot.balances : null}
+            prices={snap?.snapshot && !snap.snapshot.error ? snap.snapshot.prices : null}
+            unreadable={!!snap?.snapshot?.error}
+          />
         </Card>
         <Card title={existing ? "Re-brief" : templateId ? "Hire" : "Seal & activate"}>
           <div className="space-y-3 text-sm">
