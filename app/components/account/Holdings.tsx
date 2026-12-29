@@ -138,7 +138,19 @@ function WalletHoldings({ hidden, prices, samplePrices }: { hidden: boolean; pri
 export function Holdings({ data, hidden }: { data: SnapshotData; hidden: boolean }) {
   const { deposits } = useApp();
   const s = data?.snapshot;
-  if (deposits === "live") return <WalletHoldings hidden={hidden} prices={s?.prices} samplePrices={s?.balanceSource === "mock"} />;
+  if (deposits === "live") {
+    // An error snapshot's prices are zeros, not prices: show "—" rather than $0.00 for each row.
+    return (
+      <>
+        {s?.error === "balance_unreadable" && (
+          <div className="mb-3">
+            <SnapshotStatus data={data} />
+          </div>
+        )}
+        <WalletHoldings hidden={hidden} prices={s && !s.error ? s.prices : undefined} samplePrices={s?.balanceSource === "mock"} />
+      </>
+    );
+  }
   if (!s || s.error) return <SnapshotStatus data={data} />;
   const alloc = allocationPct(s.balances, s.prices);
   const shown = shownAssets(s.balances);

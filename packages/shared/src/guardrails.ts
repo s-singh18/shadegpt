@@ -277,7 +277,7 @@ export function validateDecision(decision: AgentDecision, ctx: GuardrailContext)
     if (q.expiresAt <= ctx.now) v.push({ rule: "quote_expired", message: "Quote has expired." });
     const impact = priceImpactBps(q.amountInUsd, q.amountOutUsd);
     if (impact > levers.maxSlippageBps + EPS) {
-      v.push({ rule: "slippage", message: `Price impact ${impact.toFixed(0)} bps is over the ${levers.maxSlippageBps} bps limit.` });
+      v.push({ rule: "slippage", message: `Price impact ${impact.toFixed(1)} bps is over the ${levers.maxSlippageBps} bps limit.` });
     }
   }
 
@@ -540,7 +540,7 @@ export function validatePerpAction(action: PerpAction, ctx: PerpGuardrailContext
     v.push({ rule: "perp_borrow_rate", message: `Borrow ${action.borrowPctPerHour.toFixed(4)}%/h is over the ${config.maxBorrowPctPerHour}%/h ceiling.` });
   }
   if (action.impactBps > config.maxSlippageBps + EPS) {
-    v.push({ rule: "perp_slippage", message: `Price impact ${action.impactBps.toFixed(0)} bps is over the ${config.maxSlippageBps} bps limit.` });
+    v.push({ rule: "perp_slippage", message: `Price impact ${action.impactBps.toFixed(1)} bps is over the ${config.maxSlippageBps} bps limit.` });
   }
   if (ctx.opensToday >= config.maxOpensPerDay) {
     v.push({ rule: "perp_daily_open_limit", message: `${ctx.opensToday} of ${config.maxOpensPerDay} opens today already done.` });

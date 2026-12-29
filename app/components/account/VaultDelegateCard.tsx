@@ -42,7 +42,7 @@ export function VaultDelegateCard() {
   const stmt = enclave?.agentSolanaDelegate ?? null;
   const programId = VAULT_PROGRAM_ID;
   const owner = createNoopSigner(address(accountId!));
-  const prices = snap?.snapshot?.prices ?? null;
+  const prices = snap?.snapshot && !snap.snapshot.error ? snap.snapshot.prices : null;
   const current = state.delegate;
   const isAgent = !!stmt && current === stmt.delegate;
 
