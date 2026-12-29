@@ -1,0 +1,631 @@
+{
+  "measuredAt": "2026-12-29T21:41:44.376Z",
+  "notes": {
+    "twoOpensAtOnceSeconds": 5.82,
+    "liquidationBehind3OrdersSeconds": 11.891
+  },
+  "summary": {
+    "perp_v3": {
+      "n": 7,
+      "min": 3.261,
+      "median": 3.34,
+      "max": 4.003
+    },
+    "liquidate_v3": {
+      "n": 4,
+      "min": 3.503,
+      "median": 3.53,
+      "max": 3.535
+    },
+    "settle_epoch_v3": {
+      "n": 3,
+      "min": 2.86,
+      "median": 2.867,
+      "max": 2.972
+    }
+  },
+  "steps": [
+    {
+      "step": "settle (first, seeds the flow)",
+      "circuit": "settle_epoch_v3",
+      "seconds": 3.014,
+      "queueSeconds": 0.49,
+      "slots": 5,
+      "queueCu": 112968,
+      "queueBytes": 615,
+      "callbackCu": 416022,
+      "callbackBytes": 2572
+    },
+    {
+      "step": "deposit",
+      "circuit": "deposit_v2",
+      "seconds": 7.954,
+      "queueSeconds": 0.388,
+      "slots": 15,
+      "queueCu": 118193,
+      "queueBytes": 720,
+      "callbackCu": 389593,
+      "callbackBytes": 2588
+    },
+    {
+      "step": "deposit",
+      "circuit": "deposit_v2",
+      "seconds": 7.955,
+      "queueSeconds": 0.378,
+      "slots": 15,
+      "queueCu": 104787,
+      "queueBytes": 720,
+      "callbackCu": 389346,
+      "callbackBytes": 2588
+    },
+    {
+      "step": "deposit",
+      "circuit": "deposit_v2",
+      "seconds": 7.954,
+      "queueSeconds": 0.396,
+      "slots": 15,
+      "queueCu": 113871,
+      "queueBytes": 720,
+      "callbackCu": 399406,
+      "callbackBytes": 2588
+    },
+    {
+      "step": "deposit",
+      "circuit": "deposit_v2",
+      "seconds": 7.954,
+      "queueSeconds": 0.402,
+      "slots": 15,
+      "queueCu": 100203,
+      "queueBytes": 720,
+      "callbackCu": 399182,
+      "callbackBytes": 2588
+    },
+    {
+      "step": "open SOL long (first perp)",
+      "circuit": "perp_v3",
+      "seconds": 3.731,
+      "queueSeconds": 0.206,
+      "slots": 7,
+      "queueCu": 134808,
+      "queueBytes": 1052,
+      "callbackCu": 421358,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "open BTC short (2 at once)",
+      "circuit": "perp_v3",
+      "seconds": 3.309,
+      "queueSeconds": 0.282,
+      "slots": 6,
+      "queueCu": 134791,
+      "queueBytes": 1052,
+      "callbackCu": 446027,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "open ETH long (2 at once)",
+      "circuit": "perp_v3",
+      "seconds": 5.815,
+      "queueSeconds": 0.288,
+      "slots": 11,
+      "queueCu": 138337,
+      "queueBytes": 1052,
+      "callbackCu": 420634,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "refused: over 3x",
+      "circuit": "perp_v3",
+      "seconds": 3.261,
+      "queueSeconds": 0.243,
+      "slots": 6,
+      "queueCu": 134781,
+      "queueBytes": 1052,
+      "callbackCu": 411219,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "add collateral",
+      "circuit": "perp_v3",
+      "seconds": 3.34,
+      "queueSeconds": 0.317,
+      "slots": 6,
+      "queueCu": 139285,
+      "queueBytes": 1052,
+      "callbackCu": 421148,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "settle (book revealed)",
+      "circuit": "settle_epoch_v3",
+      "seconds": 2.86,
+      "queueSeconds": 0.341,
+      "slots": 5,
+      "queueCu": 113657,
+      "queueBytes": 615,
+      "callbackCu": 406549,
+      "callbackBytes": 2572
+    },
+    {
+      "step": "liquidate: healthy, left alone",
+      "circuit": "liquidate_v3",
+      "seconds": 3.53,
+      "queueSeconds": 0.508,
+      "slots": 6,
+      "queueCu": 124428,
+      "queueBytes": 851,
+      "callbackCu": 414712,
+      "callbackBytes": 3599
+    },
+    {
+      "step": "close BTC short, profit (busy)",
+      "circuit": "perp_v3",
+      "seconds": 3.509,
+      "queueSeconds": 0.473,
+      "slots": 6,
+      "queueCu": 134817,
+      "queueBytes": 1052,
+      "callbackCu": 446457,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "open BTC long (busy)",
+      "circuit": "perp_v3",
+      "seconds": 6.525,
+      "queueSeconds": 0.476,
+      "slots": 12,
+      "queueCu": 133924,
+      "queueBytes": 1052,
+      "callbackCu": 435674,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "close ETH long, profit (busy)",
+      "circuit": "perp_v3",
+      "seconds": 9.532,
+      "queueSeconds": 0.484,
+      "slots": 18,
+      "queueCu": 147341,
+      "queueBytes": 1052,
+      "callbackCu": 435022,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "liquidate behind 3 orders",
+      "circuit": "liquidate_v3",
+      "seconds": 11.891,
+      "queueSeconds": 0.329,
+      "slots": 23,
+      "queueCu": 128084,
+      "queueBytes": 851,
+      "callbackCu": 415858,
+      "callbackBytes": 3599
+    },
+    {
+      "step": "settle after liquidation",
+      "circuit": "settle_epoch_v3",
+      "seconds": 2.972,
+      "queueSeconds": 0.456,
+      "slots": 5,
+      "queueCu": 109169,
+      "queueBytes": 615,
+      "callbackCu": 415921,
+      "callbackBytes": 2572
+    },
+    {
+      "step": "open SOL long",
+      "circuit": "perp_v3",
+      "seconds": 4.003,
+      "queueSeconds": 0.473,
+      "slots": 7,
+      "queueCu": 143808,
+      "queueBytes": 1052,
+      "callbackCu": 421422,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "close SOL long, profit in SOL",
+      "circuit": "perp_v3",
+      "seconds": 3.392,
+      "queueSeconds": 0.366,
+      "slots": 6,
+      "queueCu": 134818,
+      "queueBytes": 1052,
+      "callbackCu": 421344,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "open (sample)",
+      "circuit": "perp_v3",
+      "seconds": 3.355,
+      "queueSeconds": 0.322,
+      "slots": 6,
+      "queueCu": 134806,
+      "queueBytes": 1052,
+      "callbackCu": 430999,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "liquidate alone",
+      "circuit": "liquidate_v3",
+      "seconds": 3.535,
+      "queueSeconds": 0.509,
+      "slots": 6,
+      "queueCu": 124438,
+      "queueBytes": 851,
+      "callbackCu": 416370,
+      "callbackBytes": 3599
+    },
+    {
+      "step": "open (sample)",
+      "circuit": "perp_v3",
+      "seconds": 3.331,
+      "queueSeconds": 0.307,
+      "slots": 6,
+      "queueCu": 152795,
+      "queueBytes": 1052,
+      "callbackCu": 421619,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "liquidate alone",
+      "circuit": "liquidate_v3",
+      "seconds": 3.52,
+      "queueSeconds": 0.49,
+      "slots": 6,
+      "queueCu": 128917,
+      "queueBytes": 851,
+      "callbackCu": 426201,
+      "callbackBytes": 3599
+    },
+    {
+      "step": "open (sample)",
+      "circuit": "perp_v3",
+      "seconds": 3.32,
+      "queueSeconds": 0.294,
+      "slots": 6,
+      "queueCu": 157295,
+      "queueBytes": 1052,
+      "callbackCu": 421124,
+      "callbackBytes": 3598
+    },
+    {
+      "step": "liquidate alone",
+      "circuit": "liquidate_v3",
+      "seconds": 3.503,
+      "queueSeconds": 0.481,
+      "slots": 6,
+      "queueCu": 142417,
+      "queueBytes": 851,
+      "callbackCu": 406915,
+      "callbackBytes": 3599
+    },
+    {
+      "step": "settle (last)",
+      "circuit": "settle_epoch_v3",
+      "seconds": 2.867,
+      "queueSeconds": 0.345,
+      "slots": 5,
+      "queueCu": 109167,
+      "queueBytes": 615,
+      "callbackCu": 406033,
+      "callbackBytes": 2572
+    }
+  ],
+  "queue": {
+    "notes": {
+      "twoPoolsAtOnceSeconds": 3.38,
+      "behind4OrdersPriority0": {
+        "seconds": 12.69,
+        "keeperLamports": 7213600
+      },
+      "behind4OrdersPriority1": {
+        "seconds": 5.818,
+        "keeperLamports": 7215751
+      },
+      "behind4OrdersPriority1000": {
+        "seconds": 4.764,
+        "keeperLamports": 9365441
+      }
+    },
+    "steps": [
+      {
+        "step": "settle pool 1",
+        "circuit": "settle_epoch_v3",
+        "seconds": 3.02,
+        "queueSeconds": 0.503,
+        "slots": 5,
+        "queueCu": 114343,
+        "queueBytes": 615,
+        "callbackCu": 405922,
+        "callbackBytes": 2572
+      },
+      {
+        "step": "settle pool 2",
+        "circuit": "settle_epoch_v3",
+        "seconds": 3.033,
+        "queueSeconds": 0.516,
+        "slots": 5,
+        "queueCu": 127237,
+        "queueBytes": 615,
+        "callbackCu": 405678,
+        "callbackBytes": 2572
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.455,
+        "queueSeconds": 0.411,
+        "slots": 6,
+        "queueCu": 109297,
+        "queueBytes": 720,
+        "callbackCu": 409562,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.454,
+        "queueSeconds": 0.397,
+        "slots": 6,
+        "queueCu": 100465,
+        "queueBytes": 720,
+        "callbackCu": 408998,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.456,
+        "queueSeconds": 0.433,
+        "slots": 6,
+        "queueCu": 109549,
+        "queueBytes": 720,
+        "callbackCu": 399228,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.459,
+        "queueSeconds": 0.407,
+        "slots": 6,
+        "queueCu": 100203,
+        "queueBytes": 720,
+        "callbackCu": 409115,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.459,
+        "queueSeconds": 0.426,
+        "slots": 6,
+        "queueCu": 104881,
+        "queueBytes": 720,
+        "callbackCu": 399638,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "deposit",
+        "circuit": "deposit_v2",
+        "seconds": 3.461,
+        "queueSeconds": 0.42,
+        "slots": 6,
+        "queueCu": 100213,
+        "queueBytes": 720,
+        "callbackCu": 399379,
+        "callbackBytes": 2588
+      },
+      {
+        "step": "first order, pool 1",
+        "circuit": "perp_v3",
+        "seconds": 3.338,
+        "queueSeconds": 0.322,
+        "slots": 6,
+        "queueCu": 134797,
+        "queueBytes": 1052,
+        "callbackCu": 431315,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "first order, pool 2",
+        "circuit": "perp_v3",
+        "seconds": 3.399,
+        "queueSeconds": 0.384,
+        "slots": 6,
+        "queueCu": 143807,
+        "queueBytes": 1052,
+        "callbackCu": 430925,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "two pools at once",
+        "circuit": "perp_v3",
+        "seconds": 3.363,
+        "queueSeconds": 0.338,
+        "slots": 6,
+        "queueCu": 139360,
+        "queueBytes": 1052,
+        "callbackCu": 431722,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "two pools at once",
+        "circuit": "perp_v3",
+        "seconds": 3.369,
+        "queueSeconds": 0.351,
+        "slots": 6,
+        "queueCu": 134801,
+        "queueBytes": 1052,
+        "callbackCu": 421558,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 0)",
+        "circuit": "perp_v3",
+        "seconds": 3.407,
+        "queueSeconds": 0.369,
+        "slots": 6,
+        "queueCu": 143795,
+        "queueBytes": 1052,
+        "callbackCu": 453642,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 0)",
+        "circuit": "perp_v3",
+        "seconds": 5.91,
+        "queueSeconds": 0.369,
+        "slots": 11,
+        "queueCu": 133930,
+        "queueBytes": 1052,
+        "callbackCu": 445977,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 0)",
+        "circuit": "perp_v3",
+        "seconds": 8.408,
+        "queueSeconds": 0.342,
+        "slots": 16,
+        "queueCu": 138378,
+        "queueBytes": 1052,
+        "callbackCu": 445468,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 0)",
+        "circuit": "perp_v3",
+        "seconds": 10.923,
+        "queueSeconds": 0.369,
+        "slots": 21,
+        "queueCu": 133847,
+        "queueBytes": 1052,
+        "callbackCu": 444182,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "liquidate behind 4 orders, priority 0",
+        "circuit": "liquidate_v3",
+        "seconds": 12.69,
+        "queueSeconds": 0.138,
+        "slots": 25,
+        "queueCu": 123563,
+        "queueBytes": 851,
+        "callbackCu": 414956,
+        "callbackBytes": 3599
+      },
+      {
+        "step": "busy (liquidation priority 1)",
+        "circuit": "perp_v3",
+        "seconds": 3.552,
+        "queueSeconds": 0.515,
+        "slots": 6,
+        "queueCu": 134797,
+        "queueBytes": 1052,
+        "callbackCu": 444095,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "liquidate behind 4 orders, priority 1",
+        "circuit": "liquidate_v3",
+        "seconds": 5.818,
+        "queueSeconds": 0.287,
+        "slots": 11,
+        "queueCu": 128043,
+        "queueBytes": 851,
+        "callbackCu": 426939,
+        "callbackBytes": 3599
+      },
+      {
+        "step": "busy (liquidation priority 1)",
+        "circuit": "perp_v3",
+        "seconds": 9.584,
+        "queueSeconds": 0.54,
+        "slots": 18,
+        "queueCu": 138404,
+        "queueBytes": 1052,
+        "callbackCu": 435412,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 1)",
+        "circuit": "perp_v3",
+        "seconds": 12.585,
+        "queueSeconds": 0.509,
+        "slots": 24,
+        "queueCu": 133852,
+        "queueBytes": 1052,
+        "callbackCu": 444660,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 1)",
+        "circuit": "perp_v3",
+        "seconds": 14.611,
+        "queueSeconds": 0.536,
+        "slots": 29,
+        "queueCu": 142821,
+        "queueBytes": 1052,
+        "callbackCu": 420776,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 1000)",
+        "circuit": "perp_v3",
+        "seconds": 3.009,
+        "queueSeconds": 0.476,
+        "slots": 5,
+        "queueCu": 134775,
+        "queueBytes": 1052,
+        "callbackCu": 443952,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "liquidate behind 4 orders, priority 1000",
+        "circuit": "liquidate_v3",
+        "seconds": 4.764,
+        "queueSeconds": 0.236,
+        "slots": 9,
+        "queueCu": 128043,
+        "queueBytes": 851,
+        "callbackCu": 436834,
+        "callbackBytes": 3599
+      },
+      {
+        "step": "busy (liquidation priority 1000)",
+        "circuit": "perp_v3",
+        "seconds": 8.52,
+        "queueSeconds": 0.477,
+        "slots": 16,
+        "queueCu": 133904,
+        "queueBytes": 1052,
+        "callbackCu": 435821,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 1000)",
+        "circuit": "perp_v3",
+        "seconds": 11.526,
+        "queueSeconds": 0.479,
+        "slots": 22,
+        "queueCu": 160852,
+        "queueBytes": 1052,
+        "callbackCu": 444670,
+        "callbackBytes": 3598
+      },
+      {
+        "step": "busy (liquidation priority 1000)",
+        "circuit": "perp_v3",
+        "seconds": 14.023,
+        "queueSeconds": 0.447,
+        "slots": 27,
+        "queueCu": 133821,
+        "queueBytes": 1052,
+        "callbackCu": 411074,
+        "callbackBytes": 3598
+      }
+    ]
+  }
+}

@@ -896,13 +896,16 @@ mod circuits {
     /// settle_epoch_v2 plus a snapshot of the book, which the program needs for the LPs' share value
     /// (perps.ts `traderLiability`), utilization and the next epoch's limits. The book isn't
     /// re-encrypted or written. `fresh_book`: no perp op has run yet, so the snapshot is zero.
+    ///
+    /// The snapshot is flat, `OpenInterest`'s six fields per market in order: Arcium's callback macro
+    /// can't generate a type for an array of structs.
     #[instruction]
     pub fn settle_epoch_v3(
         flow_in: Enc<Mxe, Flow>,
         fresh: bool,
         book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         fresh_book: bool,
-    ) -> (Enc<Mxe, Flow>, bool, u64, bool, u64, bool, u64, [OpenInterest; MARKETS]) {
+    ) -> (Enc<Mxe, Flow>, bool, u64, bool, u64, bool, u64, [u64; 18]) {
         let stored = flow_in.to_arcis();
         let zero = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
         let mut f = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
@@ -916,6 +919,15 @@ mod circuits {
         }
         let sb = book_in.to_arcis().unpack();
         let book = if fresh_book { [zero_oi(); MARKETS] } else { sb };
+        let mut totals = [0u64; 18];
+        for i in 0..MARKETS {
+            totals[6 * i] = book[i].long_size;
+            totals[6 * i + 1] = book[i].long_value;
+            totals[6 * i + 2] = book[i].long_coll;
+            totals[6 * i + 3] = book[i].short_size;
+            totals[6 * i + 4] = book[i].short_value;
+            totals[6 * i + 5] = book[i].short_coll;
+        }
         let quote_net_in = f.quote_in >= f.quote_out;
         let quote_amt = if quote_net_in { f.quote_in - f.quote_out } else { f.quote_out - f.quote_in };
         let base_net_in = f.base_in >= f.base_out;
@@ -930,7 +942,7 @@ mod circuits {
             base_amt.reveal(),
             shares_net_minted.reveal(),
             shares_amt.reveal(),
-            book.reveal(),
+            totals.reveal(),
         )
     }
 

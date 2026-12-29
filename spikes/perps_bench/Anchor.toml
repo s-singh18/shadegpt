@@ -1,0 +1,16 @@
+[toolchain]
+package_manager = "yarn"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+perps_bench = "8e86tUEm8EX1B1yi3pSiTdQMxcdGJcwzJp8j8hWF6fsk"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[test.validator]
+startup_wait = 10000
