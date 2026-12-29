@@ -1,10 +1,20 @@
 "use client";
 // Try a hypothetical trade against the levers. This runs validateDecision, the exact function
 // the enclave runs before signing, on your latest portfolio snapshot (or a $10k USDC example).
-import { type Amounts, type Asset, type Levers, validateDecision } from "@shade/shared";
+import { type Amounts, type Asset, type Levers, type Violation, validateDecision } from "@shade/shared";
 import { useState } from "react";
 import { usd } from "../ui";
 import { APP_ASSETS } from "./LeverPanel";
+
+/**
+ * The violations worth showing. A trade the balance can't cover is already refused, and its
+ * allocation and reserve-floor checks describe a portfolio that can't exist ("SOL would be 6320%",
+ * "would leave $-198.23"), so those are left out. Display only: the enclave's result is unchanged.
+ */
+export function shownViolations(v: Violation[]): Violation[] {
+  if (!v.some((x) => x.rule === "insufficient_balance")) return v;
+  return v.filter((x) => x.rule !== "max_allocation" && x.rule !== "reserve_floor");
+}
 
 export function GuardrailPreview({
   levers,
@@ -49,7 +59,7 @@ export function GuardrailPreview({
         <p className="rounded-sm border border-good/40 bg-good/5 px-2 py-1 font-mono text-xs uppercase text-good">✓ Allowed: {usd(amount)} would go to the solvers for a quote</p>
       ) : (
         <ul className="space-y-1" data-testid="guardrail-violations">
-          {r.violations.map((v, i) => (
+          {shownViolations(r.violations).map((v, i) => (
             <li key={i} className="flex gap-2 text-bad">
               <span>✗</span>
               <span>{v.message}</span>
