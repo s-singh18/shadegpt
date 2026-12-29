@@ -1,6 +1,6 @@
 # Handoff: upgrade `shade_pool` on devnet to v2 (user reserve positions)
 
-> **Status 2026-12-28: steps 1–6 are done. Devnet runs v2.** The upgrade landed on 2026-12-25 at 20:26 UTC. The devnet suite passed on 2026-12-26 (13 passing, 2 pending, fifth run). The app round trip (12-26 to 12-27) and one live agent swap settled by the keeper (12-28) succeeded. What's left is in [§ Still to test](#still-to-test). The steps below are kept as the record of how it was done.
+> **Status 2026-12-29: steps 1–7 are done. Devnet runs v2.** The upgrade landed on 2026-12-25 at 20:26 UTC. The devnet suite passed on 2026-12-26 (13 passing, 2 pending, fifth run). The app round trip (12-26 to 12-27) and one live agent swap settled by the keeper (12-28) succeeded. The deploy wallet's top-up went back to Phantom on 2026-12-29. What's left is in [§ Still to test](#still-to-test). The steps below are kept as the record of how it was done.
 
 _Written 2026-12-25, when devnet still ran **v1**. v2 is built and passes on localnet (41 Rust unit tests on both builds; localnet suite 13 passing, 2 persist-only pending; `pnpm typecheck`, `pnpm lint` and `pnpm test` clean). The on-chain figures below were read from devnet on 2026-12-25. Read them again before acting._
 
@@ -78,9 +78,15 @@ What v2 is: [solana/pool/README.md](../solana/pool/README.md) § Reserve shares,
 | 12-26 23:55 to 12-27 02:25 | 3 more provides, one of them back out of the reserve, then a settle | ✅ |
 | 12-27 22:39 | unshield after swaps: 5 USDC, then 0.1 SOL arriving unwrapped | ✅ |
 | 12-27 22:42 | Agent access: `SetDelegate` | ✅ |
-| 12-28 00:09 | agent (`EXECUTION_ENABLED=1 POOL_KEEPER=1`, mock engine): Pyth post from the delegate key, delegate-signed swap, rent claimed; keeper settled 4 s later (net 0.0168 SOL / 0.997 USDC) | ✅ |
+| 12-28 00:09 | agent on Autopilot (`ENGINE=nearai EXECUTION_ENABLED=1 POOL_KEEPER=1`), brief "sell about $1 of SOL for USDC": Pyth post from the delegate key, delegate-signed swap, rent claimed; keeper settled 6 s later (net 0.016789506 SOL / 0.996971 USDC, about 37 bps under Pyth: 20 fee, 1 confidence, about 16 skew). Shares unchanged; custody + reserve stayed exactly 0.741 SOL / 40 USDC. Agent key paid 0.000036 SOL, keeper 0.000020 | ✅ |
+| 12-29 05:43–06:23 | guardrail over-limit (§ Still to test 3) on the dev wallet's agent: void, see there | ⚠️ |
+| 12-29 | sweep: 1.931606109 SOL from the deploy wallet to `2H89…aB4` (`2X84b3zn…`), 0.299995 kept | ✅ |
 
-The chain can't show whether each order filled or was refused: that bit is encrypted in the ledger's openings. The settle nets are non-zero and match the sizes, so the swaps filled. Whether the agent's swap was approved by hand (copilot) or sent on autopilot isn't recorded anywhere I could read.
+The chain can't show whether each order filled or was refused: that bit is encrypted in the ledger's openings. The settle nets are non-zero and match the sizes, so the swaps filled. The agent's swap was sent on Autopilot: no approval was involved.
+
+Two things learned on the agent path:
+- **The agent can't read the balance right after Agent access.** `set_delegate` only stores the key; the program re-seals the agent's copy at the ledger's next MPC step (shield, swap or unshield). Until then the agent writes one "can't read your private balance yet" receipt per interval and holds. A tiny shield unblocks it.
+- **The mock engine can't follow a brief.** It only buys, from USDC, an asset the account holds none of. Use `ENGINE=nearai` for brief-driven tests.
 
 ## Still to test
 
@@ -89,9 +95,9 @@ Each costs only fees unless it says otherwise. Ask before any spend. Mark each d
 **Agent (the least tested)**
 1. **Copilot in the app:** with the strategy on Copilot, a proposal appears and waits. Approve it: one delegate swap, the keeper settles, and the receipt shows `ledger-private`. Reject one: nothing is sent.
 2. **Simulated:** restart the agent without `EXECUTION_ENABLED`. An approved proposal returns `simulated`, and nothing reaches the chain.
-3. **Guardrail over-limit:** set the strategy's per-trade limit under the proposed size. The trade is **rejected, not clamped** (rule 2), with no transaction.
+3. **Guardrail over-limit:** set the strategy's per-trade limit under the proposed size. The trade is **rejected, not clamped** (rule 2), with no transaction. ⚠️ 2026-12-29, void on devnet. The lowest Max single trade is $10 (the dev wallet's account showed a $5 ceiling), so the test brief asked for $15. NEAR AI sees the levers in its prompt and held three times instead of proposing over the cap ("max_trade_usd is $5 and the user said not to reduce"), so the code guardrail never ran. No transaction was sent. The code path is covered by `packages/shared/test/guardrails.test.ts` ("rejects rather than clamps") and `agent/test/loop.test.ts` ("the $500 hard cap blocks a bigger LLM proposal"). An on-chain run needs a forced over-cap proposal.
 4. **On-chain cap:** set the ledger cap (Agent access) under the guardrail limit, for example 1 USDC. `ConfidentialSwapExecutor` refuses before sending, so no fee is spent. A raw send would be refused by the program.
-5. **Autopilot:** switch the lever. The agent sends without approval, still inside both limits, and `tradesToday` goes up.
+5. **Autopilot:** switch the lever. The agent sends without approval, still inside both limits, and `tradesToday` goes up. ✅ 2026-12-28 00:09 (the swap above).
 6. **Revoke:** Agent access → Revoke. The agent's next swap is refused (`delegate` null), and the app shows the agent has no access.
 7. **`can_provide` stays off:** the agent reports its reserve position but never provides (v2 follow-up: agent LP needs its own guardrails first).
 
@@ -249,7 +255,8 @@ Then check, writing down what each screen shows:
 
 ### 7. Give back
 
-- After the upgrade, sweep what's left of the top-up from the deploy wallet back to `2H89…aB4`. Ask how much to keep for later runs; keeping about 0.3 SOL was the earlier pattern.
+- After the upgrade, sweep what's left of the top-up from the deploy wallet back to `2H89…aB4`. Ask how much to keep for later runs; keeping about 0.3 SOL was the earlier pattern. ✅ 2026-12-29: 1.931606109 SOL sent (`2X84b3znX45kaSJtUcRhUHyu4rGxxHK75j7R8VLbrCDZdGMdUUWwKCCcDdjNQSLf1jXh7fVYp7RkW3RfdTbtCQAW`). The deploy wallet keeps 0.299995 SOL. The agent key (0.0499) and keeper (0.0100) keep theirs for later agent runs.
+- **What it all cost:** the upgrade kept about 0.197 SOL more of program rent (0.2016 with fees); the 5 suite runs about 0.0357; the app round trip about 0.0098 from Phantom in rent and fees, plus 0.01 sent to the keeper.
 - Computation rent is claimed after each step: the suite logs it, and the app keeps unclaimed offsets in `localStorage`.
 - When devnet testing is finished: run the suite once with `POOL_SWEEP_ALL=1` to empty the fixture signers.
 - The v1 accounts, `pool_v2` pools, ledgers and comp defs can't be closed. `close_ledger` and `close_pool` remain open follow-ups.
@@ -260,9 +267,9 @@ The read-only checks used for this handoff: the program-data size, wallet balanc
 
 ## Afterwards: records to update
 
-- `solana/pool/README.md`: the status block ✅ 2026-12-28. Still to do: § Real clusters (the program size and rent, now about 0.0026 SOL/KB), and the § Test from the app steps (Create pool now sits under Pool admin on `/pool/sol-usdc`; Deposit/Withdraw are now Shield/Unshield).
+- `solana/pool/README.md`: the status block ✅ 2026-12-28; § Real clusters (program size and rent) and § Test from the app (Pool admin, Shield/Unshield, the Add tab, the agent's re-seal wait) ✅ 2026-12-29.
 - `ROADMAP.md`: ✅ done 2026-12-28 (v2, M4 and price posting moved to Completed; the remaining checks are one Next-up item).
 - `docs/handoff-confidential-swap-pool.md`: the M4 status line. ✅ 2026-12-28
-- This file: mark each step done, with the real costs.
+- This file: mark each step done, with the real costs. ✅ 2026-12-29
 - Memory `shade-pool-decisions`: only if a decision changed.
 - `pnpm typecheck` and `pnpm test` before calling it done.
