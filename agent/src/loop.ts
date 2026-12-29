@@ -151,6 +151,11 @@ export interface TickSummary {
   activation: Partial<Record<ActivationOutcome, number>>;
   /** Withdrawal outcomes, counted per kind. Counts only: never which account, never an amount. */
   withdrawals: Partial<Record<WithdrawOutcome, number>>;
+  /**
+   * Evaluations that threw, counted per error class (Error, TypeError, …). Counts only: the message
+   * can carry amounts, so it goes only into the receipt, which is sealed to the owner.
+   */
+  evalErrors: Record<string, number>;
   /** shade_pool keeper outcome this tick (pool-wide, no user data), when a keeper runs. */
   keeper?: string;
 }
@@ -199,6 +204,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     skipped: 0,
     activation: {},
     withdrawals: {},
+    evalErrors: {},
   };
   // Last tick's batch, if it never reached the app. Taken now; merged into this batch at the end.
   const prev = d.outbox?.pending ?? null;
@@ -507,8 +513,10 @@ export async function tick(d: Deps): Promise<TickSummary> {
         o.dirty = true;
         return;
       }
+      const kind = e instanceof Error ? e.name : typeof e;
+      summary.evalErrors[kind] = (summary.evalErrors[kind] ?? 0) + 1;
       const value = await safeValue(o);
-      addReceipt(o, { ...base_(o, value), status: "error", note: "Evaluation failed; holding." });
+      addReceipt(o, { ...base_(o, value), status: "error", note: evalFailedNote(e) });
       o.state.lastEvalAt = now;
       o.dirty = true;
     }
@@ -1017,9 +1025,23 @@ export async function tick(d: Deps): Promise<TickSummary> {
       (summary.staleState ? `, ${summary.staleState} stale checkpoints repaired` : "") +
       activationLog(summary.activation) +
       withdrawalLog(summary.withdrawals) +
+      evalErrorLog(summary.evalErrors) +
       (summary.keeper ? `, pool keeper: ${summary.keeper}` : ""),
   );
   return summary;
+}
+
+/** The receipt note for an evaluation that threw: the cause, cut to fit the note's 500 characters. */
+export function evalFailedNote(e: unknown): string {
+  const msg = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
+  const note = `Evaluation failed; holding.${msg ? ` ${msg}` : ""}`;
+  return note.length > 500 ? `${note.slice(0, 499)}…` : note;
+}
+
+/** ", evaluation errors: Error=2 TypeError=1" — counts per error class only, never a message. */
+function evalErrorLog(errs: TickSummary["evalErrors"]): string {
+  const parts = Object.entries(errs);
+  return parts.length ? `, evaluation errors: ${parts.map(([k, n]) => `${k}=${n}`).join(" ")}` : "";
 }
 
 /** ", withdrawals: sent_near=1" — counts only. Never an account id, never an amount. */

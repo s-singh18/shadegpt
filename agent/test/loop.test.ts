@@ -234,6 +234,24 @@ describe("tick", () => {
     expect((await market.balances(ACCOUNT)).USDC).toBe(5000);
   });
 
+  it("puts the cause of a failed evaluation in the sealed receipt, and only its class in the log", async () => {
+    addStrategy({ autonomy: "autopilot" });
+    const broken: DecisionModel = {
+      decide: async () => {
+        throw new TypeError("Pyth price for SOL/USD is 47 s old");
+      },
+    };
+    const lines: string[] = [];
+    const summary = await tick({ ...deps(broken), log: (m) => lines.push(m) });
+    const [r] = receipts(app.last);
+    expect(r?.status).toBe("error");
+    expect(r?.note).toBe("Evaluation failed; holding. Pyth price for SOL/USD is 47 s old");
+    expect(summary.evalErrors).toEqual({ TypeError: 1 });
+    const line = lines.find((l) => l.startsWith("tick:"))!;
+    expect(line).toContain(", evaluation errors: TypeError=1");
+    expect(line).not.toContain("Pyth");
+  });
+
   it("holds when the model returns garbage", async () => {
     addStrategy({ autonomy: "autopilot" });
     await tick(deps(new MockModel("garbage")));
