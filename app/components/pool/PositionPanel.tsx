@@ -113,7 +113,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
     return (
       <div className="space-y-3 text-sm">
         <p className="text-dim">
-          Unlocking asks your wallet to sign one message. Your balance key is derived from it in this tab and is never sent anywhere; the same wallet always gets the same key.
+          Unlocking asks your wallet to sign one message. Your balance key is derived from it and is never sent anywhere. It stays in this browser, encrypted, until you disconnect.
         </p>
         <Button loading={unlocking} disabled={unlocking} onClick={() => void unlock()}>
           Unlock

@@ -21,7 +21,8 @@ export function WalletPicker() {
     refresh();
     return onWalletsChanged(refresh);
   }, [open]);
-  const last = typeof window === "undefined" ? null : localStorage.getItem(LAST_WALLET);
+  // Only while open: the picker is closed on the server and during hydration, so both render the same.
+  const last = open ? localStorage.getItem(LAST_WALLET) : null;
   const sorted = [...wallets].sort((a, b) => Number(b.name === last) - Number(a.name === last));
 
   return (

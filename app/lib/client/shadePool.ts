@@ -2,8 +2,9 @@
 // balance from the chain, unlocking your ledger key, and running the MPC steps your wallet signs.
 //
 // Your private balance is decrypted here, in the browser, with a key derived from one wallet
-// signature. That key never leaves this tab: not to our server, not to storage. Reload the page and
-// you unlock again (the same signature gives the same key, so the balance is still yours).
+// signature. That key never leaves this browser: it is never sent to our server, and it is kept
+// encrypted in IndexedDB (keystore.ts) until you disconnect or your session ends, so a reload
+// doesn't ask again (the same signature gives the same key, so the balance is still yours).
 import {
   ARCIUM_DEVNET_CLUSTER_OFFSET,
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
@@ -38,6 +39,7 @@ import {
 } from "@shade/shared/shadePool";
 import { type OraclePrice, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
+import { deleteLedgerSecrets, loadLedgerSecret, saveLedgerSecret } from "./keystore";
 import { type OnSent, SOLANA_CLUSTER, SPL, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
 import type { Wallet } from "./wallet";
 
@@ -185,7 +187,7 @@ export function agentCopyPending(ledger: LedgerState, secret: Uint8Array, mxe: U
   }
 }
 
-// ---- the ledger key (memory only) ---------------------------------------------------------------
+// ---- the ledger key ---------------------------------------------------------------
 
 const keys = new Map<string, Uint8Array>();
 const listeners = new Set<() => void>();
@@ -204,9 +206,31 @@ export const ledgerKeyFor = (accountId: string | null): Uint8Array | null => (ac
 export async function unlockLedgerKey(wallet: Wallet): Promise<Uint8Array> {
   const signed = await wallet.signMessage({ message: LEDGER_KEY_MESSAGE, recipient: "shadegpt-ledger-key", nonce: new Uint8Array(32) });
   const secret = ledgerX25519FromSignature(fromB64(signed.signature));
-  keys.set(wallet.accountId, secret);
-  for (const l of listeners) l();
+  holdLedgerKey(wallet.accountId, secret);
+  // Without storage the unlock still works; it just doesn't outlive this tab.
+  await saveLedgerSecret(wallet.accountId, secret).catch(() => {});
   return secret;
+}
+
+function holdLedgerKey(accountId: string, secret: Uint8Array) {
+  keys.set(accountId, secret);
+  for (const l of listeners) l();
+}
+
+/** Open the stored key without a wallet prompt. False when there is none, or it can't be read. */
+export async function restoreLedgerKey(accountId: string): Promise<boolean> {
+  if (keys.has(accountId)) return true;
+  const secret = await loadLedgerSecret(accountId).catch(() => null);
+  if (!secret) return false;
+  holdLedgerKey(accountId, secret);
+  return true;
+}
+
+/** Lock every account: drop the keys from memory and storage. */
+export async function forgetLedgerKeys(): Promise<void> {
+  keys.clear();
+  for (const l of listeners) l();
+  await deleteLedgerSecrets().catch(() => {});
 }
 
 export const ledgerPublicKey = (secret: Uint8Array) => x25519PublicKey(secret);

@@ -116,7 +116,7 @@ Each costs only fees unless it says otherwise. Ask before any spend. Mark each d
 **Pool pages and display**
 16. `/pool`: price, reserve, shielded total, share value and 7d APR match the table above; volume says "hidden"; your position appears after unlock.
 17. `/pool/sol-usdc`: the share-value chart shows the ring's 4 points; the Provide and Withdraw tabs, including the typed-percentage withdraw; Pool admin collapsed.
-18. Reload, then unlock: balances and shares come back verified against the commitment.
+18. Reload: no unlock prompt, and balances and shares come back verified against the commitment. Disconnect, connect again: the wallet asks for the unlock signature again.
 19. A narrow window (phone width) on `/swap`, `/pool` and `/pool/sol-usdc`.
 
 **Later, not needed for M4**

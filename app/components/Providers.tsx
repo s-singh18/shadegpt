@@ -13,6 +13,7 @@ import { type ReactNode, createContext, useCallback, useContext, useEffect, useM
 import { api } from "@/lib/client/api";
 import { acceptSolanaDelegate, verifyEnclave } from "@/lib/client/enclave";
 import { type ReceiptKey, receiptKey } from "@/lib/client/keystore";
+import { SHADE_POOL, forgetLedgerKeys, restoreLedgerKey, unlockLedgerKey } from "@/lib/client/shadePool";
 import { type Wallet, connectWallet, restoreWallet } from "@/lib/client/wallet";
 import { isCancellation } from "@/lib/client/action";
 import { toast } from "@/lib/client/toast";
@@ -128,8 +129,11 @@ export function Providers({ children }: { children: ReactNode }) {
         setDeposits(me.deposits);
         if (me.accountId) {
           setAccountId(me.accountId);
+          void restoreLedgerKey(me.accountId);
           const w = await restoreWallet().catch(() => null);
           if (w && w.accountId === me.accountId) setWallet(w);
+        } else {
+          void forgetLedgerKeys(); // signed out, or the session expired
         }
       } catch (e) {
         setError((e as Error).message);
@@ -172,12 +176,26 @@ export function Providers({ children }: { children: ReactNode }) {
     return r.accountId;
   }, []);
 
+  // Open the private balance as part of connecting, so no page has to ask for it later.
+  const unlockOnConnect = useCallback(async (w: Wallet) => {
+    if (!SHADE_POOL || (await restoreLedgerKey(w.accountId))) return;
+    try {
+      await unlockLedgerKey(w);
+    } catch (e) {
+      const msg = (e as Error)?.message || String(e);
+      // Still signed in: every page that needs the key has its own Unlock button.
+      toast.push({ tone: "warn", title: "Private balance still locked", body: isCancellation(msg) ? "You can unlock it later." : msg });
+    }
+  }, []);
+
   const connect = useCallback(async () => {
     setConnecting(true);
     setError(null);
     try {
-      const id = await signInWith(await connectWallet());
+      const w = await connectWallet();
+      const id = await signInWith(w);
       toast.push({ tone: "good", title: "Connected", body: id });
+      await unlockOnConnect(w);
     } catch (e) {
       const msg = (e as Error)?.message || String(e);
       setError(msg);
@@ -186,11 +204,12 @@ export function Providers({ children }: { children: ReactNode }) {
     } finally {
       setConnecting(false);
     }
-  }, [signInWith]);
+  }, [signInWith, unlockOnConnect]);
 
   const disconnect = useCallback(async () => {
     await api.logout().catch(() => {});
     await wallet?.signOut().catch(() => {});
+    await forgetLedgerKeys();
     setWallet(null);
     setAccountId(null);
   }, [wallet]);

@@ -57,7 +57,7 @@ export function useLedger() {
   return usePolling(on ? pollKeys.ledger(accountId!) : null, on ? load : null, 6_000);
 }
 
-/** This tab's ledger key for the signed-in account, once unlocked. Memory only. */
+/** This tab's ledger key for the signed-in account, once unlocked or restored. */
 export function useLedgerKey(): Uint8Array | null {
   const { accountId } = useApp();
   const get = useCallback(() => ledgerKeyFor(accountId), [accountId]);
