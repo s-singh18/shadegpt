@@ -1,0 +1,366 @@
+"use client";
+// Trading on one curve pool: your private balance in it (shield from the wallet, unshield back) and
+// a sealed swap along its curve. Ledgers are per pool, so this balance is separate from the oracle
+// pool's and from any other curve pool's; the key that opens it is the same one, derived from one
+// wallet signature (shadePool.ts). The order (side, size and its minimum fill) is sealed in this tab
+// to the Arcium cluster; the chain sees only that your ledger was touched.
+import { quoteSwap } from "@shade/shared/amm";
+import { WSOL_MINT } from "@shade/shared";
+import {
+  depositFromWalletIxs,
+  encryptAmmOrder,
+  initLedgerIx,
+  ledgerAddress,
+  swapAmmIx,
+  unwrapSolIxs,
+  withdrawSettled,
+  withdrawToWalletIxs,
+} from "@shade/shared/shadePool";
+import { address, createNoopSigner } from "@solana/kit";
+import { useEffect, useState } from "react";
+import { type CurvePool, curvePoolConfig, readCurveLedger } from "@/lib/client/ammPools";
+import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, minOutFor, parseUnits, shieldable, unitsText } from "@/lib/client/curveTrade";
+import { pollKeys, useCurveLedger, useCurveWallet, useLedgerKey } from "@/lib/client/hooks";
+import { ledgerPublicKey, ledgerRentSol, openLedger } from "@/lib/client/shadePool";
+import { useApp } from "../Providers";
+import { Button, Card, ErrorNote, cx, fmtUnits } from "../ui";
+import { useShadeAction, useUnlock } from "../swap/common";
+
+const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
+const card = "rounded-md border border-line-bright/70 bg-panel/85 p-5";
+
+export interface Pair {
+  base: string;
+  quote: string;
+  /** Decimals of each mint. */
+  bd: number;
+  qd: number;
+}
+
+/** Your ledger on this pool, opened in this tab, and everything the two cards share. */
+function useCurveTrade(pool: CurvePool) {
+  const { accountId } = useApp();
+  const ledger = useCurveLedger(pool.address);
+  const wallet = useCurveWallet(pool.address, pool.state.baseMint, pool.state.quoteMint);
+  const key = useLedgerKey();
+  const l = ledger.data;
+  const opened = l && key && pool.mxeKey ? openLedger(l, key, pool.mxeKey) : null;
+  const reload = accountId
+    ? [pollKeys.curvePool(pool.address), pollKeys.curveLedger(pool.address, accountId), pollKeys.curveWallet(pool.address, accountId)]
+    : [pollKeys.curvePool(pool.address)];
+  const s = pool.state;
+  return {
+    accountId,
+    key,
+    ledger: l,
+    reload,
+    /** Shielded balance in base units; zero before the first shield; null while locked or unreadable. */
+    balance: opened?.verified ? { base: opened.base, quote: opened.quote } : key && accountId && ledger.data === null && !ledger.error ? { base: 0n, quote: 0n } : null,
+    unreadable: !!l?.funded && !!key && !!pool.mxeKey && (!opened || !opened.verified),
+    lastOk: opened?.ok ?? true,
+    /** [base, quote] the wallet holds, null while unread. */
+    wallet: wallet.data,
+    ready: !!pool.mxeKey && pool.compDefsReady && s.flowSeeded && !s.exitMode,
+    pending: !!l && l.pendingSince !== 0n,
+    /** The ledger is idle again: what each MPC step waits for. */
+    idle: async () => (await readCurveLedger(pool.address, accountId!))?.pendingSince === 0n,
+  };
+}
+
+/** Why a pool can't take requests right now, or null when it can. */
+function notReady(pool: CurvePool): string | null {
+  if (pool.state.exitMode) return "This pool is in exit mode: it takes no new requests.";
+  if (!pool.compDefsReady) return "The pool's circuits aren't registered on this cluster yet.";
+  if (!pool.mxeKey) return "The Arcium cluster is still generating the program's key.";
+  if (!pool.state.flowSeeded) return "The pool's first epoch hasn't started (Epoch card).";
+  return null;
+}
+
+/** Your private balance in this pool, and moving funds between it and your wallet. */
+export function CurveBalanceCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
+  const t = useCurveTrade(pool);
+  const { connect, connecting } = useApp();
+  const { unlock, unlocking, error: unlockError } = useUnlock();
+  const { step, send, busy, error } = useShadeAction(t.reload);
+  const [isBase, setIsBase] = useState(false);
+  const [text, setText] = useState("");
+  const s = pool.state;
+  const cfg = curvePoolConfig(s);
+  const symbol = isBase ? pair.base : pair.quote;
+  const decimals = isBase ? pair.bd : pair.qd;
+  const nativeSol = (isBase ? s.baseMint : s.quoteMint) === WSOL_MINT;
+  const amount = parseUnits(text, decimals);
+  const shielded = t.balance ? (isBase ? t.balance.base : t.balance.quote) : null;
+  const held = t.wallet ? t.wallet[isBase ? 0 : 1]! : null;
+  const canShield = held === null ? null : shieldable(held, nativeSol);
+  const settled = !t.ledger || withdrawSettled(t.ledger, s);
+  const blocked = notReady(pool);
+  const opens = !!t.key && !t.ledger;
+  const [rent, setRent] = useState<number | null>(null);
+  useEffect(() => {
+    if (opens) ledgerRentSol().then(setRent, () => {}); // the note reads fine without the number
+  }, [opens]);
+
+  const shield = async () => {
+    if (!amount || !t.key || !t.accountId) return;
+    const owner = t.accountId;
+    const ok = await step(
+      "shield",
+      async (offset) => {
+        const ixs = await depositFromWalletIxs({ cfg, owner: createNoopSigner(address(owner)), pool: pool.address, custody: isBase ? s.custodyBase : s.custodyQuote, offset, isBase, amount });
+        if (t.ledger) return ixs;
+        // The first shield into this pool also opens your ledger here, under this tab's key.
+        const ledger = await ledgerAddress(cfg.programId, pool.address, owner);
+        return [initLedgerIx({ programId: cfg.programId, owner, pool: pool.address, ledger, x25519: ledgerPublicKey(t.key!) }), ...ixs];
+      },
+      `Shielded ${unitsText(amount, decimals)} ${symbol}`,
+      "Shielding into your private balance…",
+      t.idle,
+    );
+    if (ok) setText("");
+  };
+
+  const unshield = async () => {
+    if (!amount || !t.accountId) return;
+    const owner = createNoopSigner(address(t.accountId));
+    const ok = await step(
+      "unshield",
+      (offset) => withdrawToWalletIxs({ cfg, owner, pool: pool.address, offset, isBase, amount }),
+      `Unshielded ${unitsText(amount, decimals)} ${symbol}`,
+      "Unshielding to your wallet…",
+      t.idle,
+    );
+    // The tokens arrive as wrapped SOL: close that account so the wallet holds plain SOL.
+    if (ok && nativeSol) await send("unwrap", () => unwrapSolIxs(owner), "Unwrapped to SOL");
+    if (ok) setText("");
+  };
+
+  let shieldBlock: string | null = null;
+  let unshieldBlock: string | null = null;
+  if (blocked) shieldBlock = unshieldBlock = "Pool not available";
+  else if (busy || t.pending) shieldBlock = unshieldBlock = "Finishing last request…";
+  else if (!amount) shieldBlock = unshieldBlock = "Enter an amount";
+  else {
+    if (canShield === null) shieldBlock = "Reading your wallet…";
+    else if (amount > canShield) shieldBlock = `Not enough ${symbol}`;
+    if (shielded === null) unshieldBlock = "Can't read this balance";
+    else if (amount > shielded) unshieldBlock = `Not enough shielded ${symbol}`;
+    else if (!settled) unshieldBlock = "Epoch settling…";
+  }
+
+  return (
+    <Card title="Your private balance" flat className={card}>
+      {!t.accountId ? (
+        <Button className="w-full" loading={connecting} onClick={() => void connect()}>
+          Connect wallet
+        </Button>
+      ) : !t.key ? (
+        <>
+          <p className="mb-3 text-xs text-faint">Sign one message to open your private balance in this tab. It costs nothing, and the key never leaves this browser.</p>
+          <Button className="w-full" loading={unlocking} onClick={() => void unlock()}>
+            {unlocking ? "Check your wallet…" : "Unlock"}
+          </Button>
+        </>
+      ) : (
+        <>
+          <dl className="grid grid-cols-[auto_1fr_1fr] gap-x-3 gap-y-1 font-mono text-sm" data-testid="curve-balances">
+            <dt />
+            <dd className="text-right text-xs text-faint">Wallet</dd>
+            <dd className="text-right text-xs text-cyan">Shielded</dd>
+            {(
+              [
+                [pair.base, 0, pair.bd],
+                [pair.quote, 1, pair.qd],
+              ] as const
+            ).map(([sym, i, d]) => (
+              <div key={sym} className="contents">
+                <dt className="text-xs text-dim">{sym}</dt>
+                <dd className="text-right">{t.wallet ? fmtUnits(Number(t.wallet[i]) / 10 ** d) : "…"}</dd>
+                <dd className="text-right text-cyan">{t.balance ? fmtUnits(Number(i === 0 ? t.balance.base : t.balance.quote) / 10 ** d) : "—"}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-4 flex gap-2">
+            {[false, true].map((b) => (
+              <button
+                key={String(b)}
+                type="button"
+                aria-pressed={isBase === b}
+                disabled={!!busy}
+                onClick={() => {
+                  setIsBase(b);
+                  setText("");
+                }}
+                className={cx("rounded-sm border px-3 py-1 font-mono text-xs", isBase === b ? "border-accent text-accent" : "border-line-bright text-dim")}
+              >
+                {b ? pair.base : pair.quote}
+              </button>
+            ))}
+          </div>
+          <label className="mt-2 block text-xs text-faint">
+            Amount of {symbol}
+            <input className={input} inputMode="decimal" placeholder="0.0" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value.replace(",", "."))} />
+          </label>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <Button variant="ghost" loading={busy === "shield"} disabled={!!shieldBlock} onClick={() => void shield()}>
+              {busy === "shield" ? "Shielding…" : (shieldBlock ?? "Shield")}
+            </Button>
+            <Button variant="ghost" loading={busy === "unshield" || busy === "unwrap"} disabled={!!unshieldBlock} onClick={() => void unshield()}>
+              {busy === "unshield" ? "Unshielding…" : (unshieldBlock ?? "Unshield")}
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-faint">
+            The amount you shield or unshield is public; what you hold afterwards, and every swap in between, is not. Shield a round amount rather than your exact order
+            size.
+            {opens && ` Your first shield into this pool also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open your balance here.`}
+            {nativeSol && isBase && " Unshielding SOL asks for a second signature, to unwrap it."}
+          </p>
+          {blocked && <p className="mt-2 text-xs text-warn">{blocked}</p>}
+          {t.unreadable && <p className="mt-2 text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
+        </>
+      )}
+      <ErrorNote error={error ?? unlockError} />
+    </Card>
+  );
+}
+
+/** A sealed swap along the pool's curve, from your private balance in this pool. */
+export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
+  const t = useCurveTrade(pool);
+  const { step, busy, error } = useShadeAction(t.reload);
+  const [buyBase, setBuyBase] = useState(true);
+  const [text, setText] = useState("");
+  const [slippageBps, setSlippageBps] = useState<number>(DEFAULT_SLIPPAGE_BPS);
+  const s = pool.state;
+  const cfg = curvePoolConfig(s);
+  const [paySym, getSym] = buyBase ? [pair.quote, pair.base] : [pair.base, pair.quote];
+  const [payD, getD] = buyBase ? [pair.qd, pair.bd] : [pair.bd, pair.qd];
+  const amount = parseUnits(text, payD);
+  // The circuit prices against the reserves at the epoch's start plus this epoch's earlier orders on
+  // the same side, which are sealed. The quote assumes none; with orders already in, the fill can be lower.
+  const q = amount
+    ? quoteSwap({
+        buyBase,
+        amount,
+        minOut: 0n,
+        priceQuote: pool.reserves.quote,
+        priceBase: pool.reserves.base,
+        prevIn: 0n,
+        feeBps: BigInt(s.feeBps),
+        maxFlowBps: pool.config?.maxFlowBps ?? 1000n,
+      })
+    : null;
+  const minOut = q?.ok ? minOutFor(q.out, slippageBps) : null;
+  const shielded = t.balance ? (buyBase ? t.balance.quote : t.balance.base) : null;
+  const blocked = notReady(pool);
+  const refused = q && !q.ok ? { zero_reserve: "The pool is empty.", over_flow_cap: "Over this epoch's flow cap: try a smaller order.", dust: "Too small to fill.", below_min_out: "" }[q.reason!] : null;
+
+  let label = "Swap privately";
+  let disabled = false;
+  if (!t.accountId) [label, disabled] = ["Connect wallet to swap", true];
+  else if (blocked) [label, disabled] = ["Pool not available", true];
+  else if (!t.key) [label, disabled] = ["Unlock your balance first", true];
+  else if (t.unreadable) [label, disabled] = ["Can't read this balance", true];
+  else if (busy) [label, disabled] = ["Swapping…", true];
+  else if (t.pending) [label, disabled] = ["Waiting for your last request…", true];
+  else if (s.settleSince !== 0n || s.closing) [label, disabled] = ["Epoch settling…", true];
+  else if (!amount) [label, disabled] = ["Enter an amount", true];
+  else if (!q?.ok || minOut === null) disabled = true;
+  else if (shielded === null || amount > shielded) [label, disabled] = [`Shield ${paySym} first`, true];
+
+  async function swap() {
+    if (!amount || minOut === null || !t.key || !pool.mxeKey || !t.accountId) return;
+    const owner = t.accountId;
+    const key = t.key;
+    const mxe = pool.mxeKey;
+    const ok = await step(
+      "swap",
+      async (offset) => [
+        await swapAmmIx({
+          cfg,
+          payer: owner,
+          pool: pool.address,
+          ledger: await ledgerAddress(cfg.programId, pool.address, owner),
+          reserveBase: s.reserveBase,
+          reserveQuote: s.reserveQuote,
+          offset,
+          order: encryptAmmOrder(key, mxe, { buyBase, amount, minOut }),
+        }),
+      ],
+      "Swap sealed and filled",
+      "Sealing your order for the Arcium cluster…",
+      t.idle,
+    );
+    if (ok) setText("");
+  }
+
+  return (
+    <Card title="Swap" flat className={card}>
+      <div className="mb-3 flex gap-2">
+        {[true, false].map((b) => (
+          <button
+            key={String(b)}
+            type="button"
+            aria-pressed={buyBase === b}
+            disabled={!!busy}
+            onClick={() => {
+              setBuyBase(b);
+              setText("");
+            }}
+            className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", buyBase === b ? "border-accent text-accent" : "border-line-bright text-dim")}
+          >
+            {b ? `Buy ${pair.base}` : `Sell ${pair.base}`}
+          </button>
+        ))}
+      </div>
+      <label className="text-xs text-faint">
+        <span className="flex justify-between">
+          <span>{paySym} to pay</span>
+          {shielded !== null && shielded > 0n && (
+            <button type="button" className="font-mono text-accent hover:underline" onClick={() => setText(unitsText(shielded, payD))}>
+              Max shielded {fmtUnits(Number(shielded) / 10 ** payD)}
+            </button>
+          )}
+        </span>
+        <input className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value.replace(",", "."))} placeholder="0.0" />
+      </label>
+      <p className="mt-3 font-mono text-sm" data-testid="curve-quote">
+        {q?.ok ? `≈ ${fmtUnits(Number(q.out) / 10 ** getD)} ${getSym}` : refused ? <span className="text-warn">{refused}</span> : "—"}
+      </p>
+      {minOut !== null && (
+        <p className="font-mono text-xs text-dim">
+          At least {fmtUnits(Number(minOut) / 10 ** getD)} {getSym}, or refused
+        </p>
+      )}
+      <div className="mt-3 flex items-center gap-2 text-xs text-faint">
+        <span>Max slippage</span>
+        {SLIPPAGE_BPS.map((b) => (
+          <button
+            key={b}
+            type="button"
+            aria-pressed={slippageBps === b}
+            onClick={() => setSlippageBps(b)}
+            className={cx("rounded-sm border px-2 py-0.5 font-mono", slippageBps === b ? "border-accent text-accent" : "border-line-bright text-dim")}
+          >
+            {b / 100}%
+          </button>
+        ))}
+      </div>
+      <Button className="mt-4 w-full" loading={busy === "swap"} disabled={disabled} onClick={() => void swap()}>
+        {label}
+      </Button>
+      {!t.lastOk && (
+        <p className="mt-2 text-xs text-warn">
+          The pool&apos;s circuit refused your last request: below your minimum fill, over this epoch&apos;s flow cap, or more than your balance. Nothing moved.
+        </p>
+      )}
+      <p className="mt-2 text-xs text-faint">
+        {s.ordersInEpoch > 0
+          ? `${s.ordersInEpoch} order${s.ordersInEpoch === 1 ? " is" : "s are"} already in this epoch. If any are on your side, your fill is lower than this quote; the minimum protects you.`
+          : "The quote is exact for the first order of an epoch. Later orders on the same side pay a little more."}{" "}
+        Your order fills inside your private balance at once; tokens move between the pool&apos;s accounts only as the epoch&apos;s net, when it settles.
+      </p>
+      <ErrorNote error={error} />
+    </Card>
+  );
+}

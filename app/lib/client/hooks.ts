@@ -3,7 +3,7 @@
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
 import { SHADE_POOL, ledgerKeyFor, readLedger, readPool, subscribeLedgerKey } from "./shadePool";
-import { readCurvePool, readCurvePools } from "./ammPools";
+import { readCurveLedger, readCurvePool, readCurvePools, readWalletMints } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
@@ -45,6 +45,8 @@ export const pollKeys = {
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
   curvePools: () => "curve-pools",
   curvePool: (addr: string) => `curve-pool:${addr}`,
+  curveLedger: (pool: string, accountId: string) => `curve-ledger:${pool}:${accountId}`,
+  curveWallet: (pool: string, accountId: string) => `curve-wallet:${pool}:${accountId}`,
 };
 
 /** The shade_pool pool, its public reserves and the MXE key. Null key where shade_pool isn't deployed. */
@@ -196,4 +198,19 @@ export function useCurvePools() {
 export function useCurvePool(addr: string) {
   const load = useCallback(() => readCurvePool(addr), [addr]);
   return usePolling(SHADE_POOL ? pollKeys.curvePool(addr) : null, SHADE_POOL ? load : null, 6_000);
+}
+
+/** The signed-in account's ledger on one curve pool (still encrypted: open it with useLedgerKey). */
+export function useCurveLedger(pool: string) {
+  const { accountId } = useApp();
+  const load = useCallback(() => readCurveLedger(pool, accountId!), [pool, accountId]);
+  const on = !!accountId && !!SHADE_POOL;
+  return usePolling(on ? pollKeys.curveLedger(pool, accountId!) : null, on ? load : null, 6_000);
+}
+
+/** What the connected wallet holds of a curve pool's two mints, in base units: [base, quote]. */
+export function useCurveWallet(pool: string, baseMint: string, quoteMint: string) {
+  const { accountId } = useApp();
+  const load = useCallback(() => readWalletMints(accountId!, [baseMint, quoteMint]), [accountId, baseMint, quoteMint]);
+  return usePolling(accountId ? pollKeys.curveWallet(pool, accountId) : null, accountId ? load : null, 15_000);
 }
