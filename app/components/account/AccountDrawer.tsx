@@ -14,7 +14,7 @@ import { PreviewNote } from "../game";
 import { useApp } from "../Providers";
 import { Drawer, InfoTip, Spinner, cx, fmtUnits, usd } from "../ui";
 import { AgentLedgerCard } from "../swap/AgentLedgerCard";
-import { PrivateBalanceCard } from "../swap/PrivateBalanceCard";
+import { PrivateBalanceBody } from "../swap/PrivateBalanceCard";
 import { human, usePrivateBalance } from "../swap/common";
 import { positionValue } from "../pool/stats";
 import { DayChange, Holdings, MASK, type Snapshot } from "./Holdings";
@@ -154,8 +154,9 @@ function VaultBalance({ hidden }: { hidden: boolean }) {
 
 /** Your private balance at a glance (tradable), and what you have in the pool if anything. */
 function PrivateSummary({ hidden }: { hidden: boolean }) {
-  const { key, balance, shares, pool } = usePrivateBalance();
+  const { key, ledger, balance, shares, pool } = usePrivateBalance();
   if (!key) return <span className="text-xs text-faint">locked</span>;
+  if (pool && !ledger) return <span className="text-xs text-faint">nothing shielded</span>;
   if (!balance) return <span className="text-xs text-faint">…</span>;
   const reserve = pool && shares ? positionValue(pool, shares).usd : 0;
   const text = `${fmtUnits(human(balance.SOL, "SOL"))} SOL · ${fmtUnits(human(balance.USDC, "USDC"))} USDC${reserve > 0 ? ` · ${usd(reserve)} in the pool` : ""}`;
@@ -338,10 +339,10 @@ function AccountDrawer({
             {!live && <WalletLine hidden={hidden} />}
             {SHADE_POOL ? (
               <>
-                <AccountSection id="trading" title="Trading account (private)" open={section === "trading"} aside={<PrivateSummary hidden={hidden} />}>
+                <AccountSection id="trading" title="Private balance" open aside={<PrivateSummary hidden={hidden} />}>
                   <div className="space-y-3">
                     <MoveToPrivate hidden={hidden} />
-                    <PrivateBalanceCard />
+                    <PrivateBalanceBody hidden={hidden} />
                     <ReserveNote />
                   </div>
                 </AccountSection>
@@ -374,6 +375,6 @@ function AccountDrawer({
 function PrivateAgentAccess() {
   const { ledger, pool } = usePrivateBalance();
   if (!pool) return <p className="text-xs text-faint">Reading the pool…</p>;
-  if (!ledger) return <p className="text-sm text-dim">Shield some SOL or USDC first (Trading account, above). Then name your agent here, with the caps it trades under.</p>;
+  if (!ledger) return <p className="text-sm text-dim">Shield some SOL or USDC first (Private balance, above). Then name your agent here, with the caps it trades under.</p>;
   return <AgentLedgerCard />;
 }

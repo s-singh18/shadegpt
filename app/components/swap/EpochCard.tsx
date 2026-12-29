@@ -1,23 +1,15 @@
 "use client";
 // The pool's epoch: orders batch for about a minute, then one settle reveals only the epoch's net
 // flow and moves that net between users' private balances and the pool's liquidity. Settling is
-// permissionless: the agent's keeper does it, and so can anyone here. The Swap page shows it as a
-// card; the pool page embeds the body in its "Epoch" tab.
+// permissionless: the agent's keeper does it, and so can anyone here. Shown in the Swap page's
+// details and the pool page's "Epoch" tab.
 import { settleEpochIx } from "@shade/shared/shadePool";
 import { SHADE_POOL, readPool } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Pill, useNow } from "../ui";
+import { Button, ErrorNote, Pill, useNow } from "../ui";
 import { approxSecs, slotsToSecs, usePrivateBalance, useShadeAction } from "./common";
 
-export function EpochCard() {
-  return <Epoch />;
-}
-
 export function EpochBody() {
-  return <Epoch embedded />;
-}
-
-function Epoch({ embedded }: { embedded?: boolean }) {
   const { accountId } = useApp();
   const { pool } = usePrivateBalance();
   const { step, busy, error } = useShadeAction();
@@ -80,12 +72,6 @@ function Epoch({ embedded }: { embedded?: boolean }) {
       <ErrorNote error={error} />
     </>
   );
-  if (!embedded)
-    return (
-      <Card title={title} titleAside={pill}>
-        {body}
-      </Card>
-    );
   return (
     <section aria-label={title}>
       <p className="mb-3 flex items-center gap-2 text-sm font-semibold">

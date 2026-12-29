@@ -3,13 +3,15 @@
 // (side and size) is encrypted in this tab to the Arcium cluster; the chain sees only that your
 // ledger was touched. It fills inside your private balance at once; tokens move between the pool's
 // accounts only as the epoch's net, when the epoch settles.
-import { PYTH_SOL_USD_PUSH_ACCOUNT, encryptOrder, fillPrice, quoteSwap, refreshPriceIx, swapIx, withdrawSettled, ledgerAddress } from "@shade/shared/shadePool";
-import { useState } from "react";
+import { PYTH_SOL_USD_PUSH_ACCOUNT, encryptOrder, fillPrice, quoteSwap, refreshPriceIx, swapIx, ledgerAddress } from "@shade/shared/shadePool";
+import { useEffect, useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { PYTH_ACCOUNTS, SHADE_POOL, unlockLedgerKey } from "@/lib/client/shadePool";
+import { useWalletHoldings } from "@/lib/client/hooks";
+import { PYTH_ACCOUNTS, SHADE_POOL } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, cx, fmtUnits, useNow } from "../ui";
-import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction } from "./common";
+import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
+import { amountText, swapFunding, walletSpendable } from "./funding";
 
 const other = (s: Side): Side => (s === "SOL" ? "USDC" : "SOL");
 
@@ -22,14 +24,25 @@ function TokenChip({ side }: { side: Side }) {
   );
 }
 
-export function SwapCard() {
-  const { accountId, connect, connecting, requireWallet } = useApp();
+interface SwapCardProps {
+  /** Opens the shield form in the balances card, with what this swap is short by. */
+  onShield: (side: Side, need?: bigint) => void;
+  /** Funds are moving in or out of the shielded balance, so a swap waits. */
+  locked: boolean;
+  onBusy: (busy: boolean) => void;
+}
+
+export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
+  const { accountId, connect, connecting } = useApp();
   const { pool, ledger, key, balance, unreadable, lastOk } = usePrivateBalance();
-  const { step, busy, error, setError } = useShadeAction();
+  const { step, busy, error } = useShadeAction();
+  const { unlock, unlocking, error: unlockError } = useUnlock();
+  const holdings = useWalletHoldings();
   const [sell, setSell] = useState<Side>("USDC");
   const [text, setText] = useState("");
-  const [unlocking, setUnlocking] = useState(false);
   const now = useNow(1000);
+  const swapping = !!busy;
+  useEffect(() => onBusy(swapping), [onBusy, swapping]);
   const buy = other(sell);
   const amount = parseAmount(text, sell);
 
@@ -47,7 +60,15 @@ export function SwapCard() {
       quoteError = (e as Error).message;
     }
   }
-  const have = balance ? balance[sell] : null;
+  const wallet = holdings.data?.amounts;
+  const funding = swapFunding({
+    side: sell,
+    funded: !!ledger?.funded,
+    amount,
+    shielded: balance ? balance[sell] : null,
+    wallet: wallet ? walletSpendable(wallet[sell], sell) : null,
+  });
+  const goShield = (need?: bigint) => onShield(sell, need);
 
   // One button, walking you through whatever comes next.
   let label = "Swap privately";
@@ -69,12 +90,15 @@ export function SwapCard() {
     label = "Pool in exit mode";
     disabled = true;
   } else if (!key) {
-    label = unlocking ? "Check your wallet…" : "Unlock private balance";
+    label = unlocking ? "Check your wallet…" : "Unlock shielded balance";
     onClick = () => void unlock();
-  } else if (!ledger || !ledger.funded) {
-    label = "Shield SOL or USDC to start";
+  } else if (locked) {
+    label = "Moving your funds…";
     disabled = true;
-    hint = "Shield some SOL or USDC into your private balance (right) first. Shielded funds stay yours 1:1.";
+  } else if (!ledger || funding.kind === "start") {
+    label = `Shield ${sell} to start`;
+    onClick = () => goShield(amount ?? undefined);
+    hint = "Move funds from your wallet once, then swap privately as often as you like.";
   } else if (unreadable) {
     label = "Can't read this balance";
     disabled = true;
@@ -89,26 +113,18 @@ export function SwapCard() {
   } else if (!amount) {
     label = "Enter an amount";
     disabled = true;
-  } else if (have !== null && amount > have) {
-    label = `Not enough private ${sell}`;
+  } else if (funding.kind === "shield") {
+    label = funding.label;
+    onClick = () => goShield(funding.shortfall);
+    hint = "Swaps spend your shielded balance only. Your wallet has enough to top it up.";
+  } else if (funding.kind === "short") {
+    label = funding.label;
     disabled = true;
   } else if (stale && !pool?.pyth) {
     label = "No fresh price";
     disabled = true;
   } else if (!quote) {
     disabled = true;
-  }
-
-  async function unlock() {
-    setUnlocking(true);
-    setError(null);
-    try {
-      await unlockLedgerKey(await requireWallet());
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUnlocking(false);
-    }
   }
 
   async function doSwap() {
@@ -145,26 +161,12 @@ export function SwapCard() {
 
   return (
     <section className="rounded-2xl border border-line-bright/70 bg-panel/85 p-4 backdrop-blur sm:p-5" data-testid="swap-card">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex gap-1">
-          <span className="rounded-full bg-accent/15 px-3 py-1.5 text-sm font-semibold text-accent">Private</span>
-          <span className="cursor-not-allowed rounded-full px-3 py-1.5 text-sm text-faint" title="Direct swaps through Jupiter run on mainnet only">
-            Direct
-          </span>
-        </div>
-        {s && (
-          <span className="font-mono text-xs text-faint">
-            fee {s.feeBps / 100}% · price {priceAge === null ? "—" : `${Math.max(0, Math.round(priceAge))} s old`}
-          </span>
-        )}
-      </div>
-
       <div className="rounded-xl border border-line bg-panel-2/70 p-4">
         <div className="flex items-center justify-between text-sm text-dim">
           <span>Sell</span>
-          {have !== null && (
-            <button type="button" className="font-mono text-xs text-faint hover:text-accent" onClick={() => setText(String(human(have, sell)))}>
-              Private: {fmtUnits(human(have, sell))} {sell} · Max
+          {balance && balance[sell] > 0n && (
+            <button type="button" className="font-mono text-xs text-accent hover:underline" onClick={() => setText(amountText(balance[sell], sell))}>
+              Max shielded
             </button>
           )}
         </div>
@@ -197,14 +199,7 @@ export function SwapCard() {
       </div>
 
       <div className="rounded-xl border border-line bg-panel-2/40 p-4">
-        <div className="flex items-center justify-between text-sm text-dim">
-          <span>Buy</span>
-          {balance && (
-            <span className="font-mono text-xs text-faint">
-              Private: {fmtUnits(human(balance[buy], buy))} {buy}
-            </span>
-          )}
-        </div>
+        <p className="text-sm text-dim">Buy</p>
         <div className="mt-2 flex items-center gap-3">
           <span className={cx("min-w-0 flex-1 truncate font-mono text-3xl", fill === null && "text-faint")}>{fill === null ? "0.0" : fmtUnits(fill)}</span>
           <TokenChip side={buy} />
@@ -212,27 +207,19 @@ export function SwapCard() {
       </div>
 
       {quote && (
-        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-xs text-dim">
-          <dt>Fills at</dt>
-          <dd className="text-right">
-            {fmtUnits(Number(quote.fillPrice) / 1e6)} USDC / SOL ({sell === "USDC" ? "ask" : "bid"})
-          </dd>
-          <dt>Spread</dt>
-          <dd className="text-right">{quote.spreadBps} bps, fee included</dd>
-          <dt>Settles</dt>
-          <dd className="text-right">in your private balance, now</dd>
-        </dl>
+        <p className="mt-3 flex flex-wrap justify-between gap-x-4 font-mono text-xs text-dim">
+          <span>1 SOL = {fmtUnits(Number(quote.fillPrice) / 1e6)} USDC</span>
+          <span>cost {quote.spreadBps / 100}%, fee included</span>
+        </p>
       )}
       {quoteError && <p className="mt-3 text-xs text-warn">{quoteError}</p>}
-      {stale && pool?.pyth && <p className="mt-3 text-xs text-dim">The pool&apos;s stored price is old; this swap {PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT) ? "posts a fresh Pyth price and refreshes from it" : "refreshes it from Pyth in the same transaction"}.</p>}
       {!lastOk && <p className="mt-3 text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
 
       <Button className="mt-4 w-full rounded-xl py-3.5 text-base" loading={busy === "swap" || unlocking} disabled={disabled || (!!busy && busy !== "swap")} onClick={onClick}>
         {label}
       </Button>
       {hint && <p className="mt-2 text-center text-xs text-faint">{hint}</p>}
-      {ledger && s && !withdrawSettled(ledger, s) && <p className="mt-2 text-center text-xs text-faint">Withdrawals open once the current epoch settles (about a minute).</p>}
-      <ErrorNote error={error} />
+      <ErrorNote error={error ?? unlockError} />
     </section>
   );
 }

@@ -4,7 +4,7 @@ import type { Instruction } from "@solana/kit";
 import { useState } from "react";
 import { useAction } from "@/lib/client/action";
 import { pollKeys, useLedger, useLedgerKey, useShadePool } from "@/lib/client/hooks";
-import { BASE_DECIMALS, QUOTE_DECIMALS, type StepOptions, agentCopyPending, ledgerIdle, openLedger, runStep } from "@/lib/client/shadePool";
+import { BASE_DECIMALS, QUOTE_DECIMALS, type StepOptions, agentCopyPending, ledgerIdle, openLedger, runStep, unlockLedgerKey } from "@/lib/client/shadePool";
 import { sendInstructions } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 
@@ -47,6 +47,25 @@ export function usePrivateBalance() {
     /** A delegate is named, but the agent's copy is re-sealed to it only at the next MPC step. */
     agentCopyPending: !!l && !!key && !!p?.mxeKey && agentCopyPending(l, key, p.mxeKey),
   };
+}
+
+/** Opens your private balance in this tab: the wallet signs one message, and the key is derived from it. */
+export function useUnlock() {
+  const { requireWallet } = useApp();
+  const [unlocking, setUnlocking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const unlock = async () => {
+    setUnlocking(true);
+    setError(null);
+    try {
+      await unlockLedgerKey(await requireWallet());
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUnlocking(false);
+    }
+  };
+  return { unlock, unlocking, error };
 }
 
 /** Runs wallet actions with the toasts and reloads the rest of the app uses. */

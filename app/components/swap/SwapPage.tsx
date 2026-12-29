@@ -1,20 +1,23 @@
 "use client";
 // The Swap page: private swaps against our own pool (shade_pool on Arcium) on devnet. Layout: the
-// swap card, with price tiles under it; your private balance, the epoch and agent access beside it.
+// swap on the left, your wallet and shielded balances in a card on the right (below it on a phone),
+// then price tiles and the pool and epoch details, folded. Agent access lives in the account drawer.
 import Link from "next/link";
+import { useCallback, useState } from "react";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
+import { useAccountDrawer } from "../account/AccountDrawer";
+import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
-import { Card, Mono, fmtUnits, useNow } from "../ui";
-import { AgentLedgerCard } from "./AgentLedgerCard";
-import { EpochCard } from "./EpochCard";
-import { PrivateBalanceCard } from "./PrivateBalanceCard";
+import { Card, Mono, cx, fmtUnits, useNow } from "../ui";
+import { EpochBody } from "./EpochCard";
+import { type Move, ShieldPanel } from "./ShieldForm";
 import { SwapCard } from "./SwapCard";
-import { human, usePrivateBalance } from "./common";
+import { type Side, human, usePrivateBalance } from "./common";
 
 function Tile({ symbol, sub, price, change }: { symbol: string; sub: React.ReactNode; price: string; change?: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-line-bright/70 bg-panel/85 px-4 py-3">
+    <div className="flex items-center justify-between gap-3 whitespace-nowrap rounded-xl border border-line-bright/70 bg-panel/85 px-3 py-3">
       <div>
         <p className="font-mono text-sm font-semibold">{symbol}</p>
         <p className="font-mono text-xs text-faint">{sub}</p>
@@ -36,7 +39,8 @@ function PriceTiles() {
   const age = pyth ? Math.max(0, Math.round(now / 1000 - pyth.publishTime)) : null;
   const short = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    // Side by side only where each tile fits on one line; the sidebar makes breakpoints a poor guide to that.
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
       <Tile
         symbol="SOL"
         sub={
@@ -45,7 +49,7 @@ function PriceTiles() {
           </a>
         }
         price={sol > 0 ? `$${fmtUnits(sol)}` : "—"}
-        change={age !== null ? `Pyth · ${age} s ago${pyth && pyth.confBps ? ` · ±${pyth.confBps} bps` : ""}` : "pool price"}
+        change={age !== null ? `Pyth${pyth && pyth.confBps ? ` ±${pyth.confBps} bps` : ""} · ${age} s old` : "pool price"}
       />
       <Tile
         symbol="USDC"
@@ -55,7 +59,7 @@ function PriceTiles() {
           </a>
         }
         price="$1.00"
-        change="assumed: the pool prices SOL/USD"
+        change="assumed 1:1 with USD"
       />
     </div>
   );
@@ -65,7 +69,7 @@ function PoolFacts() {
   const { pool } = usePrivateBalance();
   if (!pool?.state) return null;
   return (
-    <Card title="The pool" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
+    <section aria-label="The pool" className="border-t border-dashed border-line pt-4">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
         <dt>Pool liquidity (earns the fee)</dt>
         <dd className="text-right">
@@ -90,30 +94,7 @@ function PoolFacts() {
         </Link>{" "}
         is the other side of every swap, and the fee accrues to it.
       </p>
-    </Card>
-  );
-}
-
-/** The three steps, so nobody mistakes shielding for providing liquidity. */
-const STEPS: [string, string, string][] = [
-  ["1 · Shield", "SOL or USDC moves from your wallet into your private balance, held 1:1. The amount is public.", "public"],
-  ["2 · Swap privately", "Your private balance trades at the Pyth price plus the fee. Size and direction stay encrypted.", "hidden"],
-  ["3 · Unshield", "Back to your wallet once your last swap's epoch has settled (about a minute). The amount is public.", "public"],
-];
-
-function HowItWorks() {
-  return (
-    <ol className="mb-5 grid gap-3 sm:grid-cols-3" aria-label="How private swaps work">
-      {STEPS.map(([title, body, tone]) => (
-        <li key={title} className="rounded-md border border-line-bright/70 bg-panel/85 px-4 py-3">
-          <p className="flex items-center justify-between font-mono text-sm font-semibold">
-            {title}
-            <span className={tone === "hidden" ? "text-xs font-normal text-cyan" : "text-xs font-normal text-faint"}>{tone}</span>
-          </p>
-          <p className="mt-1 text-xs text-dim">{body}</p>
-        </li>
-      ))}
-    </ol>
+    </section>
   );
 }
 
@@ -125,7 +106,14 @@ const PRIVACY = (
 );
 
 export function SwapPage() {
-  const { poolError } = usePrivateBalance();
+  const { accountId } = useApp();
+  const { openAccount } = useAccountDrawer();
+  const { pool, poolError } = usePrivateBalance();
+  const [move, setMove] = useState<Move | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [swapping, setSwapping] = useState(false);
+  const shieldFor = useCallback((side: Side, need?: bigint) => setMove({ out: false, side, need, ask: Date.now() }), []);
+  const balances = !!accountId && !!pool?.state;
   return (
     <>
       <PageTitle kicker="▶ Trade" title="Swap">
@@ -139,19 +127,39 @@ export function SwapPage() {
             {SOLANA_CLUSTER} only. Devnet SOL and USDC have no value, and the pool&apos;s liquidity is seeded by its LP wallet. The pool program has had an internal review, not an external audit.
           </PreviewNote>
           {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
-          <HowItWorks />
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="mx-auto w-full max-w-xl space-y-4">
-              <SwapCard />
-              <PriceTiles />
-              {PRIVACY}
-              <PoolFacts />
+          <div className={cx("@container mx-auto w-full space-y-4", balances ? "max-w-4xl" : "max-w-xl")}>
+            {/* By the space this column has, not the window's: the sidebar takes a varying share of that. */}
+            <div className={cx("grid grid-cols-1 items-start gap-4", balances && "@2xl:grid-cols-[minmax(0,1fr)_19rem]")}>
+              <SwapCard onShield={shieldFor} locked={moving} onBusy={setSwapping} />
+              {balances && (
+                <section aria-label="Your balances" className="rounded-2xl border border-line-bright/70 bg-panel/85 p-4 backdrop-blur" data-testid="balances-card">
+                  <h2 className="mb-3 text-sm font-semibold">Your balances</h2>
+                  <ShieldPanel stacked move={move} setMove={setMove} locked={swapping} onBusy={setMoving} />
+                </section>
+              )}
             </div>
-            <div className="space-y-4">
-              <PrivateBalanceCard />
-              <EpochCard />
-              <AgentLedgerCard />
-            </div>
+            <p className="text-center text-xs text-faint">
+              Hidden: your shielded balance, and each swap&apos;s size and direction. Public: shield and unshield amounts, when you trade, and each epoch&apos;s net flow, which is your order if
+              you&apos;re its only trader.
+              {accountId && (
+                <>
+                  {" "}
+                  Agent access is in{" "}
+                  <button type="button" onClick={() => openAccount("trading")} className="text-accent underline">
+                    your account
+                  </button>
+                  .
+                </>
+              )}
+            </p>
+            <PriceTiles />
+            <Card title="Pool and epoch details" collapsible defaultOpen={false}>
+              <div className="space-y-5">
+                <EpochBody />
+                <PoolFacts />
+                {PRIVACY}
+              </div>
+            </Card>
           </div>
         </>
       )}

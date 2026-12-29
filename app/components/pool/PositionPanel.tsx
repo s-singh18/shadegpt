@@ -7,10 +7,10 @@
 import { encryptLpOrder, fillPrice, ledgerAddress, provideIx, quoteProvide, withdrawSettled } from "@shade/shared/shadePool";
 import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { POSTS_PRICE, SHADE_POOL, priceRefreshIxs, unlockLedgerKey } from "@/lib/client/shadePool";
+import { POSTS_PRICE, SHADE_POOL, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, Loading, cx, fmtUnits, usd } from "../ui";
-import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
+import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
 export type PositionTab = "details" | "add" | "withdraw";
@@ -86,14 +86,14 @@ export function fmtShares(raw: bigint): string {
 }
 
 export function PositionPanel({ tab }: { tab: PositionTab }) {
-  const { accountId, connect, requireWallet } = useApp();
+  const { accountId, connect } = useApp();
   const { pool, ledger, key, balance, shares, unreadable, lastOk } = usePrivateBalance();
-  const { step, busy, error, setError } = useShadeAction();
+  const { step, busy, error } = useShadeAction();
   const [side, setSide] = useState<Side>("USDC");
   const [text, setText] = useState("");
   const [outSide, setOutSide] = useState<Side>("USDC");
   const [pctText, setPctText] = useState("50");
-  const [unlocking, setUnlocking] = useState(false);
+  const { unlock, unlocking, error: unlockError } = useUnlock();
 
   if (!SHADE_POOL) return null;
   if (!accountId) {
@@ -109,18 +109,6 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
   if (!s) return <p className="text-sm text-dim">No pool on this cluster yet. Its admin section is on the left.</p>;
   const cfg = SHADE_POOL;
 
-  async function unlock() {
-    setUnlocking(true);
-    setError(null);
-    try {
-      await unlockLedgerKey(await requireWallet());
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUnlocking(false);
-    }
-  }
-
   if (!key) {
     return (
       <div className="space-y-3 text-sm">
@@ -130,7 +118,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
         <Button loading={unlocking} disabled={unlocking} onClick={() => void unlock()}>
           Unlock
         </Button>
-        <ErrorNote error={error} />
+        <ErrorNote error={unlockError} />
       </div>
     );
   }
