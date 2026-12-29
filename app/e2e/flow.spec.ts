@@ -81,9 +81,9 @@ test("account sidebar opens from the header, with holdings, the trading account 
   const drawer = page.getByRole("dialog", { name: "Account" });
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole("tab", { name: "wallet" })).toHaveAttribute("aria-selected", "true");
-  // The Solana account: the connected wallet, the user's vault, and the agent's delegate on it.
+  // The Solana account: the connected wallet, the user's private balance, and the agent's access to it.
   await expect(drawer.getByTestId("wallet-holdings")).toBeVisible();
-  await expect(drawer.getByText("Trading vault")).toBeVisible();
+  await expect(drawer.getByRole("region", { name: "Private balance" })).toBeVisible();
   await expect(drawer.getByText("Agent access")).toBeVisible();
   // By role: the "Connected" alert names the account too, and it renders inside the open drawer.
   await expect(drawer.getByRole("button", { name: accountId })).toBeVisible();
