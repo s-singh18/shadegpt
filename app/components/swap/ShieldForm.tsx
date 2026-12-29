@@ -45,6 +45,8 @@ function useShield() {
     );
   };
 
+  const unwrap = () => send("unwrap", () => unwrapSolIxs(createNoopSigner(address(accountId!))), "Unwrapped to SOL");
+
   const unshield = async (side: Side, amount: bigint): Promise<boolean> => {
     if (!SHADE_POOL || !pool || !accountId) return false;
     const cfg = SHADE_POOL;
@@ -56,14 +58,18 @@ function useShield() {
       `Unshielded ${fmtUnits(human(amount, side))} ${side}`,
       "Unshielding to your wallet…",
     );
-    // The tokens arrive as wrapped SOL when the callback lands: unwrap them to plain SOL.
-    if (ok && isBase) return send("unwrap", () => unwrapSolIxs(owner), "Unwrapped to SOL");
+    // The tokens arrive as wrapped SOL when the callback lands: unwrap them to plain SOL. If that
+    // fails the unshield still happened, and the wrapped SOL stays on screen with its own button.
+    if (ok && isBase) await unwrap();
     return ok;
   };
 
   return {
     shield,
     unshield,
+    unwrap,
+    /** SOL left in the wallet as wrapped SOL, which the wallet balance leaves out. */
+    wrapped: holdings.data?.wrappedSol ?? 0,
     busy,
     error,
     key,
@@ -200,6 +206,18 @@ export function ShieldPanel({ move, setMove, hidden = false, stacked = false, lo
           )}
         </Pocket>
       </div>
+      {/* Not while a request is pending: unwrapping closes the account an unshield is about to pay into. */}
+      {shield.wrapped > 0 && !shield.pending && (
+        <div className="space-y-2 rounded-xl border border-warn/40 bg-warn/5 p-3" data-testid="wrapped-sol">
+          <p className="text-xs text-dim">
+            Your wallet also holds {hidden ? MASK : fmtUnits(shield.wrapped)} <span className="text-text">wrapped SOL</span>. Unwrap it to use it as SOL.
+          </p>
+          <Button variant="ghost" className={small} loading={busy === "unwrap"} disabled={!!busy || locked} onClick={() => void shield.unwrap()}>
+            Unwrap to SOL
+          </Button>
+          {!move && <ErrorNote error={shield.error} />}
+        </div>
+      )}
       {unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
       <ErrorNote error={error} />
       {!stacked && form}
@@ -232,16 +250,16 @@ function MoveForm({ move, shield: sh, hidden, locked, onClose }: { move: Move; s
     label = "Pool not available";
   } else if (pending || locked) {
     disabled = true;
-    if (!busy) label = "Waiting for your last request…";
+    if (!busy) label = "Finishing last request…";
   } else if (out && !settled) {
     disabled = true;
-    label = "Waiting for the epoch to settle…";
+    label = "Epoch settling…";
   } else if (max === null) {
     disabled = true;
     label = out ? "Can't read this balance" : "Reading your wallet…";
   } else if (amount && amount > max) {
     disabled = true;
-    label = out ? `Not enough shielded ${side}` : `Not enough ${side} in your wallet`;
+    label = out ? `Not enough shielded ${side}` : `Not enough ${side}`;
   }
 
   const submit = async () => {

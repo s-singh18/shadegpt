@@ -8,9 +8,11 @@ import {
   address,
   appendTransactionMessageInstructions,
   compileTransaction,
-  createSolanaRpc,
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
   createTransactionMessage,
   getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
@@ -29,6 +31,7 @@ import {
   zeroAmounts,
 } from "@shade/shared";
 import { resolveSolanaCluster, resolveSolanaRpcUrl } from "../solanaEndpoint";
+import { isNoAnswer, isRateLimited, withRateLimitRetry } from "./rpcRetry";
 import type { Wallet } from "./wallet";
 
 export const SOLANA_CLUSTER: SolanaCluster = resolveSolanaCluster(process.env.NEXT_PUBLIC_SOLANA_CLUSTER);
@@ -58,7 +61,7 @@ export function shownAssets(amounts: Partial<Amounts>): Asset[] {
 /** Wallet Standard chain id for the cluster. */
 export const WALLET_CHAIN = `solana:${SOLANA_CLUSTER === "mainnet-beta" ? "mainnet" : SOLANA_CLUSTER}` as const;
 
-export const rpc = createSolanaRpc(SOLANA_RPC_URL);
+export const rpc = createSolanaRpcFromTransport(withRateLimitRetry(createDefaultRpcTransport({ url: SOLANA_RPC_URL })));
 
 export function explorerUrl(kind: "tx" | "address", id: string): string {
   const q = SOLANA_CLUSTER === "mainnet-beta" ? "" : SOLANA_CLUSTER === "localnet" ? `?cluster=custom&customUrl=${encodeURIComponent(SOLANA_RPC_URL)}` : `?cluster=${SOLANA_CLUSTER}`;
@@ -67,13 +70,17 @@ export function explorerUrl(kind: "tx" | "address", id: string): string {
 
 // ---- reads ------------------------------------------------------------------------------------
 
+/** Base units in an SPL token account's data (the u64 at offset 64); 0 when the account doesn't exist. */
+function tokenAmount(info: { data: readonly [string, string] } | null): bigint {
+  if (!info) return 0n;
+  const data = Uint8Array.from(atob(info.data[0]), (c) => c.charCodeAt(0));
+  return new DataView(data.buffer).getBigUint64(64, true);
+}
+
 /** Base-unit balance of a token account; 0 when the account doesn't exist yet. Other errors throw. */
 async function tokenBalance(account: Address): Promise<bigint> {
   const info = await rpc.getAccountInfo(account, { encoding: "base64", commitment: "confirmed" }).send();
-  if (!info.value) return 0n;
-  // SPL token account: amount is the u64 at offset 64.
-  const data = Uint8Array.from(atob(info.value.data[0]), (c) => c.charCodeAt(0));
-  return new DataView(data.buffer).getBigUint64(64, true);
+  return tokenAmount(info.value);
 }
 
 function human(asset: Asset, base: bigint): number {
@@ -92,18 +99,25 @@ export interface WalletHoldings {
   /** Human units. SOL is the native balance (lamports), not wSOL. */
   amounts: Amounts;
   lamports: bigint;
+  /** SOL sitting in the wallet as wrapped SOL (human units), which `amounts.SOL` leaves out. */
+  wrappedSol: number;
 }
 
-/** What the connected wallet itself holds: native SOL, and each SPL asset's associated account. */
+/** What the connected wallet itself holds: native SOL, and each SPL asset's associated account. One request. */
 export async function readWalletHoldings(owner: string): Promise<WalletHoldings> {
+  const atas = await Promise.all(SOLANA_ASSET_LIST.map((a) => ataAddress(owner, SPL[a].mint!)));
+  const { value } = await rpc.getMultipleAccounts([address(owner), ...atas], { encoding: "base64", commitment: "confirmed" }).send();
+  const [self, ...tokens] = value;
+  const lamports = BigInt(self?.lamports ?? 0n);
   const amounts = zeroAmounts();
-  const { value: lamports } = await rpc.getBalance(address(owner), { commitment: "confirmed" }).send();
+  let wrappedSol = 0;
+  SOLANA_ASSET_LIST.forEach((a, i) => {
+    const held = human(a, tokenAmount(tokens[i] ?? null));
+    if (a === "SOL") wrappedSol = held;
+    else amounts[a] = held;
+  });
   amounts.SOL = Number(lamports) / 1e9;
-  for (const a of SOLANA_ASSET_LIST) {
-    if (a === "SOL") continue;
-    amounts[a] = human(a, await tokenBalance(await ataAddress(owner, SPL[a].mint!)));
-  }
-  return { amounts, lamports };
+  return { amounts, lamports, wrappedSol };
 }
 
 /** Native SOL balance (lamports) of any address. Used to size a delegate fee top-up. */
@@ -139,8 +153,17 @@ export async function readVault(owner: string): Promise<VaultView> {
 
 // ---- writes -----------------------------------------------------------------------------------
 
+/**
+ * The transaction went out, but we couldn't learn whether it landed. Never send it again on this
+ * error: that could do it twice.
+ */
+export class UnconfirmedError extends Error {}
+
+/** Called once the transaction is out, before waiting for it to confirm. */
+export type OnSent = (signature: string) => void;
+
 /** Compile `ixs` with the wallet as fee payer, have it sign and send, and wait for confirmation. */
-export async function sendInstructions(wallet: Wallet, ixs: Instruction[]): Promise<string> {
+export async function sendInstructions(wallet: Wallet, ixs: Instruction[], onSent?: OnSent): Promise<string> {
   const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
   const message = pipe(
     createTransactionMessage({ version: 0 }),
@@ -149,6 +172,7 @@ export async function sendInstructions(wallet: Wallet, ixs: Instruction[]): Prom
     (m) => appendTransactionMessageInstructions(ixs, m),
   );
   const signature = await wallet.sendTransaction(compileTransaction(message));
+  onSent?.(signature);
   await confirm(signature, blockhash.lastValidBlockHeight);
   return signature;
 }
@@ -158,7 +182,7 @@ export async function sendInstructions(wallet: Wallet, ixs: Instruction[]): Prom
  * and confirm. Needs `wallet.signTransaction`. Mind the blockhash: `between` must take well under a
  * minute.
  */
-export async function signThenSend(wallet: Wallet, ixs: Instruction[], between: () => Promise<unknown>): Promise<string> {
+export async function signThenSend(wallet: Wallet, ixs: Instruction[], between: () => Promise<unknown>, onSent?: OnSent): Promise<string> {
   if (!wallet.signTransaction) throw new Error(`${wallet.name} can't sign without sending.`);
   const { value: blockhash } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
   const message = pipe(
@@ -170,23 +194,45 @@ export async function signThenSend(wallet: Wallet, ixs: Instruction[], between: 
   const signed = await wallet.signTransaction(compileTransaction(message));
   await between();
   const signature = await sendSigned(signed);
+  onSent?.(signature);
   await confirm(signature, blockhash.lastValidBlockHeight);
   return signature;
 }
 
 /** Send an already-signed transaction through our RPC. Used when the wallet only signs. */
 export async function sendSigned(tx: Transaction): Promise<string> {
-  return rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64", preflightCommitment: "confirmed" }).send();
+  try {
+    return await rpc.sendTransaction(getBase64EncodedWireTransaction(tx), { encoding: "base64", preflightCommitment: "confirmed" }).send();
+  } catch (e) {
+    // The answer got lost, but the transaction may not have: let `confirm` find out.
+    if (isNoAnswer(e) && !isRateLimited(e)) return getSignatureFromTransaction(tx);
+    throw e;
+  }
 }
 
+const CONFIRM_TIMEOUT_MS = 180_000;
+
+/** Wait for a sent transaction to land. An RPC error here says nothing about the transaction, so it only means "ask again". */
 async function confirm(signature: string, lastValidBlockHeight: bigint): Promise<void> {
-  for (;;) {
+  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+  const landed = async (): Promise<boolean> => {
     const { value } = await rpc.getSignatureStatuses([signature as Parameters<typeof rpc.getSignatureStatuses>[0][number]]).send();
     const s = value[0];
     if (s?.err) throw new Error(`Transaction failed on chain: ${JSON.stringify(s.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`);
-    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) return;
-    const height = await rpc.getBlockHeight({ commitment: "confirmed" }).send();
-    if (height > lastValidBlockHeight) throw new Error("The transaction expired before it landed. Nothing was spent; try again.");
-    await new Promise((r) => setTimeout(r, 800));
+    return s?.confirmationStatus === "confirmed" || s?.confirmationStatus === "finalized";
+  };
+  for (let i = 1; Date.now() < deadline; i++) {
+    try {
+      if (await landed()) return;
+      // The blockhash lasts about a minute, so its expiry needs only an occasional look.
+      if (i % 5 === 0 && (await rpc.getBlockHeight({ commitment: "confirmed" }).send()) > lastValidBlockHeight) {
+        if (await landed()) return; // it made one of the last blocks
+        throw new Error("The transaction expired before it landed. Nothing was spent; try again.");
+      }
+    } catch (e) {
+      if (!isNoAnswer(e)) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
   }
+  throw new UnconfirmedError(`Sent, but the network isn't answering, so we can't tell whether it landed. Check your balances before trying again. Transaction: ${signature}`);
 }

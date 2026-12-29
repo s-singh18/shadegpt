@@ -37,7 +37,7 @@ import {
 } from "@shade/shared/shadePool";
 import { type OraclePrice, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
-import { SOLANA_CLUSTER, SPL, rpc, sendInstructions, signThenSend } from "./solana";
+import { type OnSent, SOLANA_CLUSTER, SPL, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
 import type { Wallet } from "./wallet";
 
 const programId = process.env.NEXT_PUBLIC_SHADE_POOL_PROGRAM_ID || defaultShadePoolProgramId(SOLANA_CLUSTER);
@@ -262,27 +262,34 @@ export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise
   const claims = await claimIxs(payer);
   const { beforeSend } = opts;
   let sentBefore = false;
+  // Remember this step's deposit the moment it is out: if anything after that goes wrong, it can still be reclaimed.
+  const onSent: OnSent = () => setUnclaimed(payer, [...unclaimed(payer).filter((o) => o !== offset), offset]);
   const send = async (ixs: Instruction[]) => {
-    if (beforeSend && wallet.signTransaction) return signThenSend(wallet, ixs, beforeSend);
+    if (beforeSend && wallet.signTransaction) return signThenSend(wallet, ixs, beforeSend, onSent);
     if (beforeSend && !sentBefore) {
       sentBefore = true;
       await beforeSend();
     }
-    return sendInstructions(wallet, ixs);
+    return sendInstructions(wallet, ixs, onSent);
   };
   let signature: string;
   try {
     signature = await send([...claims.ixs, ...(await build(offset))]);
   } catch (e) {
+    // It may have landed: sending the step again could move the funds twice.
+    if (e instanceof UnconfirmedError) throw e;
+    // It definitely didn't happen, so there is no deposit either.
+    setUnclaimed(payer, unclaimed(payer).filter((o) => o !== offset));
     // A claim for a computation that hasn't finalized yet fails the whole transaction: retry the
     // step alone, and leave the claims for next time.
     if (!claims.ixs.length) throw e;
     signature = await send(await build(offset));
     claims.offsets.length = 0;
   }
-  setUnclaimed(payer, [...unclaimed(payer).filter((o) => !claims.offsets.includes(o)), offset]);
+  if (claims.offsets.length) setUnclaimed(payer, unclaimed(payer).filter((o) => !claims.offsets.includes(o)));
   const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
-  while (!(await done())) {
+  // The step is on chain by now, so a read that fails only means "look again".
+  while (!(await done().catch(() => false))) {
     if (Date.now() > deadline) throw new Error("Sent, but the encrypted result hasn't landed after 2 minutes. It usually does; refresh in a minute.");
     await new Promise((r) => setTimeout(r, 1500));
   }
