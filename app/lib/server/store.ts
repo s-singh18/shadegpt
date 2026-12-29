@@ -28,6 +28,19 @@ export function getEnclaveReport(): { report: AttestationReport; updatedAt: numb
   return r ? { report: AttestationReport.parse(p(r.report)), updatedAt: r.updated_at as number } : null;
 }
 
+/** The enclave's AI usage record. Sealed to the enclave's own key: we keep it and hand it back. */
+export function getCreditsState(): SymEnvelope | null {
+  const r = getDb().prepare("SELECT envelope FROM agent_credits WHERE id = 1").get() as Row | undefined;
+  return r ? SymEnvelope.parse(p(r.envelope)) : null;
+}
+
+export function saveCreditsState(envelope: SymEnvelope): void {
+  if (envelope.aad !== aad.credits()) throw new HttpError(400, "bad_request", "Envelope is for a different record.");
+  getDb()
+    .prepare("INSERT INTO agent_credits (id, envelope, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET envelope = excluded.envelope, updated_at = excluded.updated_at")
+    .run(j(envelope), Date.now());
+}
+
 export function getAgentKey(accountId: string): AgentKeyStatement | null {
   const r = getDb().prepare("SELECT statement FROM agent_keys WHERE account_id = ?").get(accountId) as Row | undefined;
   return r ? AgentKeyStatement.parse(p(r.statement)) : null;

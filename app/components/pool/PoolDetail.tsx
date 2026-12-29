@@ -27,6 +27,7 @@ import { human, usePrivateBalance } from "../swap/common";
 import { LiquidityPanel } from "./LiquidityPanel";
 import { PoolChart } from "./PoolChart";
 import { PositionPanel, type PositionTab } from "./PositionPanel";
+import { AiCreditsCard } from "../credits/AiCredits";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
 type BottomTab = "positions" | "balance" | "epoch" | "admin";
@@ -279,6 +280,7 @@ export function PoolDetail({ pair }: { pair: string }) {
                   <PositionPanel tab={side} />
                 </div>
               </section>
+              <AiCreditsCard />
               {s && (
                 <p className="px-1 text-xs text-faint">
                   Pool account{" "}

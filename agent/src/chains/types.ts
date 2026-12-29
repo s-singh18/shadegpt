@@ -9,6 +9,7 @@ import type { Activator } from "../adapters/tradingAccount";
 import type { Withdrawer } from "../adapters/withdraw";
 import type { LpDeps } from "../lp/evaluate";
 import type { PerpDeps } from "../perp/evaluate";
+import type { DepositSource } from "../creditsDesk";
 
 export interface ChainBackend {
   chain: Chain;
@@ -26,6 +27,8 @@ export interface ChainBackend {
   lp?: LpDeps | null;
   /** Perp strategies (Solana): the venue, the hourly candles and the custody mode. */
   perp?: PerpDeps | null;
+  /** Where pool deposits can be checked, for the AI allowance (MARKET=shadepool). */
+  deposits?: DepositSource | null;
   /** One line for the boot log. */
   describe: string;
 }

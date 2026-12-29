@@ -172,6 +172,7 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
       executor: new ConfidentialSwapExecutor(venue, price, (a) => keys.solanaLedgerX25519For(a), { executionEnabled: cfg.executionEnabled, poster }),
       activator: noActivation,
       keeper,
+      deposits: { venue, ledgerKeyFor: (a) => keys.solanaLedgerX25519For(a).secretKey },
       describe: `solana ${cfg.solana.cluster}: shade_pool ${sp.programId} (Arcium cluster ${sp.clusterOffset}), ${cfg.executionEnabled ? "confidential swaps LIVE" : "confidential swaps simulated"}${poster ? ", posts Pyth prices" : ""}${keeper ? `, keeper ${keys.solanaKeeper().publicKey}` : ""}`,
     };
   }

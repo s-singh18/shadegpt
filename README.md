@@ -85,14 +85,15 @@ pnpm --filter ./app test:e2e   # builds, starts app + agent, drives the browser 
   `agent/src/llm/phalaAci.ts` was written from Phala's docs and has not yet run against the live
   gateway (see the integration table).
 - **Metadata.** The agent pulls work and pushes results on a fixed, jittered schedule for all users. Deposit quotes go out from the server, not the browser. Signals are fetched inside the enclave and reduced to numbers. Logs carry counts only. The e2e test greps the database and both logs for a canary thesis.
-- **What the server stores:** account ids, sealed blobs, timestamps, statuses (active/paused, pending/approved…, and a withdrawal's pending/failed), the public attestation report, and the agent-key statements.
+- **What the server stores:** account ids, sealed blobs, timestamps, statuses (active/paused, pending/approved…, and a withdrawal's pending/failed), the public attestation report, and the agent-key statements. With `AI_CREDITS=1`, also one blob with every account's AI usage and proved deposits, sealed by the enclave to itself.
+- **AI allowance (`AI_CREDITS=1`, off by default).** The enclave counts each account's model use against a daily tier set by its pool deposit. A deposit is proved by opening the ledger's on-chain commitment: the browser seals the opening to the enclave (opt-in, and it shows the enclave the whole private balance), or the enclave uses its own copy if it is already the ledger's delegate. A deposit counts after 24 hours, and the enclave re-checks the chain every 10 minutes. Requests and replies use the sealed chat queue at a fixed size, and usage is returned only to a reply key known to be the owner's. Our server could hand the enclave an older usage blob after a restart; that only gives usage back, at our cost.
 
 ## Custody model
 
 ShadeGPT.AI holds no user funds and no key of its own. Each user's capital sits in a trading account
 they fund themselves (testnet mode): the NEAR-implicit account of the enclave's trading key for
 them, which the user's own Transfer creates. Nothing is pooled, and there is no
-platform balance, ledger or credit anywhere in the code — the server stores account ids, sealed
+platform balance or ledger anywhere in the code (the AI allowance is a usage limit, not money) — the server stores account ids, sealed
 blobs, timestamps and statuses, and nothing with an amount in it.
 
 What the agent can do is bounded by that one account. Inside it, the enclave's key is full access:

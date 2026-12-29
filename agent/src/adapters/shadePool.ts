@@ -290,6 +290,9 @@ export const NO_AGENT_ACCESS =
 
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** Whether the owner's ledger names the holder of this x25519 secret as its delegate right now. */
+export const namesAgent = (ledger: LedgerState, ledgerSecret: Uint8Array) => !!ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(ledgerSecret));
+
 // ---- market -------------------------------------------------------------------------------------
 
 export class ShadePoolMarket implements Market {
@@ -328,8 +331,7 @@ export class ShadePoolMarket implements Market {
     if (!ledger.funded) return out;
     // Funded, but this enclave's key isn't the one named (never named, another key, or revoked).
     // Checked before decrypting: a revoked agent can still open the copy it was last sealed.
-    const named = !!ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(secret));
-    if (!named) throw new BalanceUnreadableError(NO_AGENT_ACCESS);
+    if (!namesAgent(ledger, secret)) throw new BalanceUnreadableError(NO_AGENT_ACCESS);
     const bal = readAgentBalance(ledger, secret, await this.venue.mxeKey());
     // Named, but the agent's copy is still sealed to the owner's key: set_delegate only stores the
     // key, and the program re-seals the copy at the ledger's next MPC step. Say so rather than

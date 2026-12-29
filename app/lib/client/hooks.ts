@@ -42,6 +42,7 @@ export const pollKeys = {
   approvals: (accountId: string) => `approvals:${accountId}`,
   shadePool: () => "shade-pool",
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
+  aiCredits: (accountId: string) => `ai-credits:${accountId}`,
 };
 
 /** The shade_pool pool, its public reserves and the MXE key. Null key where shade_pool isn't deployed. */

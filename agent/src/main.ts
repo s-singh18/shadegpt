@@ -7,9 +7,11 @@ import { HttpAppClient } from "./appClient";
 import { LiveSignals, MockSignals } from "./adapters/signals";
 import { createChainBackend } from "./chains";
 import { createChatResponder, httpChatTransport, startChatWorker } from "./chat";
-import { WorkSnapshot, snapshotContextSource } from "./chatContext";
+import { WorkSnapshot, buildChatContext, snapshotContextSource } from "./chatContext";
 import { readConfig } from "./config";
 import { CreditMeter } from "./credits";
+import { CreditStore, httpCreditTransport } from "./creditStore";
+import { CreditsDesk, SWEEP_MS } from "./creditsDesk";
 import { buildReport } from "./enclave/attestation";
 import { loadKeys } from "./enclave/keys";
 import { createDecisionModel } from "./llm/engine";
@@ -33,7 +35,19 @@ async function main(): Promise<void> {
   // Chat reads the user's strategies from the loop's own work fetch (chatContext.ts).
   const workSnapshot = new WorkSnapshot();
   const credits = cfg.credits ? new CreditMeter(cfg.credits) : null;
-  log(`ai credits=${credits ? "on" : "off"}`);
+  log(`ai credits=${credits ? `on${backend.deposits ? "" : " (free tier only: this market can't check pool deposits)"}` : "off"}`);
+  const creditStore = credits ? new CreditStore(credits, keys.stateKey, httpCreditTransport(cfg), log) : null;
+  creditStore?.start();
+  const desk = new CreditsDesk(credits, backend.deposits ?? null, (accountId, key) => buildChatContext(keys, workSnapshot.strategiesFor(accountId), accountId, key) !== null);
+  const sweep = async () => {
+    try {
+      const r = await desk.sweep();
+      if (r.checked) log(`credits: ${r.checked} deposits checked, ${r.changed} waiting for a new proof`);
+    } catch {
+      log("credits: deposits couldn't be checked; will retry");
+    }
+  };
+  const sweepTimer = credits && backend.deposits ? setInterval(() => void sweep(), SWEEP_MS) : null;
   const deps = {
     credits,
     keys,
@@ -100,11 +114,13 @@ async function main(): Promise<void> {
   // Agent chat: its own short poll, so a reply doesn't wait for the next trading tick.
   const responder = createChatResponder(cfg);
   log(`chat=${typeof responder === "string" ? "off (answers with an error)" : `near-ai e2ee ${cfg.nearAi.model}`}`);
-  const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), credits, log });
+  const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), credits, desk, log });
 
   const shutdown = () => {
     stopping = true;
     stopChat();
+    if (sweepTimer) clearInterval(sweepTimer);
+    void creditStore?.stop();
     if (timer) clearTimeout(timer);
     server.close();
   };

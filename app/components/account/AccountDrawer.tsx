@@ -22,8 +22,10 @@ import { MoveToPrivate } from "./MoveToPrivate";
 import { VaultCard } from "./VaultCard";
 import { VaultDelegateCard } from "./VaultDelegateCard";
 import { AgentWalletsBody, agentWalletsOf } from "./AgentWallets";
+import { AiCreditsBody, AiCreditsSync } from "../credits/AiCredits";
+import { useAiCredits } from "../credits/useAiCredits";
 
-type Section = "trading" | "access" | "agents";
+type Section = "trading" | "access" | "agents" | "credits";
 
 interface AccountDrawerState {
   /** Open the sidebar, optionally scrolled to a section. */
@@ -81,6 +83,7 @@ export function AccountDrawerProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
+      {accountId && <AiCreditsSync key={accountId} accountId={accountId} />}
       {accountId && <AccountDrawer open={open} section={section} tab={tab} setTab={setTab} accountId={accountId} onClose={() => setOpen(false)} />}
     </Ctx.Provider>
   );
@@ -129,6 +132,17 @@ function AgentWalletsSection({ data, hidden, open }: { data: ReturnType<typeof u
   return (
     <AccountSection id="agents" title="Agent trading wallets" open={open} aside={<span className="text-xs text-faint">{wallets.length}</span>}>
       <AgentWalletsBody wallets={wallets} hidden={hidden} />
+    </AccountSection>
+  );
+}
+
+/** Today's AI allowance. Absent when this agent doesn't meter AI, or hasn't answered. */
+function AiCreditsSection({ hidden, open }: { hidden: boolean; open: boolean }) {
+  const { data } = useAiCredits();
+  if (!data?.enabled) return null;
+  return (
+    <AccountSection id="credits" title="AI credits" open={open} aside={<span className="text-xs text-faint">{hidden ? MASK : (data.account?.tier ?? "Free")}</span>}>
+      <AiCreditsBody hidden={hidden} />
     </AccountSection>
   );
 }
@@ -336,6 +350,7 @@ function AccountDrawer({
               </PreviewNote>
             )}
             <Holdings data={data} hidden={hidden} />
+            {open && <AiCreditsSection hidden={hidden} open={section === "credits"} />}
             {!live && <WalletLine hidden={hidden} />}
             {SHADE_POOL ? (
               <>

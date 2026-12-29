@@ -58,7 +58,7 @@ import {
   zeroAmounts,
 } from "@shade/shared";
 import { z } from "zod";
-import { type CreditMeter, OUT_OF_CREDITS } from "./credits";
+import type { CreditMeter } from "./credits";
 import type { AppClient } from "./appClient";
 import type { Executor, ExecutionResult } from "./adapters/execution";
 import { BalanceUnreadableError, type Market, type Quote } from "./adapters/market";
@@ -706,9 +706,10 @@ export async function tick(d: Deps): Promise<TickSummary> {
         return;
       }
       // Out of AI allowance: hold without the model. Exits above already ran, so a stop still fires.
-      if (d.credits && !d.credits.allowance(o.work.accountId).allowed) {
+      const outOfCredits = d.credits?.allowance(o.work.accountId).notice;
+      if (d.credits && outOfCredits) {
         summary.skipped++;
-        if (d.credits.firstNotice(o.work.id)) addReceipt(o, { ...r, status: "hold", note: `${OUT_OF_CREDITS} The agent holds until then; stop-loss and take-profit still run.` });
+        if (d.credits.firstNotice(o.work.id)) addReceipt(o, { ...r, status: "hold", note: `${outOfCredits} The agent holds until then; stop-loss and take-profit still run.` });
         return;
       }
       const llm = await d.model.decide({ thesis, levers, balances, prices: px, signals, state: o.state, memory: o.memory, now });

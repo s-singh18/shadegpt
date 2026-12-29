@@ -150,6 +150,8 @@ export const aad = {
   approvalAgent: (approvalId: string) => `approval-agent:${approvalId}`,
   snapshot: (accountId: string) => `snapshot:${accountId}`,
   state: (strategyId: string) => `state:${strategyId}`,
+  /** Every account's AI usage and proved deposits, sealed under the enclave's state key (agent/src/creditStore.ts). */
+  credits: () => "credits",
   /** The browser's long-term memory digest for one strategy, sealed to the enclave. */
   memory: (strategyId: string, accountId: string) => `memory:${strategyId}:${accountId}`,
   /** The user's signed recovery-key authorization for their trading account, sealed to the enclave. */

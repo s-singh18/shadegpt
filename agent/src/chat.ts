@@ -13,15 +13,18 @@ import {
   type ChatReplyPayload,
   ChatRequestPayload,
   ChatWork,
+  CreditsRequestPayload,
   type SealedEnvelope,
   chatAad,
   fromB64,
   open,
   seal,
 } from "@shade/shared";
+import { z } from "zod";
 import type { AgentConfig } from "./config";
 import type { ChatContext, ChatContextSource } from "./chatContext";
-import { type CreditMeter, OUT_OF_CREDITS, type TokenUsage, usageOf } from "./credits";
+import { type CreditMeter, type TokenUsage, usageOf } from "./credits";
+import type { CreditsDesk } from "./creditsDesk";
 import type { EnclaveKeys } from "./enclave/keys";
 import { REQUEST_TIMEOUT_MS } from "./llm/model";
 
@@ -149,20 +152,23 @@ export async function handleChatRequest(
   now: () => number = Date.now,
   contextSource: ChatContextSource | null = null,
   credits: CreditMeter | null = null,
+  desk: CreditsDesk | null = null,
 ): Promise<SealedEnvelope | null> {
-  let req: ChatRequestPayload;
+  let req: ChatRequestPayload | CreditsRequestPayload;
   try {
-    req = open(keys.encSecret, r.envelope, chatAad.request(r.id, r.accountId), ChatRequestPayload);
+    req = open(keys.encSecret, r.envelope, chatAad.request(r.id, r.accountId), z.union([CreditsRequestPayload, ChatRequestPayload]));
   } catch {
     return null;
   }
   if (req.requestId !== r.id || req.accountId !== r.accountId) return null;
+  if ("kind" in req) return desk ? seal(fromB64(req.replyPubKey), chatAad.reply(r.id, r.accountId), await desk.answer(req)) : null;
+  const notice = credits?.allowance(r.accountId).notice;
   const base = { v: 1 as const, requestId: r.id };
   let reply: ChatReplyPayload;
   if (typeof responder === "string") {
     reply = { ...base, text: "", provider: "mock", model: "none", encrypted: false, responseVerified: null, error: responder, repliedAt: now() };
-  } else if (credits && !credits.allowance(r.accountId).allowed) {
-    reply = { ...base, text: "", provider: "near-ai", model: "none", encrypted: false, responseVerified: null, error: OUT_OF_CREDITS, repliedAt: now() };
+  } else if (notice) {
+    reply = { ...base, text: "", provider: "near-ai", model: "none", encrypted: false, responseVerified: null, error: notice, repliedAt: now() };
   } else {
     try {
       let context: ChatContext | null = null;
@@ -190,6 +196,8 @@ export interface ChatWorkerDeps {
   context?: ChatContextSource | null;
   /** The AI allowance; null when it is off. */
   credits?: CreditMeter | null;
+  /** Answers the browser about its allowance, on the same queue. */
+  desk?: CreditsDesk | null;
   log: (msg: string) => void;
   intervalMs?: number;
   maxInFlight?: number;
@@ -206,7 +214,7 @@ export function startChatWorker(d: ChatWorkerDeps): () => void {
 
   const serve = async (r: ChatWork["requests"][number]) => {
     try {
-      const envelope = await handleChatRequest(d.keys, d.responder, r, Date.now, d.context ?? null, d.credits ?? null);
+      const envelope = await handleChatRequest(d.keys, d.responder, r, Date.now, d.context ?? null, d.credits ?? null, d.desk ?? null);
       if (envelope) await d.transport.push({ id: r.id, accountId: r.accountId, envelope });
       else d.log("chat: 1 turn could not be opened");
     } catch (e) {

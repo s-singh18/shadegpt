@@ -128,6 +128,11 @@ function applySchema(db: DatabaseSync): void {
       report     TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS agent_credits (
+      id         INTEGER PRIMARY KEY CHECK (id = 1),
+      envelope   TEXT NOT NULL,             -- everyone's AI usage, sealed by the enclave to itself
+      updated_at INTEGER NOT NULL
+    );
   `);
   migrate(db);
 }

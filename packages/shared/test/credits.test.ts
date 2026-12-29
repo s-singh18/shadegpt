@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAY_MS, DEFAULT_CREDIT_TIERS, NO_DEPOSIT, checkCreditTiers, eligibleLp, recordLedgerChange, recordProof, tierFor, usageCostMicros } from "../src/credits";
+import { DAY_MS, DEFAULT_CREDIT_TIERS, NO_DEPOSIT, checkCreditTiers, decodeOpening, eligibleLp, encodeOpening, nextTierAt, recordLedgerChange, recordProof, tierFor, usageCostMicros } from "../src/credits";
 
 const usd = (n: number) => BigInt(n) * 1_000_000n;
 const H = 3_600_000;
@@ -34,7 +34,30 @@ describe("the deposit that counts", () => {
     r = recordLedgerChange(recordLedgerChange(r, 2 * DAY_MS), 2 * DAY_MS + 5 * H);
     expect(eligibleLp(r, 3 * DAY_MS - 1)).toBe(usd(1_000));
     expect(eligibleLp(r, 3 * DAY_MS)).toBe(0n);
-    expect(eligibleLp(recordProof(r, usd(1_000), 3 * DAY_MS), 3 * DAY_MS)).toBe(usd(1_000));
+    r = recordProof(r, usd(1_000), 3 * DAY_MS);
+    expect(eligibleLp(r, 3 * DAY_MS)).toBe(0n);
+    expect(eligibleLp(r, 4 * DAY_MS)).toBe(usd(1_000));
+  });
+  it("continues through a change proved within the hour", () => {
+    let r = recordLedgerChange(recordProof(NO_DEPOSIT, usd(1_000), 0), 2 * DAY_MS);
+    r = recordProof(r, usd(1_200), 2 * DAY_MS + H);
+    expect(eligibleLp(r, 2 * DAY_MS + H)).toBe(usd(1_000));
+  });
+  it("one brief deposit a day doesn't hold a tier", () => {
+    let r = recordProof(NO_DEPOSIT, usd(10_000), 0);
+    r = recordLedgerChange(r, 60_000); // withdrawn a minute later
+    for (let d = 1; d < 6; d++) {
+      r = recordLedgerChange(recordProof(r, usd(10_000), d * DAY_MS - H), d * DAY_MS - H + 60_000);
+      expect(eligibleLp(r, d * DAY_MS), `day ${d}`).toBe(0n);
+    }
+  });
+  it("says when a new deposit starts to count", () => {
+    let r = recordProof(NO_DEPOSIT, usd(1_000), 0);
+    expect(nextTierAt(r, DEFAULT_CREDIT_TIERS, H)).toMatchObject({ tier: { name: "Silver" }, at: DAY_MS });
+    expect(nextTierAt(r, DEFAULT_CREDIT_TIERS, DAY_MS)).toBeNull();
+    r = recordProof(r, usd(10_000), 2 * DAY_MS);
+    r = recordProof(r, usd(10_500), 2 * DAY_MS + H);
+    expect(nextTierAt(r, DEFAULT_CREDIT_TIERS, 2 * DAY_MS + H)).toMatchObject({ tier: { name: "Gold" }, at: 3 * DAY_MS });
   });
   it("doesn't grow without bound", () => {
     let r = NO_DEPOSIT;
@@ -46,4 +69,10 @@ describe("the deposit that counts", () => {
 it("prices a call from its tokens, rounding up", () => {
   expect(usageCostMicros({ promptTokens: 1_000, completionTokens: 100 }, { in: 0.06, out: 0.36 })).toBe(96n);
   expect(usageCostMicros({ promptTokens: 1, completionTokens: 0 }, { in: 0.06, out: 0.36 })).toBe(1n);
+});
+
+it("encodes every opening at the same length", () => {
+  const o = { quote: 1n, base: (1n << 64n) - 1n, shares: 0n, salt: (1n << 128n) - 2n };
+  expect(encodeOpening(o)).toHaveLength(80);
+  expect(decodeOpening(encodeOpening(o))).toEqual({ ...o, ok: true });
 });
