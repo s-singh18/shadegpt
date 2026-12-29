@@ -1,0 +1,184 @@
+"use client";
+// Your positions and history. Once perps are on chain these are decrypted in this tab with your key.
+import { liquidationPrice } from "@shade/shared";
+import { useState } from "react";
+import { STALE, addToPerp, closePerp } from "@/lib/client/perpsStore";
+import { PERP_PARAMS, PERP_SYMBOLS, fmtPrice } from "@/lib/perps/markets";
+import { type HistoryRow, type OpenedPosition, REFUSAL_TEXT, type SampleState, livePnl } from "@/lib/perps/sample";
+import { parseAmount } from "../swap/common";
+import { Button, ErrorNote, Tabs, cx, fmtUnits, tabPanelId } from "../ui";
+
+export type BottomTab = "positions" | "orders" | "history";
+const money = (micros: bigint) => fmtPrice(Number(micros) / 1e6);
+const signed = (micros: bigint) => `${micros < 0n ? "−" : "+"}${money(micros < 0n ? -micros : micros)}`;
+const Th = ({ children }: { children?: React.ReactNode }) => <th className="whitespace-nowrap px-3 py-2 text-left font-normal">{children}</th>;
+const Td = ({ children, className }: { children: React.ReactNode; className?: string }) => <td className={cx("whitespace-nowrap px-3 py-2.5 font-mono", className)}>{children}</td>;
+const SideTag = ({ market, isLong }: { market: number; isLong: boolean }) => (
+  <>
+    {PERP_SYMBOLS[market]} <span className={isLong ? "text-good" : "text-bad"}>{isLong ? "Long" : "Short"}</span>
+  </>
+);
+const Quiet = ({ children }: { children: React.ReactNode }) => <p className="px-3 py-8 text-center text-sm text-faint">{children}</p>;
+
+const KIND: Record<HistoryRow["kind"], string> = { opened: "Opened", closed: "Closed", liquidated: "Liquidated", added: "Added collateral" };
+
+export function Positions({ sample, mids, tab, onTab }: { sample: SampleState; mids: bigint[]; tab: BottomTab; onTab: (t: BottomTab) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState<number | null>(null);
+  const [text, setText] = useState("");
+  const report = (r: ReturnType<typeof closePerp>) => {
+    setError(r === null ? null : r === "stale" ? STALE : REFUSAL_TEXT[r]);
+    return r === null;
+  };
+  const add = (id: number) => {
+    const n = parseAmount(text, "USDC");
+    if (!n) return setError(REFUSAL_TEXT.empty);
+    if (report(addToPerp(id, n))) setAdding(null);
+  };
+
+  const row = (p: OpenedPosition) => {
+    const { pos } = p;
+    const pnl = livePnl(sample, p, mids);
+    const pct = (Number(pnl) / Number(pos.collateral)) * 100;
+    return (
+      <tr key={p.id} className="border-t border-line" data-testid="position-row">
+        <Td>
+          <SideTag market={pos.market} isLong={pos.isLong} />
+        </Td>
+        <Td>
+          {fmtUnits(Number(pos.size) / 1e9)} <span className="text-faint">{money((pos.size * mids[pos.market]!) / 1_000_000_000n)}</span>
+        </Td>
+        <Td>{money(pos.entryPrice)}</Td>
+        <Td>{money(mids[pos.market]!)}</Td>
+        <Td className="text-warn">{money(liquidationPrice(pos, sample.idx, PERP_PARAMS))}</Td>
+        <Td>{money(pos.collateral)}</Td>
+        <Td className={pnl >= 0n ? "text-good" : "text-bad"}>
+          {signed(pnl)} ({pct.toFixed(1)}%)
+        </Td>
+        <Td>
+          {adding === p.id ? (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                add(p.id);
+              }}
+            >
+              <input
+                autoFocus
+                aria-label="USDC to add"
+                inputMode="decimal"
+                placeholder="USDC"
+                value={text}
+                onChange={(e) => setText(e.target.value.replace(",", "."))}
+                className="w-20 rounded-sm border border-line bg-panel-2 px-2 py-1 text-sm outline-none focus:border-accent/60"
+              />
+              <Button type="submit" variant="ghost" className="px-2 py-1 text-xs">
+                Add
+              </Button>
+              <button type="button" className="px-1 text-xs text-dim hover:text-text" onClick={() => setAdding(null)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <span className="flex gap-1.5">
+              <Button
+                variant="ghost"
+                className="px-2 py-1 text-xs"
+                onClick={() => {
+                  setAdding(p.id);
+                  setText("");
+                  setError(null);
+                }}
+              >
+                Add collateral
+              </Button>
+              <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => report(closePerp(p.id))}>
+                Close
+              </Button>
+            </span>
+          )}
+        </Td>
+      </tr>
+    );
+  };
+
+  return (
+    <section className="rounded-md border border-line-bright/70 bg-panel/85 backdrop-blur" aria-label="Your sample positions">
+      <Tabs
+        label="Your activity"
+        idBase="perps"
+        value={tab}
+        onChange={onTab}
+        tabs={[
+          { value: "positions", label: `Positions (${sample.positions.length})` },
+          { value: "orders", label: "Orders" },
+          { value: "history", label: "History" },
+        ]}
+      />
+      <div id={tabPanelId("perps", tab)} role="tabpanel" aria-labelledby={`perps-tab-${tab}`} className="overflow-x-auto text-sm">
+        {tab === "positions" &&
+          (sample.positions.length === 0 ? (
+            <Quiet>No open positions.</Quiet>
+          ) : (
+            <table className="w-full">
+              <thead className="text-xs text-faint">
+                <tr>
+                  <Th>Position</Th>
+                  <Th>Size</Th>
+                  <Th>Entry</Th>
+                  <Th>Mark</Th>
+                  <Th>Liquidation</Th>
+                  <Th>Collateral</Th>
+                  <Th>PnL after borrow</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>{sample.positions.map(row)}</tbody>
+            </table>
+          ))}
+        {tab === "orders" && <Quiet>Limit orders, take profit and stop loss are planned.</Quiet>}
+        {tab === "history" &&
+          (sample.history.length === 0 ? (
+            <Quiet>Nothing yet.</Quiet>
+          ) : (
+            <table className="w-full">
+              <thead className="text-xs text-faint">
+                <tr>
+                  <Th>Time</Th>
+                  <Th>Action</Th>
+                  <Th>Position</Th>
+                  <Th>Size</Th>
+                  <Th>Price</Th>
+                  <Th>Net after fees</Th>
+                  <Th>USDC / SOL</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {sample.history.map((h) => (
+                  <tr key={h.id} className="border-t border-line">
+                    <Td className="text-dim">{new Date(h.at).toLocaleTimeString("en-US", { hour12: false })}</Td>
+                    <Td className={h.kind === "liquidated" ? "text-warn" : undefined}>{KIND[h.kind]}</Td>
+                    <Td>
+                      <SideTag market={h.market} isLong={h.isLong} />
+                    </Td>
+                    <Td>{fmtUnits(Number(h.size) / 1e9)}</Td>
+                    <Td>{h.kind === "added" ? "–" : money(h.price)}</Td>
+                    <Td className={h.net === null ? "text-faint" : h.net >= 0n ? "text-good" : "text-bad"}>{h.net === null ? "–" : signed(h.net)}</Td>
+                    <Td className="text-dim">
+                      {h.payout
+                        ? `received ${fmtUnits(Number(h.payout.quote) / 1e6)} USDC${h.payout.base > 0n ? ` + ${fmtUnits(Number(h.payout.base) / 1e9)} SOL` : ""}`
+                        : `put in ${fmtUnits(Number(h.amount ?? 0n) / 1e6)} USDC`}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
+      </div>
+      <div className="px-3 pb-2">
+        <ErrorNote error={error} />
+      </div>
+    </section>
+  );
+}

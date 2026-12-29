@@ -13,7 +13,7 @@ import { VAULT_PROGRAM_ID, readVault, readWalletHoldings } from "./solana";
  * Reads a resource that is polled once for the whole app: every hook with the same key shares one
  * timer and one request. A null key or load means "not yet", and nothing is fetched.
  */
-function usePolling<T>(key: string | null, load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; reload: () => Promise<void> } {
+export function usePolling<T>(key: string | null, load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; reload: () => Promise<void> } {
   const subscribe = useCallback(
     (onChange: () => void) => (key && load ? subscribePoll(key, load, intervalMs, onChange) : () => {}),
     [key, load, intervalMs],

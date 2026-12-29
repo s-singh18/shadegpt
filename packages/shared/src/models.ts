@@ -64,6 +64,8 @@ export const MODEL_CATALOG: readonly ModelInfo[] = [
     providerModel: "z-ai/glm-5.3-flash",
     privacy: "e2ee-model",
     devOnly: false,
+    // NEAR AI's models page, 2026-12-29. Cached input is $0.012; we charge the full input price.
+    pricePer1M: { in: 0.08, out: 0.5 },
     evals: [],
     note: "The default. The prompt is encrypted to the model's own attested key, so nothing in front of the model can read it.",
   },

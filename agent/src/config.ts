@@ -1,7 +1,7 @@
 // Agent configuration from the environment. Production refuses every dev/mock setting unless
 // ALLOW_DEV=1, so a misconfigured deploy fails loudly rather than running unattested.
 import type { CreditsConfig } from "./credits";
-import { CHAINS, type Chain, SOLANA_CLUSTERS, WSOL_MINT, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress, solanaAssets, DEFAULT_CREDIT_TIERS } from "@shade/shared";
+import { CHAINS, type Chain, SOLANA_CLUSTERS, WSOL_MINT, defaultVaultProgramId, type SolanaCluster, TESTNET_REF_POOL_ID, isSolanaAddress, solanaAssets, DEFAULT_CREDIT_TIERS, MODEL_CATALOG, type TokenPrice } from "@shade/shared";
 import { ARCIUM_DEVNET_CLUSTER_OFFSET, DEVNET_PYTH_SOL_USD_ACCOUNTS, defaultShadePoolProgramId } from "@shade/shared/shadePool";
 
 /** The subset of OpenAI-compatible reasoning_effort values the inference providers accept. */
@@ -244,6 +244,17 @@ function rpcCheckUrls(env: NodeJS.ProcessEnv, cfg: AgentConfig): string[] {
   return urls;
 }
 
+/**
+ * USD per 1M tokens for the AI allowance: the dearer of the chat model (always NEAR AI) and the
+ * decision engine's, from the catalog. A model the catalog has no price for is charged at the top of
+ * NEAR AI's own list ($2 in, $10 out), so an unknown price never undercounts. AI_CREDITS_PRICE_* wins.
+ */
+function creditPrice(env: NodeJS.ProcessEnv): TokenPrice {
+  const used = [env.NEARAI_MODEL || "z-ai/glm-5.3-flash", ...(env.ENGINE === "phala" ? [env.PHALA_MODEL || "qwen/qwen4-35b-a3b"] : [])];
+  const prices = used.map((m) => MODEL_CATALOG.find((c) => c.providerModel === m)?.pricePer1M ?? { in: 2, out: 10 });
+  return { in: num(env, "AI_CREDITS_PRICE_IN", Math.max(...prices.map((p) => p.in))), out: num(env, "AI_CREDITS_PRICE_OUT", Math.max(...prices.map((p) => p.out))) };
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   const production = env.NODE_ENV === "production";
   const cfg: AgentConfig = {
@@ -324,8 +335,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
       env.AI_CREDITS === "1"
         ? {
             tiers: DEFAULT_CREDIT_TIERS,
-            // USD per 1M tokens. Assumed, not looked up: set both from the provider's price list.
-            price: { in: num(env, "AI_CREDITS_PRICE_IN", 0.5), out: num(env, "AI_CREDITS_PRICE_OUT", 2) },
+            price: creditPrice(env),
             globalDailyUsdMicros: BigInt(Math.round(num(env, "AI_CREDITS_GLOBAL_DAILY_USD", 5) * 1e6)),
             fallbackUsage: { promptTokens: 4_000, completionTokens: 1_500 },
           }

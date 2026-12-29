@@ -67,6 +67,13 @@ describe("credit meter", () => {
     expect(readConfig({ NODE_ENV: "test" }).credits).toBeNull();
     expect(readConfig({ NODE_ENV: "test", AI_CREDITS: "1" }).credits?.globalDailyUsdMicros).toBe(5_000_000n);
   });
+
+  it("prices calls from the model catalog, and an unlisted model at the top of the range", () => {
+    const price = (env: object) => readConfig({ NODE_ENV: "test", AI_CREDITS: "1", ...env }).credits?.price;
+    expect(price({})).toEqual({ in: 0.08, out: 0.5 });
+    expect(price({ NEARAI_MODEL: "some/new-model" })).toEqual({ in: 2, out: 10 });
+    expect(price({ AI_CREDITS_PRICE_IN: "0.3", AI_CREDITS_PRICE_OUT: "1.2" })).toEqual({ in: 0.3, out: 1.2 });
+  });
 });
 
 describe("chat under an allowance", () => {
