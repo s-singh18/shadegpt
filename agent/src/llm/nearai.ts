@@ -25,7 +25,26 @@ import { type DecisionModel, type DecisionRequest, type LlmResult, REQUEST_TIMEO
 import { type PromptInput, buildMessages } from "./prompt";
 
 // The NEAR AI SDK has no client-level timeout, so REQUEST_TIMEOUT_MS goes on each create() call
-// (requestDecision does that) rather than on the client.
+// (requestDecision does that) rather than on the client. That isn't enough: the SDK's attestation
+// fetches carry no abort signal, and on 2026-12-29 one hung with its socket open and stalled the
+// whole tick loop. So every SDK call also runs under a hard deadline (withDeadline).
+
+/** Attestation and response verification: a slow gateway must not hold the tick. */
+export const VERIFY_DEADLINE_MS = 20_000;
+
+/**
+ * Rejects after `ms` if `p` hasn't settled. The underlying request isn't cancelled (the SDK takes no
+ * signal for it), but the caller stops waiting: the strategy gets an error receipt and holds, and
+ * the loop moves on.
+ */
+export function withDeadline<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)} s`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, deadline]).finally(() => clearTimeout(timer));
+}
 
 export class NearAiModel implements DecisionModel {
   /** Plaintext path only. */
@@ -73,7 +92,12 @@ export class NearAiModel implements DecisionModel {
     // Both clients expose the same chat.completions.create: the SDK's surface is
     // Pick<OpenAI.Chat.Completions, "create">, so the body and the json_schema fallback are
     // identical on either path. On the E2EE path this object is what gets encrypted.
-    const completions = (this.secure ?? this.client)!.chat.completions;
+    const raw = (this.secure ?? this.client)!.chat.completions;
+    // On the E2EE path create() verifies attestation again before encrypting, so it gets a deadline
+    // a little past its own request timeout.
+    const completions: Pick<typeof raw, "create"> = this.secure
+      ? { create: ((body: never, opts?: never) => withDeadline(raw.create(body, opts), REQUEST_TIMEOUT_MS + 5_000, "NEAR AI decision")) as typeof raw.create }
+      : raw;
     // A verified attestation must exist before the prompt is encrypted; it also tells us which
     // key we encrypted to, for the receipt. Cached by the SDK for 60 minutes.
     const verified = this.secure ? await this.verify() : null;
@@ -97,7 +121,7 @@ export class NearAiModel implements DecisionModel {
    */
   private async verify(): Promise<AttestationVerificationResult | null> {
     try {
-      return (await this.secure!.verify(this.cfg.nearAi.model)) ?? null;
+      return (await withDeadline(this.secure!.verify(this.cfg.nearAi.model), VERIFY_DEADLINE_MS, "NEAR AI attestation")) ?? null;
     } catch {
       return null;
     }
@@ -117,7 +141,7 @@ export class NearAiModel implements DecisionModel {
       tcbStatus: selected?.tcbStatus ?? verified?.gateway.tcbStatus ?? null,
     };
     try {
-      const r = await this.secure!.verifyResponse(chatId);
+      const r = await withDeadline(this.secure!.verifyResponse(chatId), VERIFY_DEADLINE_MS, "NEAR AI response verification");
       const evidence = r.signatureKind === "provider_tee" ? r.attestations[0] : r.attestation;
       return {
         ...att,
