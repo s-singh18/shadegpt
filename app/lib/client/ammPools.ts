@@ -1,0 +1,140 @@
+// Curve (AMM) pools on shade_pool: anyone creates one by depositing both sides, the reserve sets
+// the price, and swaps fill along x·y=k against the reserves as they stood at the epoch's start
+// (packages/shared/src/amm.ts). Found on chain with getProgramAccounts, so a new pool appears in
+// the list without a deploy. Same program, ledgers and epochs as the oracle pool.
+import {
+  type AmmConfigState,
+  type AmmSlotState,
+  POOL_PRICE_SOURCE_OFFSET,
+  type PoolState,
+  ammConfigAddress,
+  ammSlotAddress,
+  curvePoolIndex,
+  decodeAmmConfig,
+  decodeAmmSlot,
+  decodePool,
+  isCurvePool,
+} from "@shade/shared/shadePool";
+import { accountDiscriminator } from "@shade/shared";
+import { MIN_LOCKED_SHARES } from "@shade/shared/amm";
+import { address, getBase58Decoder } from "@solana/kit";
+import { rpc } from "./solana";
+import { SHADE_POOL } from "./shadePool";
+
+export interface CurvePool {
+  address: string;
+  state: PoolState;
+  config: AmmConfigState | null;
+  index: bigint;
+  /** The live pool for its pair and fee; an older one (exit mode or emptied) is kept for exits. */
+  current: boolean;
+  reserves: { base: bigint; quote: bigint };
+  custody: { base: bigint; quote: bigint };
+  slot: bigint;
+}
+
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const tokenAmount = (data: Uint8Array | null) => (data ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
+const bs58 = (b: Uint8Array) => getBase58Decoder().decode(b);
+
+async function accounts(addrs: string[]): Promise<(Uint8Array | null)[]> {
+  if (!addrs.length) return [];
+  const out: (Uint8Array | null)[] = [];
+  // getMultipleAccounts takes at most 100 addresses.
+  for (let i = 0; i < addrs.length; i += 100) {
+    const { value } = await rpc
+      .getMultipleAccounts(
+        addrs.slice(i, i + 100).map((a) => address(a)),
+        { encoding: "base64", commitment: "confirmed" },
+      )
+      .send();
+    out.push(...value.map((v) => (v ? b64(v.data[0]) : null)));
+  }
+  return out;
+}
+
+/** Every curve pool the program owns, newest index first within a pair and fee. */
+export async function readCurvePools(): Promise<CurvePool[]> {
+  const cfg = SHADE_POOL;
+  if (!cfg) return [];
+  const found = await rpc
+    .getProgramAccounts(address(cfg.programId), {
+      encoding: "base64",
+      commitment: "confirmed",
+      filters: [
+        { memcmp: { offset: 0n, bytes: bs58(accountDiscriminator("Pool")) as never, encoding: "base58" } },
+        { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: bs58(Uint8Array.of(2)) as never, encoding: "base58" } },
+      ],
+    })
+    .send();
+  const pools = found.map((a) => ({ address: String(a.pubkey), state: decodePool(b64(a.account.data[0])) })).filter((p) => isCurvePool(p.state));
+  return withDetails(pools);
+}
+
+export async function readCurvePool(addr: string): Promise<CurvePool | null> {
+  const [data] = await accounts([addr]);
+  if (!data) return null;
+  const state = decodePool(data);
+  if (!isCurvePool(state)) return null;
+  const [p] = await withDetails([{ address: addr, state }]);
+  return p ?? null;
+}
+
+async function withDetails(pools: { address: string; state: PoolState }[]): Promise<CurvePool[]> {
+  const cfg = SHADE_POOL!;
+  const configs = await Promise.all(pools.map((p) => ammConfigAddress(cfg.programId, p.address)));
+  const slots = await Promise.all(pools.map((p) => ammSlotAddress(cfg.programId, p.state.baseMint, p.state.quoteMint, BigInt(p.state.feeBps))));
+  const tokens = pools.flatMap((p) => [p.state.reserveBase, p.state.reserveQuote, p.state.custodyBase, p.state.custodyQuote]);
+  const data = await accounts([...configs, ...slots, ...tokens]);
+  const slot = BigInt(await rpc.getSlot({ commitment: "confirmed" }).send());
+  const n = pools.length;
+  return pools
+    .map((p, i) => {
+      const c = data[i];
+      const s = data[n + i];
+      const t = (k: number) => tokenAmount(data[2 * n + 4 * i + k] ?? null);
+      const slotState: AmmSlotState | null = s ? decodeAmmSlot(s) : null;
+      return {
+        address: p.address,
+        state: p.state,
+        config: c ? decodeAmmConfig(c) : null,
+        index: curvePoolIndex(p.state),
+        current: slotState?.currentPool === p.address,
+        reserves: { base: t(0), quote: t(1) },
+        custody: { base: t(2), quote: t(3) },
+        slot,
+      };
+    })
+    .sort((a, b) => (a.state.baseMint + a.state.quoteMint + a.state.feeBps).localeCompare(b.state.baseMint + b.state.quoteMint + b.state.feeBps) || Number(b.index - a.index));
+}
+
+export type PoolIndex = { ok: true; index: bigint; prevPool?: string } | { ok: false; reason: string };
+
+/**
+ * Which index a new pool for this pair and fee takes: 0 for the first, the next one when the live
+ * pool is in exit mode or emptied down to its locked shares (the program checks the same).
+ */
+export async function nextPoolIndex(baseMint: string, quoteMint: string, feeBps: bigint): Promise<PoolIndex> {
+  const cfg = SHADE_POOL!;
+  const [slotData] = await accounts([await ammSlotAddress(cfg.programId, baseMint, quoteMint, feeBps)]);
+  if (!slotData) return { ok: true, index: 0n };
+  const slot = decodeAmmSlot(slotData);
+  const [poolData] = await accounts([slot.currentPool]);
+  const live = poolData ? decodePool(poolData) : null;
+  if (live && !live.exitMode && live.totalShares > MIN_LOCKED_SHARES)
+    return { ok: false, reason: `A pool at this fee already runs for this pair (${slot.currentPool.slice(0, 4)}…). Add to it, or pick another fee.` };
+  return { ok: true, index: slot.currentIndex + 1n, prevPool: slot.currentPool };
+}
+
+/** A mint's decimals (byte 44 of an SPL mint account), or null when the address isn't a mint. */
+export async function mintDecimals(mint: string): Promise<number | null> {
+  try {
+    const [data] = await accounts([mint]);
+    return data && data.length >= 82 ? data[44]! : null;
+  } catch {
+    return null;
+  }
+}
+
+export const curvePoolHref = (addr: string) => `/pool/amm/${addr}`;
+export { ammConfigAddress };

@@ -12,7 +12,7 @@ import { hexToBytes } from "@noble/hashes/utils.js";
 export const PYTH_RECEIVER_ID = "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ";
 
 /** The pool's `price_source` byte (`PRICE_SOURCE_*` in the program). `stub` is localnet-only. */
-export const POOL_PRICE_SOURCE = { stub: 0, pythPull: 1 } as const;
+export const POOL_PRICE_SOURCE = { stub: 0, pythPull: 1, curve: 2 } as const;
 
 /** Byte offsets in a `PriceUpdateV2` account. The layout is documented next to the Rust decoder. */
 export const PRICE_UPDATE_V2 = {

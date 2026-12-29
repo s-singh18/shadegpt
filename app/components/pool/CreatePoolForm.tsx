@@ -1,0 +1,259 @@
+"use client";
+// /pool/create: anyone opens a private curve pool by depositing both sides. The ratio of the two
+// amounts sets the opening price; MIN_LOCKED_SHARES of the shares stay locked forever and the rest
+// are the creator's, which can't leave before the lock the creator picks (exit mode included).
+// One wallet transaction creates the pool, a second starts its first epoch (the encrypted zero).
+import { AMM_FEE_TIERS_BPS, type AmmParams, DEVNET_AMM_PARAMS, MIN_LOCKED_SHARES, checkAmmParams, initShares, spotPrice } from "@shade/shared/amm";
+import { WSOL_MINT } from "@shade/shared";
+import { ammPoolAddress, createAmmPoolFromWalletIxs, settleEpochIx } from "@shade/shared/shadePool";
+import { address, createNoopSigner } from "@solana/kit";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCurvePool } from "@/lib/client/ammPools";
+import { SHADE_POOL } from "@/lib/client/shadePool";
+import { SOLANA_CLUSTER, SPL } from "@/lib/client/solana";
+import { useApp } from "../Providers";
+import { PreviewNote } from "../game";
+import { Button, Card, ErrorNote, Pill, cx, fmtUnits } from "../ui";
+import { useShadeAction } from "../swap/common";
+
+const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
+const LOCKS = [
+  { label: "1 day", secs: 86_400n },
+  { label: "7 days", secs: 7n * 86_400n },
+  { label: "30 days", secs: 30n * 86_400n },
+];
+
+/** Base units for a typed decimal amount, rounded down; null when it isn't a positive number. */
+function parseUnits(text: string, decimals: number): bigint | null {
+  const t = text.trim();
+  if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
+  const [w = "0", f = ""] = t.split(".");
+  const n = BigInt((w || "0") + (f + "0".repeat(decimals)).slice(0, decimals));
+  return n > 0n ? n : null;
+}
+
+const isAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim());
+
+export function CreatePoolForm() {
+  const { accountId } = useApp();
+  const router = useRouter();
+  const { send, step, busy, error, setError } = useShadeAction();
+  const usdc = SPL.USDC.mint;
+  const [preset, setPreset] = useState<"sol-usdc" | "custom">("sol-usdc");
+  const [customBase, setCustomBase] = useState("");
+  const [customQuote, setCustomQuote] = useState(usdc ?? "");
+  const [fee, setFee] = useState<bigint>(DEVNET_AMM_PARAMS.feeBps);
+  const [lock, setLock] = useState<bigint>(LOCKS[0]!.secs);
+  const [baseText, setBaseText] = useState("");
+  const [quoteText, setQuoteText] = useState("");
+  // What the chain says about the chosen mints and fee, keyed by them so a stale answer reads as none.
+  const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex } | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
+
+  const baseMint = preset === "sol-usdc" ? WSOL_MINT : customBase.trim();
+  const quoteMint = preset === "sol-usdc" ? (usdc ?? "") : customQuote.trim();
+  const mintsOk = isAddress(baseMint) && isAddress(quoteMint) && baseMint !== quoteMint;
+
+  const key = `${baseMint}/${quoteMint}/${fee}`;
+  // Decimals and the pair's slot follow the chosen mints and fee.
+  useEffect(() => {
+    if (!mintsOk || !SHADE_POOL) return;
+    let live = true;
+    void Promise.all([mintDecimals(baseMint), mintDecimals(quoteMint), nextPoolIndex(baseMint, quoteMint, fee)])
+      .then(([base, quote, slot]) => live && setChain({ key, base, quote, slot }))
+      .catch(() => live && setChain({ key, base: null, quote: null, slot: { ok: false, reason: "Couldn't read the chain. Try again in a moment." } }));
+    return () => {
+      live = false;
+    };
+  }, [baseMint, quoteMint, fee, mintsOk, key]);
+  const fresh = mintsOk && chain?.key === key ? chain : null;
+  const slot = fresh?.slot ?? null;
+  const decimals = { base: fresh ? fresh.base : null, quote: fresh ? fresh.quote : null };
+
+  if (!SHADE_POOL) return <PreviewNote>Private pools aren&apos;t deployed on {SOLANA_CLUSTER}. They run on devnet today.</PreviewNote>;
+  const cfg = SHADE_POOL;
+
+  const baseAmount = decimals.base === null ? null : parseUnits(baseText, decimals.base);
+  const quoteAmount = decimals.quote === null ? null : parseUnits(quoteText, decimals.quote);
+  const params: AmmParams = { ...DEVNET_AMM_PARAMS, feeBps: fee, creatorLockSecs: lock };
+  const shares = baseAmount && quoteAmount ? initShares(baseAmount, quoteAmount) : null;
+  const price = baseAmount && quoteAmount && decimals.base !== null ? spotPrice(quoteAmount, baseAmount, 10n ** BigInt(decimals.base)) : null;
+  const priceHuman = price !== null && decimals.quote !== null ? Number(price) / 10 ** decimals.quote : null;
+  const problem = !mintsOk
+    ? "Enter two different mint addresses."
+    : !fresh
+      ? "Reading the chain…"
+      : decimals.base === null || decimals.quote === null
+        ? "One of those addresses isn't a token mint on this cluster."
+      : slot && !slot.ok
+        ? slot.reason
+        : (checkAmmParams(params) ??
+          (!baseAmount || !quoteAmount ? "Enter both amounts." : !shares ? `The quote amount must be over ${MIN_LOCKED_SHARES / 2n} base units.` : price === 0n ? "That price rounds to zero: add more of the quote token." : null));
+
+  const create = async () => {
+    if (!accountId || !slot?.ok || !baseAmount || !quoteAmount) return;
+    setError(null);
+    const index = slot.index;
+    const pool = await ammPoolAddress(cfg.programId, baseMint, quoteMint, fee, index);
+    const ok = await send(
+      "create",
+      async () =>
+        (
+          await createAmmPoolFromWalletIxs({
+            programId: cfg.programId,
+            creator: createNoopSigner(address(accountId)),
+            baseMint,
+            quoteMint,
+            params,
+            index,
+            prevPool: slot.prevPool,
+            baseAmount,
+            quoteAmount,
+          })
+        ).ixs,
+      "Pool created",
+    );
+    if (!ok) return;
+    setCreated(pool);
+    // The first epoch: the encrypted zero the pool's flow starts from. Anyone can send it; the keeper would too.
+    const started = await step(
+      "settle",
+      async (offset) => [await settleEpochIx({ cfg, payer: accountId, pool, offset })],
+      "Pool open for orders",
+      "Starting the pool's first epoch…",
+      async () => {
+        const p = await readCurvePool(pool);
+        return !!p && p.state.flowSeeded && p.state.settleSince === 0n;
+      },
+    );
+    if (started) router.push(curvePoolHref(pool));
+  };
+
+  return (
+    <>
+      <PreviewNote>
+        {SOLANA_CLUSTER} only: devnet tokens have no value. Curve pools are new and have had no external audit. Each epoch&apos;s net flow is public; who traded and how much stays
+        encrypted.
+      </PreviewNote>
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <Card title="New pool" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
+          <fieldset className="mb-4">
+            <legend className="mb-2 text-xs text-faint">Pair</legend>
+            <div className="flex gap-2">
+              {(["sol-usdc", "custom"] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={preset === p}
+                  onClick={() => setPreset(p)}
+                  className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", preset === p ? "border-accent text-accent" : "border-line-bright text-dim")}
+                >
+                  {p === "sol-usdc" ? "SOL / USDC" : "Any SPL mints"}
+                </button>
+              ))}
+            </div>
+            {preset === "custom" && (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <label className="text-xs text-faint">
+                  Base mint
+                  <input className={input} value={customBase} onChange={(e) => setCustomBase(e.target.value)} placeholder="the token being priced" spellCheck={false} />
+                </label>
+                <label className="text-xs text-faint">
+                  Quote mint
+                  <input className={input} value={customQuote} onChange={(e) => setCustomQuote(e.target.value)} placeholder="what it is priced in" spellCheck={false} />
+                </label>
+              </div>
+            )}
+          </fieldset>
+
+          <fieldset className="mb-4">
+            <legend className="mb-2 text-xs text-faint">Fee</legend>
+            <div className="flex gap-2">
+              {AMM_FEE_TIERS_BPS.map((f) => (
+                <button
+                  key={String(f)}
+                  type="button"
+                  aria-pressed={fee === f}
+                  onClick={() => setFee(f)}
+                  className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", fee === f ? "border-accent text-accent" : "border-line-bright text-dim")}
+                >
+                  {Number(f) / 100}%
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="mb-4 grid gap-2 sm:grid-cols-2">
+            <label className="text-xs text-faint">
+              {preset === "sol-usdc" ? "SOL" : "Base"} to deposit
+              <input className={input} inputMode="decimal" value={baseText} onChange={(e) => setBaseText(e.target.value)} placeholder="0.0" />
+            </label>
+            <label className="text-xs text-faint">
+              {preset === "sol-usdc" ? "USDC" : "Quote"} to deposit
+              <input className={input} inputMode="decimal" value={quoteText} onChange={(e) => setQuoteText(e.target.value)} placeholder="0.0" />
+            </label>
+          </div>
+
+          <fieldset className="mb-5">
+            <legend className="mb-2 text-xs text-faint">Your liquidity is locked for</legend>
+            <div className="flex gap-2">
+              {LOCKS.map((l) => (
+                <button
+                  key={l.label}
+                  type="button"
+                  aria-pressed={lock === l.secs}
+                  onClick={() => setLock(l.secs)}
+                  className={cx("rounded-sm border px-3 py-1.5 font-mono text-sm", lock === l.secs ? "border-accent text-accent" : "border-line-bright text-dim")}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <Button className="w-full" loading={busy === "create" || busy === "settle"} disabled={!accountId || !!problem || !!busy} onClick={() => void create()}>
+            {!accountId ? "Connect a wallet to create" : busy === "settle" ? "Starting the first epoch…" : "Create pool"}
+          </Button>
+          {accountId && problem && <p className="mt-2 text-xs text-warn">{problem}</p>}
+          <ErrorNote error={error} />
+          {created && !busy && (
+            <p className="mt-3 text-xs text-dim">
+              Pool created.{" "}
+              <Link className="text-accent underline" href={curvePoolHref(created)}>
+                Open it
+              </Link>
+              {error ? " and start its first epoch there." : "."}
+            </p>
+          )}
+        </Card>
+
+        <Card title="What you get" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
+          <dl className="grid grid-cols-2 gap-y-1.5 font-mono text-xs text-dim">
+            <dt>Opening price</dt>
+            <dd className="text-right">{priceHuman !== null ? fmtUnits(priceHuman) : "—"}</dd>
+            <dt>Shares minted</dt>
+            <dd className="text-right">{shares ? shares.totalShares.toString() : "—"}</dd>
+            <dt>Locked forever</dt>
+            <dd className="text-right">{MIN_LOCKED_SHARES.toString()}</dd>
+            <dt>Yours</dt>
+            <dd className="text-right">{shares ? shares.creatorShares.toString() : "—"}</dd>
+            <dt>Flow cap</dt>
+            <dd className="text-right">{Number(params.maxFlowBps) / 100}% / epoch</dd>
+            <dt>Pool</dt>
+            <dd className="text-right">{slot?.ok ? (slot.index === 0n ? <Pill tone="good">new</Pill> : <Pill tone="warn">replaces #{String(slot.index - 1n)}</Pill>) : "—"}</dd>
+          </dl>
+          <p className="mt-4 text-xs text-faint">
+            The two amounts set the price. Swaps then move it along x·y=k, once per epoch, by the epoch&apos;s net. Each side can take at most {Number(params.maxFlowBps) / 100}% of
+            the reserve per epoch. One pool runs per pair and fee; a new one can take over only when the last is in exit mode or empty.
+          </p>
+          <p className="mt-2 text-xs text-faint">
+            Creating costs about 0.02 SOL of rent for the pool&apos;s accounts, plus a small Arcium fee to start its first epoch.
+          </p>
+        </Card>
+      </div>
+    </>
+  );
+}
+

@@ -44,6 +44,8 @@ export interface AgentConfig {
       pythPost: boolean;
       /** Settle due epochs (and the first one) on each tick. Settle is permissionless; this is a convenience. */
       keeper: boolean;
+      /** With the keeper on: at most this many due curve pools settled per tick (POOL_KEEPER_CURVE_POOLS, default 5; 0 for none). */
+      keeperCurvePools: number;
     };
   };
   appUrl: string;
@@ -263,6 +265,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
         pythAccounts: (env.SHADE_POOL_PYTH_ACCOUNTS || DEVNET_PYTH_SOL_USD_ACCOUNTS.join(",")).split(",").map((a) => a.trim()).filter(Boolean),
         pythPost: (env.SOLANA_CLUSTER || "devnet") === "devnet" && env.SHADE_POOL_PYTH_POST !== "0",
         keeper: env.POOL_KEEPER === "1",
+        keeperCurvePools: num(env, "POOL_KEEPER_CURVE_POOLS", 5),
       },
     },
     appUrl: (env.APP_INTERNAL_URL || "http://localhost:3000").replace(/\/$/, ""),

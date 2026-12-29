@@ -36,6 +36,7 @@ import { getTransferSolInstruction } from "@solana-program/system";
 import { RescueCipher } from "./arcium/rescueCipher";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
 import { POOL_PRICE_SOURCE } from "./pythPull";
+import { AMM_CONFIG_SEED, AMM_POOL_SEED, type AmmParams } from "./amm";
 import { SYSTEM_PROGRAM, WSOL_MINT, accountDiscriminator, ataAddress, ixDiscriminator, vaultAddress, withdrawIx as vaultWithdrawIx } from "./vault";
 
 export { RescueCipher };
@@ -72,7 +73,9 @@ export const PYTH_SOL_USD_PUSH_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ
  * renamed: Arcium pins a comp def by its circuit's hash, and new names give fresh comp-def PDAs.
  */
 export const SHADE_POOL_CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "settle_epoch_v2", "withdraw_v2"] as const;
-export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number];
+/** Curve pools' circuits (release shade-pool-circuits-v4). Kept apart: a cluster without them still runs oracle pools. */
+export const SHADE_POOL_AMM_CIRCUITS = ["swap_amm_v4", "provide_amm_v4"] as const;
+export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number];
 
 /** Share values are quote base units per share × SHARE_SCALE (`Pool::share_value_e9`). */
 export const SHARE_SCALE = 1_000_000_000n;
@@ -108,6 +111,7 @@ const u8 = (n: number) => uint(BigInt(n), 1);
 const u16 = (n: number) => uint(BigInt(n), 2);
 const u32 = (n: number) => uint(BigInt(n), 4);
 const u64 = (n: bigint) => uint(n, 8);
+const i64 = (n: bigint) => uint(BigInt.asUintN(64, n), 8);
 const u128 = (n: bigint) => uint(n, 16);
 const bool = (b: boolean) => u8(b ? 1 : 0);
 
@@ -462,6 +466,241 @@ export async function settleEpochIx(p: { cfg: ShadePoolConfig; payer: string; po
     accounts: [...(await queueAccounts(p.cfg, "settle_epoch_v2", p.offset, p.payer)), meta(p.pool, W)],
     data: concat(ixDiscriminator("settle_epoch"), u64(p.offset)),
   };
+}
+
+// ---- curve (AMM) pools ---------------------------------------------------------------------------
+// A curve pool is the same `Pool` account under other seeds, priced from its reserves (amm.ts) and
+// not from an oracle. Deposit, withdraw, settle, ledgers and exit mode use the builders above.
+
+export const AMM_SLOT_SEED = "amm_slot";
+
+const feeSeed = (feeBps: bigint) => u16(Number(feeBps));
+
+/** One pool per pair, fee and index. Index 0 is the first; a later one replaces a dead pool. */
+export const ammPoolAddress = (programId: string, baseMint: string, quoteMint: string, feeBps: bigint, index: bigint) =>
+  pda(programId, [utf8ToBytes(AMM_POOL_SEED), pubkey(baseMint), pubkey(quoteMint), feeSeed(feeBps), u64(index)]);
+/** Which pool is live for a pair and fee. */
+export const ammSlotAddress = (programId: string, baseMint: string, quoteMint: string, feeBps: bigint) =>
+  pda(programId, [utf8ToBytes(AMM_SLOT_SEED), pubkey(baseMint), pubkey(quoteMint), feeSeed(feeBps)]);
+export const ammConfigAddress = (programId: string, pool: string) => pda(programId, [utf8ToBytes(AMM_CONFIG_SEED), pubkey(pool)]);
+
+/** Whether a decoded Pool is a curve pool, and its index (kept in the unused feed-id bytes). */
+export const isCurvePool = (p: Pick<PoolState, "priceSource">) => p.priceSource === POOL_PRICE_SOURCE.curve;
+export function curvePoolIndex(p: Pick<PoolState, "expectedFeedId">): bigint {
+  const le = p.expectedFeedId.slice(0, 16).match(/../g)!.map((h) => parseInt(h, 16));
+  return deserializeLE(Uint8Array.from(le));
+}
+
+/**
+ * `init_amm_pool`: the creator's wallet pays `baseAmount` and `quoteAmount` into the reserve, which
+ * sets the opening price. Pass `prevPool` (the slot's live pool) when `index` > 0. The token
+ * accounts `creatorBase`/`creatorQuote` must exist and hold the amounts.
+ */
+export async function initAmmPoolIx(p: {
+  programId: string;
+  creator: string;
+  baseMint: string;
+  quoteMint: string;
+  creatorBase: string;
+  creatorQuote: string;
+  params: AmmParams;
+  index: bigint;
+  prevPool?: string;
+  baseAmount: bigint;
+  quoteAmount: bigint;
+}): Promise<{ ix: Instruction; pool: Address }> {
+  const pool = await ammPoolAddress(p.programId, p.baseMint, p.quoteMint, p.params.feeBps, p.index);
+  const [slot, config, v] = await Promise.all([
+    ammSlotAddress(p.programId, p.baseMint, p.quoteMint, p.params.feeBps),
+    ammConfigAddress(p.programId, pool),
+    poolVaultAddresses(p.programId, pool, p.baseMint, p.quoteMint),
+  ]);
+  const q = p.params;
+  return {
+    pool,
+    ix: {
+      programAddress: address(p.programId),
+      accounts: [
+        meta(p.creator, WS),
+        meta(p.baseMint, R),
+        meta(p.quoteMint, R),
+        meta(slot, W),
+        // Anchor reads an absent optional account as the program id.
+        meta(p.prevPool ?? p.programId, R),
+        meta(pool, W),
+        meta(config, W),
+        meta(v.custodyBase, W),
+        meta(v.custodyQuote, W),
+        meta(v.reserveBase, W),
+        meta(v.reserveQuote, W),
+        meta(p.creatorBase, W),
+        meta(p.creatorQuote, W),
+        meta(TOKEN_PROGRAM_ADDRESS, R),
+        meta(SYSTEM_PROGRAM, R),
+      ],
+      data: concat(
+        ixDiscriminator("init_amm_pool"),
+        u16(Number(q.feeBps)),
+        u64(q.epochSlots),
+        u64(q.stallSlots),
+        u64(q.lpExitDelaySlots),
+        u16(Number(q.maxFlowBps)),
+        i64(q.creatorLockSecs),
+        u64(p.index),
+        u64(p.baseAmount),
+        u64(p.quoteAmount),
+      ),
+    },
+  };
+}
+
+/** A sealed curve-pool order: `order` is what `encryptAmmOrder` returns. `payer` is the owner or the delegate. */
+export async function swapAmmIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; reserveBase: string; reserveQuote: string; offset: bigint; order: EncryptedAmmOrder }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "swap_amm_v4", p.offset, p.payer)),
+      meta(p.pool, W),
+      meta(p.ledger, W),
+      meta(p.reserveBase, R),
+      meta(p.reserveQuote, R),
+      meta(await ammConfigAddress(p.cfg.programId, p.pool), R),
+    ],
+    data: concat(
+      ixDiscriminator("swap_amm"),
+      u64(p.offset),
+      bytes32(p.order.pubkey, "order key"),
+      u128(p.order.nonce),
+      ...p.order.ciphertexts.map((c) => bytes32(c, "order ciphertext")),
+    ),
+  };
+}
+
+/** A sealed two-sided liquidity order for a curve pool: `order` is what `encryptAmmLpOrder` returns. */
+export async function provideAmmIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; reserveBase: string; reserveQuote: string; offset: bigint; order: EncryptedAmmLpOrder }): Promise<Instruction> {
+  return {
+    programAddress: address(p.cfg.programId),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "provide_amm_v4", p.offset, p.payer)),
+      meta(p.pool, W),
+      meta(p.ledger, W),
+      meta(p.reserveBase, R),
+      meta(p.reserveQuote, R),
+    ],
+    data: concat(
+      ixDiscriminator("provide_amm"),
+      u64(p.offset),
+      bytes32(p.order.pubkey, "order key"),
+      u128(p.order.nonce),
+      ...p.order.ciphertexts.map((c) => bytes32(c, "order ciphertext")),
+    ),
+  };
+}
+
+/** The creator takes `shares` of its liquidity back, pro rata in both assets, once `lock_until` has passed. */
+export async function removeCreatorLiquidityIx(p: { programId: string; creator: string; pool: string; reserveBase: string; reserveQuote: string; creatorBase: string; creatorQuote: string; shares: bigint }): Promise<Instruction> {
+  return {
+    programAddress: address(p.programId),
+    accounts: [
+      meta(p.creator, RS),
+      meta(p.pool, W),
+      meta(await ammConfigAddress(p.programId, p.pool), R),
+      meta(p.reserveBase, W),
+      meta(p.reserveQuote, W),
+      meta(p.creatorBase, W),
+      meta(p.creatorQuote, W),
+      meta(TOKEN_PROGRAM_ADDRESS, R),
+    ],
+    data: concat(ixDiscriminator("remove_amm_creator_liquidity"), u64(p.shares)),
+  };
+}
+
+/** Byte offset of `Pool.price_source`, for a getProgramAccounts filter that finds curve pools. */
+export const POOL_PRICE_SOURCE_OFFSET = 544;
+
+/**
+ * Create a curve pool from the creator's wallet: token accounts made if missing, SOL wrapped for a
+ * wSOL side and the leftover unwrapped after. One transaction; the pool then needs its first settle.
+ */
+export async function createAmmPoolFromWalletIxs(p: {
+  programId: string;
+  creator: TransactionSigner;
+  baseMint: string;
+  quoteMint: string;
+  params: AmmParams;
+  index: bigint;
+  prevPool?: string;
+  baseAmount: bigint;
+  quoteAmount: bigint;
+}): Promise<{ ixs: Instruction[]; pool: Address }> {
+  const owner = p.creator.address;
+  const [creatorBase, creatorQuote] = await Promise.all([ataAddress(owner, p.baseMint), ataAddress(owner, p.quoteMint)]);
+  const { ix, pool } = await initAmmPoolIx({ ...p, creator: owner, creatorBase, creatorQuote });
+  const pre: Instruction[] = [];
+  const post: Instruction[] = [];
+  for (const [mint, ata, amount] of [
+    [p.baseMint, creatorBase, p.baseAmount],
+    [p.quoteMint, creatorQuote, p.quoteAmount],
+  ] as const) {
+    if (mint !== WSOL_MINT) continue;
+    pre.push(
+      getCreateAssociatedTokenIdempotentInstruction({ payer: p.creator, ata: address(ata), owner: address(owner), mint: address(mint) }),
+      getTransferSolInstruction({ source: p.creator, destination: address(ata), amount }),
+      getSyncNativeInstruction({ account: address(ata) }),
+    );
+    post.push(getCloseAccountInstruction({ account: address(ata), destination: address(owner), owner: p.creator }));
+  }
+  return { ixs: [...pre, ix, ...post], pool };
+}
+
+/** The creator's removal, paid to its wallet: token accounts made if missing, wSOL unwrapped. */
+export async function removeCreatorLiquidityToWalletIxs(p: { programId: string; creator: TransactionSigner; pool: Pick<PoolState, "baseMint" | "quoteMint" | "reserveBase" | "reserveQuote">; poolAddress: string; shares: bigint }): Promise<Instruction[]> {
+  const owner = p.creator.address;
+  const [creatorBase, creatorQuote] = await Promise.all([ataAddress(owner, p.pool.baseMint), ataAddress(owner, p.pool.quoteMint)]);
+  const make = [
+    [p.pool.baseMint, creatorBase],
+    [p.pool.quoteMint, creatorQuote],
+  ].map(([mint, ata]) => getCreateAssociatedTokenIdempotentInstruction({ payer: p.creator, ata: address(ata!), owner: address(owner), mint: address(mint!) }));
+  const rm = await removeCreatorLiquidityIx({ programId: p.programId, creator: owner, pool: p.poolAddress, reserveBase: p.pool.reserveBase, reserveQuote: p.pool.reserveQuote, creatorBase, creatorQuote, shares: p.shares });
+  const unwrap = [
+    [p.pool.baseMint, creatorBase],
+    [p.pool.quoteMint, creatorQuote],
+  ]
+    .filter(([mint]) => mint === WSOL_MINT)
+    .map(([, ata]) => getCloseAccountInstruction({ account: address(ata!), destination: address(owner), owner: p.creator }));
+  return [...make, rm, ...unwrap];
+}
+
+export interface AmmConfigState {
+  pool: string;
+  creator: string;
+  index: bigint;
+  maxFlowBps: bigint;
+  /** Unix seconds; the creator's shares can't leave before it, in exit mode as well. */
+  lockUntil: bigint;
+}
+
+export function decodeAmmConfig(data: Uint8Array): AmmConfigState {
+  expectDiscriminator(data, "AmmConfig");
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const key = (o: number) => getAddressDecoder().decode(data.subarray(o, o + 32));
+  return { pool: key(8), creator: key(40), index: v.getBigUint64(72, true), maxFlowBps: BigInt(v.getUint16(80, true)), lockUntil: v.getBigInt64(82, true) };
+}
+
+export interface AmmSlotState {
+  baseMint: string;
+  quoteMint: string;
+  feeBps: bigint;
+  currentIndex: bigint;
+  /** The default address (all ones in base58: 1111…) until the slot's first pool. */
+  currentPool: string;
+}
+
+export function decodeAmmSlot(data: Uint8Array): AmmSlotState {
+  expectDiscriminator(data, "AmmSlot");
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const key = (o: number) => getAddressDecoder().decode(data.subarray(o, o + 32));
+  return { baseMint: key(8), quoteMint: key(40), feeBps: BigInt(v.getUint16(72, true)), currentIndex: v.getBigUint64(74, true), currentPool: key(82) };
 }
 
 /** The accounts `exit_withdraw` and `exit_redeem` name; the owner's token accounts must exist. */
@@ -1104,6 +1343,43 @@ export function encryptLpOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array, 
     nonce: deserializeLE(n),
     ciphertexts: [Uint8Array.from(cts[0]!), Uint8Array.from(cts[1]!), Uint8Array.from(cts[2]!)],
   };
+}
+
+export interface EncryptedAmmOrder {
+  pubkey: Uint8Array;
+  nonce: bigint;
+  ciphertexts: [Uint8Array, Uint8Array, Uint8Array];
+}
+
+/** Seal a curve-pool order (buyBase, amount, minOut) to the MXE. A fill under `minOut` is refused. */
+export function encryptAmmOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array, order: { buyBase: boolean; amount: bigint; minOut: bigint }, nonce?: Uint8Array): EncryptedAmmOrder {
+  for (const x of [order.amount, order.minOut]) if (x < 0n || x > U64_MAX) throw new Error("amount out of range");
+  const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const cts = ledgerCipher(x25519Secret, mxeX25519).encrypt([order.buyBase ? 1n : 0n, order.amount, order.minOut], n);
+  return { pubkey: x25519.getPublicKey(x25519Secret), nonce: deserializeLE(n), ciphertexts: [Uint8Array.from(cts[0]!), Uint8Array.from(cts[1]!), Uint8Array.from(cts[2]!)] };
+}
+
+export interface EncryptedAmmLpOrder {
+  pubkey: Uint8Array;
+  nonce: bigint;
+  ciphertexts: [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+}
+
+/**
+ * Seal a two-sided liquidity order to the MXE. Adding offers up to `quote` and `base` from custody
+ * and takes only what the mint needs at the reserve ratio (amm.ts `lpAdd`); removing burns `shares`
+ * and pays both assets pro rata (`lpRemove`). Unused fields should be 0.
+ */
+export function encryptAmmLpOrder(
+  x25519Secret: Uint8Array,
+  mxeX25519: Uint8Array,
+  order: { add: boolean; quote: bigint; base: bigint; shares: bigint },
+  nonce?: Uint8Array,
+): EncryptedAmmLpOrder {
+  for (const x of [order.quote, order.base, order.shares]) if (x < 0n || x > U64_MAX) throw new Error("amount out of range");
+  const n = nonce ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const cts = ledgerCipher(x25519Secret, mxeX25519).encrypt([order.add ? 1n : 0n, order.quote, order.base, order.shares], n);
+  return { pubkey: x25519.getPublicKey(x25519Secret), nonce: deserializeLE(n), ciphertexts: [0, 1, 2, 3].map((i) => Uint8Array.from(cts[i]!)) as EncryptedAmmLpOrder["ciphertexts"] };
 }
 
 // ---- reserve shares (mirrors the program's pure helpers and the provide_v2 circuit) --------------

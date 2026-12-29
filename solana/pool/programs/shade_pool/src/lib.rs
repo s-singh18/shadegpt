@@ -43,6 +43,9 @@ const COMP_DEF_OFFSET_SWAP: u32 = comp_def_offset("swap_v2");
 const COMP_DEF_OFFSET_PROVIDE: u32 = comp_def_offset("provide_v2");
 const COMP_DEF_OFFSET_SETTLE_EPOCH: u32 = comp_def_offset("settle_epoch_v2");
 const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("withdraw_v2");
+// v4: constant-product curve pools (v3 is perps). Spec: packages/shared/src/amm.ts.
+const COMP_DEF_OFFSET_SWAP_AMM: u32 = comp_def_offset("swap_amm_v4");
+const COMP_DEF_OFFSET_PROVIDE_AMM: u32 = comp_def_offset("provide_amm_v4");
 
 /// Byte offset of an Enc<Mxe> blob (nonce ‖ ciphertexts) inside an account: right after Anchor's
 /// 8-byte discriminator. Read at execution time with packed_account, so a computation always sees
@@ -65,16 +68,33 @@ pub const POOL_SEED: &[u8] = b"pool_v2";
 pub const LEDGER_SEED: &[u8] = b"ledger";
 pub const CUSTODY_SEED: &[u8] = b"custody";
 pub const RESERVE_SEED: &[u8] = b"reserve";
+/// Curve pools: `[AMM_POOL_SEED, base, quote, fee_bps_le, index_le]`. The index lets a dead pool
+/// (in exit mode, or emptied) be replaced at the same fee: `AmmSlot` tracks the live one.
+pub const AMM_POOL_SEED: &[u8] = b"amm_v1";
+pub const AMM_CONFIG_SEED: &[u8] = b"amm";
+pub const AMM_SLOT_SEED: &[u8] = b"amm_slot";
+/// Shares locked forever when a curve pool is created: nobody owns them, so a pool can never be
+/// emptied to zero shares (which also blocks the first-depositor share-inflation attack).
+pub const MIN_LOCKED_SHARES: u64 = 1_000;
+/// The fees a curve pool may charge, in bps. Mirrors amm.ts `AMM_FEE_TIERS_BPS`.
+pub const AMM_FEE_TIERS_BPS: [u16; 3] = [5, 30, 100];
+/// The per-epoch flow cap may not pass this share of the reserve: the circuit's second-order
+/// pricing pays a positive marginal price only below half the reserve.
+pub const MAX_FLOW_BPS_LIMIT: u16 = 2_500;
 
 /// Where the ARX nodes fetch each circuit, pinned by the SHA-256 compiled in by `circuit_hash!`.
 /// On localnet the circuits are uploaded on chain instead (free there), so nothing has to be
 /// published to iterate. A circuit change means a new release tag: never replace files under one.
 #[cfg(not(feature = "localnet"))]
 const CIRCUIT_BASE_URL: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v2";
+/// The v4 (curve pool) circuits live under their own tag: the v2 tag's files are never replaced.
+#[cfg(not(feature = "localnet"))]
+const CIRCUIT_BASE_URL_V4: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v4";
 
 #[cfg(not(feature = "localnet"))]
 fn circuit_source(name: &str, hash: [u8; 32]) -> Option<CircuitSource> {
-    Some(CircuitSource::OffChain(OffChainCircuitSource { source: format!("{CIRCUIT_BASE_URL}/{name}.arcis"), hash }))
+    let base = if name.ends_with("_v4") { CIRCUIT_BASE_URL_V4 } else { CIRCUIT_BASE_URL };
+    Some(CircuitSource::OffChain(OffChainCircuitSource { source: format!("{base}/{name}.arcis"), hash }))
 }
 #[cfg(feature = "localnet")]
 fn circuit_source(_name: &str, _hash: [u8; 32]) -> Option<CircuitSource> {
@@ -116,6 +136,12 @@ pub mod shade_pool {
     }
     pub fn init_withdraw_comp_def(ctx: Context<InitWithdrawCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, circuit!("withdraw_v2"))
+    }
+    pub fn init_swap_amm_comp_def(ctx: Context<InitSwapAmmCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("swap_amm_v4"))
+    }
+    pub fn init_provide_amm_comp_def(ctx: Context<InitProvideAmmCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("provide_amm_v4"))
     }
 
     // ---- pool setup and liquidity --------------------------------------------------------------
@@ -161,6 +187,7 @@ pub mod shade_pool {
     /// whenever the value depends on it (a base seed, or any seed into a reserve holding base).
     pub fn seed_liquidity(ctx: Context<Liquidity>, is_base: bool, amount: u64) -> Result<()> {
         require!(amount > 0, PoolError::ZeroAmount);
+        ctx.accounts.pool.require_oracle_pool()?;
         let (rb, rq) = ctx.accounts.reserves()?;
         let now = Clock::get()?.unix_timestamp;
         let minted = {
@@ -199,6 +226,8 @@ pub mod shade_pool {
     /// per share frozen when exit mode began.
     pub fn remove_liquidity(ctx: Context<Liquidity>, is_base: bool, amount: u64) -> Result<()> {
         require!(amount > 0, PoolError::ZeroAmount);
+        // A curve pool's creator uses `remove_amm_creator_liquidity`, which keeps its lock.
+        ctx.accounts.pool.require_oracle_pool()?;
         let (rb, rq) = ctx.accounts.reserves()?;
         if ctx.accounts.pool.exit_mode {
             let now = Clock::get()?.slot;
@@ -223,13 +252,13 @@ pub mod shade_pool {
             burned
         };
         let (reserve, lp) = ctx.accounts.side(is_base)?;
-        let pool = &ctx.accounts.pool;
-        let seeds: &[&[u8]] = &[POOL_SEED, pool.base_mint.as_ref(), pool.quote_mint.as_ref(), &[pool.bump]];
+        let signer = ctx.accounts.pool.signer();
+        let seeds = signer.seeds();
         token::transfer(
             CpiContext::new_with_signer(
                 ctx.accounts.token_program.key(),
                 Transfer { from: reserve, to: lp, authority: ctx.accounts.pool.to_account_info() },
-                &[seeds],
+                &[&seeds],
             ),
             amount,
         )?;
@@ -425,6 +454,7 @@ pub mod shade_pool {
         require!(!pool.exit_mode, PoolError::ExitMode);
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
+        pool.require_oracle_pool()?;
         pool.require_fresh_price(now.unix_timestamp)?;
         require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
         require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
@@ -503,6 +533,7 @@ pub mod shade_pool {
         require!(!pool.exit_mode, PoolError::ExitMode);
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
+        pool.require_oracle_pool()?;
         pool.require_fresh_price(now.unix_timestamp)?;
         require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
         require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
@@ -573,6 +604,318 @@ pub mod shade_pool {
             (o.field_3.nonce, o.field_3.ciphertexts),
             o.field_4,
         )
+    }
+
+
+    // ---- curve pools (v4) ----------------------------------------------------------------------
+
+    /// Anyone creates a constant-product pool for a pair at one of the fee tiers, seeding its reserve
+    /// from their own wallet with both assets: the ratio sets the initial price. 2 × quote shares are
+    /// minted; MIN_LOCKED_SHARES of them belong to nobody, the rest to the creator, who becomes
+    /// `lp_authority` and can't take them back before `lock_until` (exit mode included).
+    ///
+    /// `index` is 0 for a pair and fee's first pool. A later one may replace the slot's live pool only
+    /// when that pool is in exit mode or empty (`prev_pool` must then be passed). The new pool still
+    /// needs its first `settle_epoch` (the encrypted zero) before it takes orders, like any pool.
+    pub fn init_amm_pool(ctx: Context<InitAmmPool>, params: AmmParams, index: u64, base_amount: u64, quote_amount: u64) -> Result<()> {
+        params.check()?;
+        require_keys_neq!(ctx.accounts.base_mint.key(), ctx.accounts.quote_mint.key(), PoolError::BadParams);
+        let (total_shares, creator_shares) = amm_init_shares(base_amount, quote_amount)?;
+        let base_scale = 10u64.checked_pow(ctx.accounts.base_mint.decimals as u32).ok_or(PoolError::BadParams)?;
+        let price = spot_price(quote_amount, base_amount, base_scale);
+        // A price that rounds to zero would value every share at zero and break exit mode.
+        require!(price > 0, PoolError::BadPrice);
+        {
+            let slot = &ctx.accounts.slot;
+            let prev = ctx.accounts.prev_pool.as_ref().map(|p| (p.key(), p.exit_mode, p.total_shares));
+            amm_slot_allows(slot.current_pool, slot.current_index, index, prev)?;
+        }
+
+        for (from, to, amount) in [
+            (&ctx.accounts.creator_base, &ctx.accounts.reserve_base, base_amount),
+            (&ctx.accounts.creator_quote, &ctx.accounts.reserve_quote, quote_amount),
+        ] {
+            token::transfer(
+                CpiContext::new(
+                    ctx.accounts.token_program.key(),
+                    Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: ctx.accounts.creator.to_account_info() },
+                ),
+                amount,
+            )?;
+        }
+
+        let clock = Clock::get()?;
+        let creator = ctx.accounts.creator.key();
+        let pool_key = ctx.accounts.pool.key();
+        let p = &mut ctx.accounts.pool;
+        p.base_mint = ctx.accounts.base_mint.key();
+        p.quote_mint = ctx.accounts.quote_mint.key();
+        p.base_scale = base_scale;
+        p.custody_base = ctx.accounts.custody_base.key();
+        p.custody_quote = ctx.accounts.custody_quote.key();
+        p.reserve_base = ctx.accounts.reserve_base.key();
+        p.reserve_quote = ctx.accounts.reserve_quote.key();
+        p.lp_authority = creator;
+        p.price_authority = creator;
+        p.fee_bps = params.fee_bps;
+        p.epoch_slots = params.epoch_slots;
+        p.min_orders = 0;
+        p.stall_slots = params.stall_slots;
+        p.lp_exit_delay_slots = params.lp_exit_delay_slots;
+        p.quote_decimals = ctx.accounts.quote_mint.decimals;
+        p.quote_scale = 10u64.checked_pow(p.quote_decimals as u32).ok_or(PoolError::BadParams)?;
+        p.price_source = PRICE_SOURCE_CURVE;
+        p.expected_feed_id[..8].copy_from_slice(&index.to_le_bytes());
+        p.price = price;
+        p.price_publish_time = clock.unix_timestamp;
+        p.total_shares = total_shares;
+        p.protocol_shares = creator_shares;
+        p.refresh_share_value(base_amount, quote_amount)?;
+        p.record_nav(clock.unix_timestamp);
+        p.epoch_start_slot = clock.slot;
+        p.bump = ctx.bumps.pool;
+
+        let c = &mut ctx.accounts.amm_config;
+        c.pool = pool_key;
+        c.creator = creator;
+        c.index = index;
+        c.max_flow_bps = params.max_flow_bps;
+        c.lock_until = clock.unix_timestamp.checked_add(params.creator_lock_secs).ok_or(PoolError::Overflow)?;
+        c.bump = ctx.bumps.amm_config;
+
+        let slot = &mut ctx.accounts.slot;
+        slot.base_mint = ctx.accounts.base_mint.key();
+        slot.quote_mint = ctx.accounts.quote_mint.key();
+        slot.fee_bps = params.fee_bps;
+        slot.current_index = index;
+        slot.current_pool = pool_key;
+        slot.bump = ctx.bumps.slot;
+
+        emit!(AmmPoolCreated {
+            pool: pool_key,
+            creator,
+            index,
+            fee_bps: params.fee_bps,
+            base_amount,
+            quote_amount,
+            shares: total_shares,
+            lock_until: c.lock_until,
+        });
+        Ok(())
+    }
+
+    /// Queue an encrypted order (buy_base, amount, min_out) against a curve pool. As `swap`, signed by
+    /// the owner or by the delegate within its caps. Priced inside the circuit from the reserves as
+    /// they stand (on a curve pool they change only at settle) and the epoch's hidden flow so far.
+    pub fn swap_amm(ctx: Context<SwapAmm>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 3]) -> Result<()> {
+        let now = Clock::get()?;
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.flow_seeded, PoolError::NotSeeded);
+        require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
+        pool.require_curve_pool()?;
+        require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
+        require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
+        let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
+        // The circuit divides by both.
+        require!(reserve_base > 0 && reserve_quote > 0, PoolError::NoReserve);
+        let fee_bps = pool.fee_bps as u64;
+        let max_flow_bps = ctx.accounts.amm_config.max_flow_bps as u64;
+        let open_epoch = pool.epoch + 1;
+
+        let signer = ctx.accounts.payer.key();
+        let pool_key = pool.key();
+        let l = &mut ctx.accounts.ledger;
+        let (max_in_quote, max_in_base) = l.authorize_order(pool_key, signer, order_pubkey, now.unix_timestamp, false)?;
+        l.pending_since = now.slot;
+        l.swap_epoch = open_epoch;
+        let ledger_key = l.key();
+        let args = ArgBuilder::new()
+            .packed_account(ledger_key, ENC_OFFSET, BAL_LEN)
+            .x25519_pubkey(order_pubkey)
+            .plaintext_u128(order_nonce)
+            .encrypted_bool(order_cts[0])
+            .encrypted_u64(order_cts[1])
+            .encrypted_u64(order_cts[2])
+            .x25519_pubkey(l.x25519)
+            .x25519_pubkey(l.agent_key())
+            .packed_account(pool_key, ENC_OFFSET, FLOW_LEN)
+            // Pricing reserves, then real ones for solvency: the same for a full-range pool.
+            .plaintext_u64(reserve_quote)
+            .plaintext_u64(reserve_base)
+            .plaintext_u64(reserve_quote)
+            .plaintext_u64(reserve_base)
+            .plaintext_u64(fee_bps)
+            .plaintext_u64(max_flow_bps)
+            .plaintext_u64(max_in_quote)
+            .plaintext_u64(max_in_base)
+            .build();
+        let pool = &mut ctx.accounts.pool;
+        pool.orders_in_epoch += 1;
+        pool.swaps_pending += 1;
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![SwapAmmV4Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &[writable(ledger_key), writable(pool_key)])?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "swap_amm_v4")]
+    pub fn swap_amm_v4_callback(ctx: Context<SwapAmmV4Callback>, output: SignedComputationOutputs<SwapAmmV4Output>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(SwapAmmV4Output { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        land_order(
+            &mut ctx.accounts.pool,
+            &mut ctx.accounts.ledger,
+            (o.field_0.nonce, o.field_0.ciphertexts),
+            (o.field_1.nonce, o.field_1.ciphertexts),
+            (o.field_2.nonce, o.field_2.ciphertexts),
+            (o.field_3.nonce, o.field_3.ciphertexts),
+            o.field_4,
+        )
+    }
+
+    /// Queue an encrypted two-sided liquidity order (add, quote, base, shares) on a curve pool: add
+    /// mints at the reserve ratio and takes only what the mint needs; remove pays both assets pro
+    /// rata. Signed by the owner, or by a delegate allowed to provide. Nothing moves until settle.
+    pub fn provide_amm(ctx: Context<ProvideAmm>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 4]) -> Result<()> {
+        let now = Clock::get()?;
+        let pool = &ctx.accounts.pool;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.flow_seeded, PoolError::NotSeeded);
+        require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
+        pool.require_curve_pool()?;
+        require_keys_eq!(ctx.accounts.reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
+        require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
+        let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
+        let total_shares = pool.total_shares;
+        require!(reserve_base > 0 && reserve_quote > 0 && total_shares > 0, PoolError::NoReserve);
+        let open_epoch = pool.epoch + 1;
+
+        let signer = ctx.accounts.payer.key();
+        let pool_key = pool.key();
+        let l = &mut ctx.accounts.ledger;
+        let (max_in_quote, max_in_base) = l.authorize_order(pool_key, signer, order_pubkey, now.unix_timestamp, true)?;
+        l.pending_since = now.slot;
+        l.swap_epoch = open_epoch;
+        let ledger_key = l.key();
+        let args = ArgBuilder::new()
+            .packed_account(ledger_key, ENC_OFFSET, BAL_LEN)
+            .x25519_pubkey(order_pubkey)
+            .plaintext_u128(order_nonce)
+            .encrypted_bool(order_cts[0])
+            .encrypted_u64(order_cts[1])
+            .encrypted_u64(order_cts[2])
+            .encrypted_u64(order_cts[3])
+            .x25519_pubkey(l.x25519)
+            .x25519_pubkey(l.agent_key())
+            .packed_account(pool_key, ENC_OFFSET, FLOW_LEN)
+            .plaintext_u64(reserve_quote)
+            .plaintext_u64(reserve_base)
+            .plaintext_u64(total_shares)
+            .plaintext_u64(max_in_quote)
+            .plaintext_u64(max_in_base)
+            .build();
+        let pool = &mut ctx.accounts.pool;
+        pool.orders_in_epoch += 1;
+        pool.swaps_pending += 1;
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        queue_computation(
+            ctx.accounts,
+            computation_offset,
+            args,
+            vec![ProvideAmmV4Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &[writable(ledger_key), writable(pool_key)])?],
+            1,
+            0,
+            0,
+        )?;
+        Ok(())
+    }
+
+    #[arcium_callback(encrypted_ix = "provide_amm_v4")]
+    pub fn provide_amm_v4_callback(ctx: Context<ProvideAmmV4Callback>, output: SignedComputationOutputs<ProvideAmmV4Output>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(ProvideAmmV4Output { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        land_order(
+            &mut ctx.accounts.pool,
+            &mut ctx.accounts.ledger,
+            (o.field_0.nonce, o.field_0.ciphertexts),
+            (o.field_1.nonce, o.field_1.ciphertexts),
+            (o.field_2.nonce, o.field_2.ciphertexts),
+            (o.field_3.nonce, o.field_3.ciphertexts),
+            o.field_4,
+        )
+    }
+
+    /// The creator takes `shares` of their liquidity back, never before `lock_until`, **in exit mode
+    /// too**: a creator could force exit mode (a request they make unservable, then a quiet stall
+    /// period), and the lock must not end early because of it. Normally only between epochs, paid
+    /// pro rata in both assets. In exit mode only after the owners' window, at the frozen exit value
+    /// per share, exactly as users' `exit_redeem`. The locked MIN_LOCKED_SHARES are not the creator's.
+    pub fn remove_amm_creator_liquidity(ctx: Context<AmmCreatorLiquidity>, shares: u64) -> Result<()> {
+        require!(shares > 0, PoolError::ZeroAmount);
+        let now = Clock::get()?;
+        let (rb, rq) = {
+            let a = &ctx.accounts;
+            a.pool.require_curve_pool()?;
+            require!(now.unix_timestamp >= a.amm_config.lock_until, PoolError::Locked);
+            require!(shares <= a.pool.protocol_shares, PoolError::NotEnoughShares);
+            require_keys_eq!(a.reserve_base.key(), a.pool.reserve(true), PoolError::WrongAccount);
+            require_keys_eq!(a.reserve_quote.key(), a.pool.reserve(false), PoolError::WrongAccount);
+            (a.reserve_base.amount, a.reserve_quote.amount)
+        };
+        let (pay_quote, pay_base, exit_value) = if ctx.accounts.pool.exit_mode {
+            let p = &mut ctx.accounts.pool;
+            require!(now.slot >= p.exit_mode_slot.saturating_add(p.lp_exit_delay_slots), PoolError::LpExitTooEarly);
+            p.freeze_exit_nav(rb, rq)?;
+            let value = value_of_shares(shares, p.exit_total_shares, p.exit_reserve_value)?;
+            let (q, b) = p.split_value(value, false, rq, rb)?;
+            (q, b, Some(value))
+        } else {
+            let p = &ctx.accounts.pool;
+            require!(p.between_epochs(), PoolError::EpochOpen);
+            let (q, b) = amm_pro_rata(shares, p.total_shares, rq, rb)?;
+            (q, b, None)
+        };
+        let signer = ctx.accounts.pool.signer();
+        let seeds = signer.seeds();
+        for (from, to, amount) in [
+            (&ctx.accounts.reserve_quote, &ctx.accounts.lp_quote, pay_quote),
+            (&ctx.accounts.reserve_base, &ctx.accounts.lp_base, pay_base),
+        ] {
+            if amount == 0 {
+                continue;
+            }
+            token::transfer(
+                CpiContext::new_with_signer(
+                    ctx.accounts.token_program.key(),
+                    Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: ctx.accounts.pool.to_account_info() },
+                    &[&seeds],
+                ),
+                amount,
+            )?;
+        }
+        let p = &mut ctx.accounts.pool;
+        p.protocol_shares -= shares;
+        p.total_shares = p.total_shares.checked_sub(shares).ok_or(PoolError::Overflow)?;
+        if let Some(value) = exit_value {
+            p.exit_total_shares = p.exit_total_shares.saturating_sub(shares);
+            p.exit_reserve_value = p.exit_reserve_value.saturating_sub(value);
+        } else {
+            p.refresh_share_value(rb - pay_base, rq - pay_quote)?;
+        }
+        emit!(AmmCreatorRemoved { pool: p.key(), shares, quote: pay_quote, base: pay_base });
+        Ok(())
     }
 
     // ---- settle --------------------------------------------------------------------------------
@@ -661,6 +1004,11 @@ pub mod shade_pool {
         } else {
             pool.total_shares.checked_sub(shares_amount).ok_or(PoolError::Overflow)?
         };
+        if pool.is_curve() {
+            // The curve moved by the epoch's net: its new spot prices shares and, if it ever comes
+            // to that, exit mode.
+            pool.price = spot_price(rq, rb, pool.base_scale);
+        }
         pool.refresh_share_value(rb, rq)?;
         pool.record_nav(clock.unix_timestamp);
         pool.last_callback_slot = now;
@@ -755,8 +1103,8 @@ pub mod shade_pool {
         };
         let ok = o.field_4;
         if ok {
-            let p = &ctx.accounts.pool;
-            let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+            let signer = ctx.accounts.pool.signer();
+            let seeds = signer.seeds();
             token::transfer(
                 CpiContext::new_with_signer(
                     ctx.accounts.token_program.key(),
@@ -765,7 +1113,7 @@ pub mod shade_pool {
                         to: ctx.accounts.destination.to_account_info(),
                         authority: ctx.accounts.pool.to_account_info(),
                     },
-                    &[seeds],
+                    &[&seeds],
                 ),
                 amount,
             )?;
@@ -948,6 +1296,9 @@ pub const PYTH_RECEIVER_ID: Pubkey = pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH
 /// Price sources, stored on `Pool` as a `u8` so the account layout never depends on enum encoding.
 pub const PRICE_SOURCE_STUB: u8 = 0;
 pub const PRICE_SOURCE_PYTH_PULL: u8 = 1;
+/// A constant-product curve pool (`init_amm_pool` only): priced by its own reserves, never an oracle.
+/// `Pool::price` then holds the spot price at the last settle, for share values and exit mode.
+pub const PRICE_SOURCE_CURVE: u8 = 2;
 
 /// A Pyth `PriceUpdateV2`, hand-decoded.
 ///
@@ -1236,7 +1587,152 @@ pub struct NavPoint {
     pub share_value_e9: u64,
 }
 
+/// A curve pool's parameters, chosen by its creator. Mirrors amm.ts `AmmParams`.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy)]
+pub struct AmmParams {
+    /// One of AMM_FEE_TIERS_BPS, taken from what each order pays in. It stays in the reserve.
+    pub fee_bps: u16,
+    pub epoch_slots: u64,
+    pub stall_slots: u64,
+    pub lp_exit_delay_slots: u64,
+    /// Per epoch and per direction, the most that may be paid in, in bps of the reserve paid into.
+    pub max_flow_bps: u16,
+    /// The creator's liquidity can't be removed for this long, in exit mode as well.
+    pub creator_lock_secs: i64,
+}
+
+impl AmmParams {
+    fn check(&self) -> Result<()> {
+        require!(AMM_FEE_TIERS_BPS.contains(&self.fee_bps), PoolError::BadParams);
+        require!(self.epoch_slots > 0 && self.stall_slots > 0, PoolError::BadParams);
+        // As for oracle pools: owners get at least a full stall period before the creator can leave.
+        require!(self.lp_exit_delay_slots >= self.stall_slots, PoolError::BadParams);
+        require!(self.max_flow_bps > 0 && self.max_flow_bps <= MAX_FLOW_BPS_LIMIT, PoolError::BadParams);
+        require!(self.creator_lock_secs >= 0, PoolError::BadParams);
+        Ok(())
+    }
+}
+
+/// `init_amm_pool`'s mint: 2 × quote shares (one per quote base unit of value at the initial price),
+/// MIN_LOCKED_SHARES of them owned by nobody. Returns (total, creator's). Mirrors amm.ts `initShares`.
+pub fn amm_init_shares(base_amount: u64, quote_amount: u64) -> Result<(u64, u64)> {
+    require!(base_amount > 0 && quote_amount > 0, PoolError::ZeroAmount);
+    let total = quote_amount.checked_mul(2).ok_or(PoolError::Overflow)?;
+    require!(total > MIN_LOCKED_SHARES, PoolError::ZeroAmount);
+    Ok((total, total - MIN_LOCKED_SHARES))
+}
+
+/// Both assets for `shares` of a curve reserve, pro rata, rounded down. Mirrors amm.ts `lpRemove`.
+pub fn amm_pro_rata(shares: u64, total_shares: u64, reserve_quote: u64, reserve_base: u64) -> Result<(u64, u64)> {
+    require!(total_shares > 0 && shares <= total_shares, PoolError::NotEnoughShares);
+    let q = (shares as u128) * (reserve_quote as u128) / (total_shares as u128);
+    let b = (shares as u128) * (reserve_base as u128) / (total_shares as u128);
+    Ok((q as u64, b as u64))
+}
+
+/// A curve pool's side account: what doesn't fit `Pool` without changing its layout.
+#[account]
+#[derive(InitSpace)]
+pub struct AmmConfig {
+    pub pool: Pubkey,
+    pub creator: Pubkey,
+    pub index: u64,
+    pub max_flow_bps: u16,
+    /// Unix seconds. Before it the creator's shares can't leave, whatever mode the pool is in: a
+    /// creator who forces exit mode (a request whose destination they close) only delays itself.
+    pub lock_until: i64,
+    pub bump: u8,
+}
+
+/// One per pair and fee tier: which curve pool is the live one. A new pool at the same fee may
+/// replace it only once it is in exit mode or empty, so a dead pool never blocks the tier for good.
+#[account]
+#[derive(InitSpace)]
+pub struct AmmSlot {
+    pub base_mint: Pubkey,
+    pub quote_mint: Pubkey,
+    pub fee_bps: u16,
+    /// The live pool's index; meaningless while `current_pool` is default (no pool yet).
+    pub current_index: u64,
+    pub current_pool: Pubkey,
+    pub bump: u8,
+}
+
+/// Whether a slot may move to `index`, given its live pool (if any). Pure, so it is unit-tested.
+pub fn amm_slot_allows(slot_pool: Pubkey, slot_index: u64, index: u64, prev: Option<(Pubkey, bool, u64)>) -> Result<()> {
+    if slot_pool == Pubkey::default() {
+        require!(index == 0, PoolError::BadPoolIndex);
+        return Ok(());
+    }
+    require!(index == slot_index.checked_add(1).ok_or(PoolError::Overflow)?, PoolError::BadPoolIndex);
+    let (key, exit_mode, total_shares) = prev.ok_or(PoolError::PoolStillLive)?;
+    require_keys_eq!(key, slot_pool, PoolError::WrongAccount);
+    require!(exit_mode || total_shares <= MIN_LOCKED_SHARES, PoolError::PoolStillLive);
+    Ok(())
+}
+
+/// The seeds a pool signs with, owned so the slices outlive the call that builds them. An oracle pool
+/// is `[POOL_SEED, base, quote]`; a curve pool `[AMM_POOL_SEED, base, quote, fee_bps, index]`.
+pub struct PoolSigner {
+    curve: bool,
+    base: Pubkey,
+    quote: Pubkey,
+    fee: [u8; 2],
+    index: [u8; 8],
+    bump: [u8; 1],
+}
+
+impl PoolSigner {
+    fn seeds(&self) -> Vec<&[u8]> {
+        if self.curve {
+            vec![AMM_POOL_SEED, self.base.as_ref(), self.quote.as_ref(), &self.fee, &self.index, &self.bump]
+        } else {
+            vec![POOL_SEED, self.base.as_ref(), self.quote.as_ref(), &self.bump]
+        }
+    }
+}
+
+/// A curve pool's spot price from its reserves: quote base units per whole base token, rounded down.
+/// Mirrors amm.ts `spotPrice`.
+pub fn spot_price(reserve_quote: u64, reserve_base: u64, base_scale: u64) -> u64 {
+    if reserve_base == 0 {
+        return 0;
+    }
+    u64::try_from((reserve_quote as u128) * (base_scale as u128) / (reserve_base as u128)).unwrap_or(u64::MAX)
+}
+
 impl Pool {
+    fn is_curve(&self) -> bool {
+        self.price_source == PRICE_SOURCE_CURVE
+    }
+    /// A curve pool keeps its index in the first 8 bytes of `expected_feed_id`, which it never uses
+    /// for a feed: the account layout must not change (the devnet oracle pool has to keep loading).
+    fn amm_index(&self) -> u64 {
+        u64::from_le_bytes(self.expected_feed_id[..8].try_into().unwrap())
+    }
+    fn signer(&self) -> PoolSigner {
+        PoolSigner {
+            curve: self.is_curve(),
+            base: self.base_mint,
+            quote: self.quote_mint,
+            fee: self.fee_bps.to_le_bytes(),
+            index: self.amm_index().to_le_bytes(),
+            bump: [self.bump],
+        }
+    }
+    fn require_oracle_pool(&self) -> Result<()> {
+        require!(!self.is_curve(), PoolError::WrongPriceSource);
+        Ok(())
+    }
+    fn require_curve_pool(&self) -> Result<()> {
+        require!(self.is_curve(), PoolError::WrongPriceSource);
+        Ok(())
+    }
+    /// No order is queued, in flight or settling: the reserve is exactly what the last settle left.
+    fn between_epochs(&self) -> bool {
+        self.orders_in_epoch == 0 && self.swaps_pending == 0 && self.settle_since == 0
+    }
+
     /// The reserve's value at `price`, in quote base units: quote plus base at the mid. Rounded down.
     fn reserve_value(&self, reserve_base: u64, reserve_quote: u64, price: u64) -> Result<u64> {
         let base_value = (reserve_base as u128) * (price as u128) / (self.base_scale as u128);
@@ -1572,6 +2068,63 @@ impl<'info> Liquidity<'info> {
     }
 }
 
+
+#[derive(Accounts)]
+#[instruction(params: AmmParams, index: u64)]
+pub struct InitAmmPool<'info> {
+    #[account(mut)]
+    pub creator: Signer<'info>,
+    pub base_mint: Box<Account<'info, Mint>>,
+    pub quote_mint: Box<Account<'info, Mint>>,
+    #[account(
+        init_if_needed, payer = creator, space = 8 + AmmSlot::INIT_SPACE,
+        seeds = [AMM_SLOT_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref(), &params.fee_bps.to_le_bytes()], bump
+    )]
+    pub slot: Box<Account<'info, AmmSlot>>,
+    /// The slot's live pool, when replacing it (index > 0); checked in the handler.
+    pub prev_pool: Option<Box<Account<'info, Pool>>>,
+    #[account(
+        init, payer = creator, space = 8 + Pool::INIT_SPACE,
+        seeds = [AMM_POOL_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref(), &params.fee_bps.to_le_bytes(), &index.to_le_bytes()], bump
+    )]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(init, payer = creator, space = 8 + AmmConfig::INIT_SPACE, seeds = [AMM_CONFIG_SEED, pool.key().as_ref()], bump)]
+    pub amm_config: Box<Account<'info, AmmConfig>>,
+    #[account(init, payer = creator, seeds = [CUSTODY_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    pub custody_base: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = creator, seeds = [CUSTODY_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    pub custody_quote: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = creator, seeds = [RESERVE_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(init, payer = creator, seeds = [RESERVE_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = creator_base.owner == creator.key() && creator_base.mint == base_mint.key() @ PoolError::WrongAccount)]
+    pub creator_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = creator_quote.owner == creator.key() && creator_quote.mint == quote_mint.key() @ PoolError::WrongAccount)]
+    pub creator_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+/// A curve pool's creator taking liquidity back, to their own token accounts for both mints.
+#[derive(Accounts)]
+pub struct AmmCreatorLiquidity<'info> {
+    pub lp_authority: Signer<'info>,
+    #[account(mut, has_one = lp_authority @ PoolError::NotAuthorized)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(has_one = pool @ PoolError::WrongAccount)]
+    pub amm_config: Box<Account<'info, AmmConfig>>,
+    #[account(mut)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = lp_base.owner == lp_authority.key() && lp_base.mint == pool.base_mint @ PoolError::WrongAccount)]
+    pub lp_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = lp_quote.owner == lp_authority.key() && lp_quote.mint == pool.quote_mint @ PoolError::WrongAccount)]
+    pub lp_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+}
+
 #[cfg(feature = "localnet")]
 #[derive(Accounts)]
 pub struct SetPrice<'info> {
@@ -1659,7 +2212,8 @@ impl<'info> ExitWithdraw<'info> {
         let from_custody = amount.min(custody.amount);
         let from_reserve = amount - from_custody;
         require!(from_reserve <= reserve.amount, PoolError::Insolvent);
-        let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+        let signer = p.signer();
+        let seeds = signer.seeds();
         for (from, n) in [(custody, from_custody), (reserve, from_reserve)] {
             if n == 0 {
                 continue;
@@ -1668,7 +2222,7 @@ impl<'info> ExitWithdraw<'info> {
                 CpiContext::new_with_signer(
                     self.token_program.key(),
                     Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
-                    &[seeds],
+                    &[&seeds],
                 ),
                 n,
             )?;
@@ -1684,12 +2238,13 @@ impl<'info> ExitWithdraw<'info> {
         let p = &self.pool;
         let (reserve, to) = if is_base { (&self.reserve_base, &self.owner_base) } else { (&self.reserve_quote, &self.owner_quote) };
         require_keys_eq!(reserve.key(), p.reserve(is_base), PoolError::WrongAccount);
-        let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+        let signer = p.signer();
+        let seeds = signer.seeds();
         token::transfer(
             CpiContext::new_with_signer(
                 self.token_program.key(),
                 Transfer { from: reserve.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
-                &[seeds],
+                &[&seeds],
             ),
             amount,
         )
@@ -1788,6 +2343,8 @@ comp_def_accounts!(InitSwapCompDef, "swap_v2");
 comp_def_accounts!(InitProvideCompDef, "provide_v2");
 comp_def_accounts!(InitSettleEpochCompDef, "settle_epoch_v2");
 comp_def_accounts!(InitWithdrawCompDef, "withdraw_v2");
+comp_def_accounts!(InitSwapAmmCompDef, "swap_amm_v4");
+comp_def_accounts!(InitProvideAmmCompDef, "provide_amm_v4");
 
 queue_accounts!(Deposit, "deposit_v2", COMP_DEF_OFFSET_DEPOSIT, payer, {
     #[account(mut)]
@@ -1811,6 +2368,26 @@ queue_accounts!(Swap, "swap_v2", COMP_DEF_OFFSET_SWAP, payer, {
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
 });
 queue_accounts!(Provide, "provide_v2", COMP_DEF_OFFSET_PROVIDE, payer, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    /// The owner's ledger; `payer` is the owner or a delegate allowed to provide (checked in the handler).
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+});
+queue_accounts!(SwapAmm, "swap_amm_v4", COMP_DEF_OFFSET_SWAP_AMM, payer, {
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    /// The owner's ledger; `payer` is the owner or the ledger's delegate (checked in the handler).
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    #[account(has_one = pool @ PoolError::WrongAccount)]
+    pub amm_config: Box<Account<'info, AmmConfig>>,
+});
+queue_accounts!(ProvideAmm, "provide_amm_v4", COMP_DEF_OFFSET_PROVIDE_AMM, payer, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
     /// The owner's ledger; `payer` is the owner or a delegate allowed to provide (checked in the handler).
@@ -1850,6 +2427,18 @@ callback_accounts!(ProvideV2Callback, "provide_v2", COMP_DEF_OFFSET_PROVIDE, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
 });
+callback_accounts!(SwapAmmV4Callback, "swap_amm_v4", COMP_DEF_OFFSET_SWAP_AMM, {
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+});
+callback_accounts!(ProvideAmmV4Callback, "provide_amm_v4", COMP_DEF_OFFSET_PROVIDE_AMM, {
+    #[account(mut)]
+    pub ledger: Box<Account<'info, Ledger>>,
+    #[account(mut)]
+    pub pool: Box<Account<'info, Pool>>,
+});
 callback_accounts!(SettleEpochV2Callback, "settle_epoch_v2", COMP_DEF_OFFSET_SETTLE_EPOCH, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
@@ -1883,13 +2472,13 @@ impl<'info> SettleEpochV2Callback<'info> {
         }
         let (custody, reserve) = if is_base { (&self.custody_base, &self.reserve_base) } else { (&self.custody_quote, &self.reserve_quote) };
         let (from, to) = if users_paid_in { (custody, reserve) } else { (reserve, custody) };
-        let p = &self.pool;
-        let seeds: &[&[u8]] = &[POOL_SEED, p.base_mint.as_ref(), p.quote_mint.as_ref(), &[p.bump]];
+        let signer = self.pool.signer();
+        let seeds = signer.seeds();
         token::transfer(
             CpiContext::new_with_signer(
                 self.token_program.key(),
                 Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
-                &[seeds],
+                &[&seeds],
             ),
             amount,
         )
@@ -1943,6 +2532,26 @@ pub struct LiquidityChanged {
     pub added: bool,
     /// Protocol shares minted (added) or burned.
     pub shares: u64,
+}
+
+#[event]
+pub struct AmmPoolCreated {
+    pub pool: Pubkey,
+    pub creator: Pubkey,
+    pub index: u64,
+    pub fee_bps: u16,
+    pub base_amount: u64,
+    pub quote_amount: u64,
+    pub shares: u64,
+    pub lock_until: i64,
+}
+
+#[event]
+pub struct AmmCreatorRemoved {
+    pub pool: Pubkey,
+    pub shares: u64,
+    pub quote: u64,
+    pub base: u64,
 }
 
 #[event]
@@ -2052,6 +2661,12 @@ pub enum PoolError {
     NotEnoughShares,
     #[msg("No shares to redeem")]
     NothingToRedeem,
+    #[msg("The creator's liquidity is still locked")]
+    Locked,
+    #[msg("Wrong pool index for this pair and fee")]
+    BadPoolIndex,
+    #[msg("The pool at this pair and fee is still live: it must be in exit mode or empty to be replaced")]
+    PoolStillLive,
 }
 
 // ---- tests ---------------------------------------------------------------------------------------
@@ -2585,5 +3200,88 @@ a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860
         assert_eq!(err_of(l.authorize_order(pool, delegate, [5; 32], T, true)), PoolError::DailyLimit.into());
         // A new day resets the count.
         l.authorize_order(pool, delegate, [5; 32], T + SECONDS_PER_DAY, true).unwrap();
+    }
+
+    // ---- curve pools (v4) ----
+
+    fn amm_params() -> AmmParams {
+        AmmParams { fee_bps: 30, epoch_slots: 150, stall_slots: 216_000, lp_exit_delay_slots: 216_000, max_flow_bps: 1_000, creator_lock_secs: 86_400 }
+    }
+
+    #[test]
+    fn amm_params_check() {
+        assert!(amm_params().check().is_ok());
+        for fee_bps in AMM_FEE_TIERS_BPS {
+            assert!(AmmParams { fee_bps, ..amm_params() }.check().is_ok());
+        }
+        assert!(AmmParams { fee_bps: 31, ..amm_params() }.check().is_err(), "off-tier fee");
+        assert!(AmmParams { max_flow_bps: 0, ..amm_params() }.check().is_err());
+        assert!(AmmParams { max_flow_bps: MAX_FLOW_BPS_LIMIT + 1, ..amm_params() }.check().is_err());
+        assert!(AmmParams { lp_exit_delay_slots: 215_999, ..amm_params() }.check().is_err());
+        assert!(AmmParams { creator_lock_secs: -1, ..amm_params() }.check().is_err());
+    }
+
+    /// Golden values shared with amm.test.ts ("creation").
+    #[test]
+    fn amm_init_shares_matches_the_spec() {
+        assert_eq!(amm_init_shares(50_000_000_000, 3_000_000_000).unwrap(), (6_000_000_000, 6_000_000_000 - MIN_LOCKED_SHARES));
+        assert!(amm_init_shares(0, 1_000_000).is_err());
+        assert!(amm_init_shares(1, 0).is_err());
+        assert!(amm_init_shares(1, 500).is_err(), "all lock, nothing for the creator");
+        assert!(amm_init_shares(1, u64::MAX).is_err(), "overflow");
+        assert_eq!(spot_price(3_000_000_000, 50_000_000_000, 1_000_000_000), 60_000_000);
+        assert_eq!(spot_price(1, 0, 1_000_000_000), 0);
+    }
+
+    #[test]
+    fn amm_pro_rata_rounds_down_and_refuses_more_than_exists() {
+        assert_eq!(amm_pro_rata(600_000_000, 6_000_000_000, 3_000_000_000, 50_000_000_000).unwrap(), (300_000_000, 5_000_000_000));
+        assert_eq!(amm_pro_rata(1, 3, 10, 10).unwrap(), (3, 3));
+        assert!(amm_pro_rata(4, 3, 10, 10).is_err());
+        assert!(amm_pro_rata(1, 0, 10, 10).is_err());
+    }
+
+    #[test]
+    fn amm_slot_replacement_rules() {
+        let live = Pubkey::new_unique();
+        // A new slot takes index 0 only.
+        assert!(amm_slot_allows(Pubkey::default(), 0, 0, None).is_ok());
+        assert!(amm_slot_allows(Pubkey::default(), 0, 1, None).is_err());
+        // A live, funded pool blocks replacement; so does a wrong index or a missing / wrong prev.
+        assert!(amm_slot_allows(live, 0, 1, Some((live, false, 5_000))).is_err());
+        assert!(amm_slot_allows(live, 0, 1, None).is_err());
+        assert!(amm_slot_allows(live, 0, 2, Some((live, true, 5_000))).is_err());
+        assert!(amm_slot_allows(live, 0, 1, Some((Pubkey::new_unique(), true, 5_000))).is_err());
+        // In exit mode, or emptied down to the locked shares, it can be replaced by the next index.
+        assert!(amm_slot_allows(live, 0, 1, Some((live, true, 5_000))).is_ok());
+        assert!(amm_slot_allows(live, 0, 1, Some((live, false, MIN_LOCKED_SHARES))).is_ok());
+        assert!(amm_slot_allows(live, 3, 4, Some((live, false, MIN_LOCKED_SHARES))).is_ok());
+    }
+
+    #[test]
+    fn signer_seeds_rederive_each_pool_kind() {
+        let (base, quote) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let index: u64 = 7;
+        let fee: u16 = 30;
+        let (amm, amm_bump) = Pubkey::find_program_address(&[AMM_POOL_SEED, base.as_ref(), quote.as_ref(), &fee.to_le_bytes(), &index.to_le_bytes()], &crate::ID);
+        let mut p = Pool { base_mint: base, quote_mint: quote, fee_bps: fee, price_source: PRICE_SOURCE_CURVE, bump: amm_bump, ..Default::default() };
+        p.expected_feed_id[..8].copy_from_slice(&index.to_le_bytes());
+        let signer = p.signer();
+        assert_eq!(Pubkey::create_program_address(&signer.seeds(), &crate::ID).unwrap(), amm);
+
+        let (oracle, oracle_bump) = Pubkey::find_program_address(&[POOL_SEED, base.as_ref(), quote.as_ref()], &crate::ID);
+        let p = Pool { base_mint: base, quote_mint: quote, fee_bps: fee, price_source: PRICE_SOURCE_PYTH_PULL, bump: oracle_bump, ..Default::default() };
+        let signer = p.signer();
+        assert_eq!(Pubkey::create_program_address(&signer.seeds(), &crate::ID).unwrap(), oracle);
+    }
+
+    #[test]
+    fn curve_pools_and_oracle_pools_refuse_each_others_paths() {
+        let curve = Pool { price_source: PRICE_SOURCE_CURVE, ..Default::default() };
+        let oracle = Pool { price_source: PRICE_SOURCE_PYTH_PULL, ..Default::default() };
+        assert!(curve.require_oracle_pool().is_err());
+        assert!(curve.require_curve_pool().is_ok());
+        assert!(oracle.require_curve_pool().is_err());
+        assert!(oracle.require_oracle_pool().is_ok());
     }
 }
