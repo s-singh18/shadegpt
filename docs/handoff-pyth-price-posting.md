@@ -2,7 +2,9 @@
 
 _Written 2026-12-24, branch `private-defi-solana`._
 
-> **Status (2026-12-24): built, unit-tested, not yet run on devnet.** The decisions taken: sign first, then post; the receiver SDK; a server key for the app and the delegate key for the agent. Code: `packages/shared/src/pythPost.ts`, `app/lib/server/pythPost.ts` + `app/app/api/pyth/post/route.ts`, `runStep`'s `beforeSend` and `signThenSend` in the app client, `ConfidentialSwapExecutor`'s `poster`. Summary in `solana/pool/README.md`, "Price posting". Left to do: the devnet run under Verify.
+> **Status (2026-12-28): done, and run on devnet.** The app's poster key `pqWF…Vzij` posted before every `/swap` swap and provide from 2026-12-26, and every `refresh_price` read `7UVim…` with no `StalePrice`. On 2026-12-28 the agent's delegate key posted before its own swap. Still to check: posting off (503 → clean `StalePrice`) and a skipped post (`posted: false`), in [handoff-shade-pool-v2-devnet.md](handoff-shade-pool-v2-devnet.md) § Still to test.
+>
+> _Original status (2026-12-24): built, unit-tested, not yet run on devnet._ The decisions taken: sign first, then post; the receiver SDK; a server key for the app and the delegate key for the agent. Code: `packages/shared/src/pythPost.ts`, `app/lib/server/pythPost.ts` + `app/app/api/pyth/post/route.ts`, `runStep`'s `beforeSend` and `signThenSend` in the app client, `ConfidentialSwapExecutor`'s `poster`. Summary in `solana/pool/README.md`, "Price posting". Left to do: the devnet run under Verify.
 
 ## Goal
 

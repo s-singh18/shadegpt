@@ -4,12 +4,13 @@ Users, and their agents acting as capped delegates, keep **encrypted balances** 
 
 This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)). The plan and milestones are in [docs/handoff-confidential-swap-pool.md](../../docs/handoff-confidential-swap-pool.md).
 
-**Status (2026-12-25):**
+**Status (2026-12-28):**
 - M2 is built, the pre-devnet audit fixes are in, and **M3 is done**: the round trip ran on devnet.
 - 30 Rust unit tests pass on both builds, and the localnet suite passes 12 tests, with 1 pending (the devnet-only LP exit), on a fresh localnet (2026-12-24, after the circuit fixes).
 - **Deployed to devnet 2026-12-24** as `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, MXE on cluster offset 456, circuits pinned to the `shade-pool-circuits-v1` prerelease (§ Real clusters). The suite passes there: **12 passing, 2 pending, 0 failing**, about 4 minutes.
-- M4 (private swaps from the app, and agents routing through the pool) is built and unit-tested against an in-memory pool, **not yet run on devnet**.
-- **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. **Devnet still runs v1** until the upgrade (§ Real clusters). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
+- **Devnet runs v2 since 2026-12-25** (upgraded in place, circuits in the `shade-pool-circuits-v2` prerelease). The v2 suite passes there: **13 passing, 2 pending** (2026-12-26). The bullet above is the v1 record.
+- **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left: [docs/handoff-shade-pool-v2-devnet.md](../../docs/handoff-shade-pool-v2-devnet.md) § Still to test.
+- **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. Now on devnet (above). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
 
 The price now comes from Pyth on chain. `set_price` survives only under the `localnet` feature, so no deployed build can be priced by a trusted human.
 

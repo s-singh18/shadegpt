@@ -1,6 +1,8 @@
 # Handoff: upgrade `shade_pool` on devnet to v2 (user reserve positions)
 
-_Written 2026-12-25. Devnet still runs **v1**. v2 is built and passes on localnet (41 Rust unit tests on both builds; localnet suite 13 passing, 2 persist-only pending; `pnpm typecheck`, `pnpm lint` and `pnpm test` clean). The on-chain figures below were read from devnet on 2026-12-25. Read them again before acting._
+> **Status 2026-12-28: steps 1–6 are done. Devnet runs v2.** The upgrade landed on 2026-12-25 at 20:26 UTC. The devnet suite passed on 2026-12-26 (13 passing, 2 pending, fifth run). The app round trip (12-26 to 12-27) and one live agent swap settled by the keeper (12-28) succeeded. What's left is in [§ Still to test](#still-to-test). The steps below are kept as the record of how it was done.
+
+_Written 2026-12-25, when devnet still ran **v1**. v2 is built and passes on localnet (41 Rust unit tests on both builds; localnet suite 13 passing, 2 persist-only pending; `pnpm typecheck`, `pnpm lint` and `pnpm test` clean). The on-chain figures below were read from devnet on 2026-12-25. Read them again before acting._
 
 What v2 is: [solana/pool/README.md](../solana/pool/README.md) § Reserve shares, and the plan's "Decisions (2026-12-25)" in [handoff-confidential-swap-pool.md](handoff-confidential-swap-pool.md). How the suite runs on devnet (fixtures, give-back, Pyth posting): [handoff-shade-pool-devnet-run.md](handoff-shade-pool-devnet-run.md) and the README's § Real clusters.
 
@@ -50,9 +52,73 @@ What v2 is: [solana/pool/README.md](../solana/pool/README.md) § Reserve shares,
 
 **After the upgrade, v1 instructions stop existing.** The v1 pool and ledgers stay on chain, but nothing can move tokens out of the v1 vaults, since only the v1 pool PDA (seed `"pool"`) can sign for them. That's why step 1 comes first.
 
-## Steps
+## Where things stand now (read from devnet 2026-12-28)
 
-### 1. Drain the v1 app pool (Sohil signs; about 0.0001 SOL in fees)
+| | |
+|---|---|
+| Program | `FgRb…XhLo`, **v2**, last deployed in slot 537065218 (2026-12-25 20:26 UTC). Program data is 882,912 bytes, 2.2739 SOL of rent (up about 0.197 from v1) |
+| Circuits | the `shade-pool-circuits-v2` prerelease, published 2026-12-25 20:32 UTC: 5 `_v2.arcis` and `SHA256SUMS` |
+| App pool | `pool_v2` `7FowPhKmn7G53gtTqVhWbss13brBySTsnSStM9Fg3fa6` (wSOL / Circle devnet USDC), LP `2H89…aB4`, fee 20 bps, price age 15 s. Epoch 6, nothing pending |
+| Reserve | 0.6065 SOL and 23.95 USDC. Shares: 60.42 in total, 60.12 the protocol LP's, so about 0.30 from private provides |
+| Custody | 0.1345 SOL and 16.05 USDC (users' private balances) |
+| Share value | 1.00006 → 0.99999 → 0.99416 → 0.99467. It fell with SOL (about $60 → $59.6), since the reserve holds SOL |
+| Sohil's ledger | `4r72QjzLdG2QSJW8ASx7t5ocw9fSzFjiCvJkZ9KHP9rS`, delegate `7UkzM2tYg2h4B8UhNpdWsDjhshoptSzVcxZdwE8vdgbL`: 50 USDC and 0.25 SOL a trade, 10 a day, `can_provide` off. 1 agent trade so far |
+| Agent keys | delegate `7Ukz…dgbL` holds 0.0499 SOL for fees. Keeper `6ud8yYKuoeKZLefsaB3bTZ1d4W4HT2ucgKN3rbno67Mk` holds **0.0100 SOL**; top it up before long autopilot runs |
+| App Pyth poster | `pqWFQWDvTYUJcvgUoRn4SG9YU3Ai17uwJGDJLjYVzij` (`PYTH_POSTER_SECRET` in `app/.env.local`), about 0.0498 SOL |
+| Failed transactions | only Arcium's duplicate callbacks (`AlreadyCallbackedComputation`, 6204), sent and paid for by the nodes after the first callback lands. That's normal |
+
+### What ran on devnet
+
+| When (UTC) | What | Result |
+|---|---|---|
+| 12-25 20:26 | program upgrade to v2 | ✅ |
+| 12-25 to 12-26 19:22 | the v2 suite, 5 runs. Runs 1–4 had failures that were fixed between runs (among them a `WrongVaaOwner` on a Pyth post); their logs are in that session's scratchpad. Run 5 ended clean | ✅ 13 passing, 2 pending |
+| 12-26 20:00–20:03 | Create pool, add 0.5 SOL and 30 USDC to the reserve, start the first epoch, shield 0.3 SOL | ✅ |
+| 12-26 20:11–23:21 | 4 private swaps (3 within 90 s at 22:47–22:48, settled 23:12 as a single net), 3 provides, "Move to private" from the vault (0.01 SOL and 15 USDC, one transaction), 4 settles | ✅ |
+| 12-26 23:55 to 12-27 02:25 | 3 more provides, one of them back out of the reserve, then a settle | ✅ |
+| 12-27 22:39 | unshield after swaps: 5 USDC, then 0.1 SOL arriving unwrapped | ✅ |
+| 12-27 22:42 | Agent access: `SetDelegate` | ✅ |
+| 12-28 00:09 | agent (`EXECUTION_ENABLED=1 POOL_KEEPER=1`, mock engine): Pyth post from the delegate key, delegate-signed swap, rent claimed; keeper settled 4 s later (net 0.0168 SOL / 0.997 USDC) | ✅ |
+
+The chain can't show whether each order filled or was refused: that bit is encrypted in the ledger's openings. The settle nets are non-zero and match the sizes, so the swaps filled. Whether the agent's swap was approved by hand (copilot) or sent on autopilot isn't recorded anywhere I could read.
+
+## Still to test
+
+Each costs only fees unless it says otherwise. Ask before any spend. Mark each done here with the date.
+
+**Agent (the least tested)**
+1. **Copilot in the app:** with the strategy on Copilot, a proposal appears and waits. Approve it: one delegate swap, the keeper settles, and the receipt shows `ledger-private`. Reject one: nothing is sent.
+2. **Simulated:** restart the agent without `EXECUTION_ENABLED`. An approved proposal returns `simulated`, and nothing reaches the chain.
+3. **Guardrail over-limit:** set the strategy's per-trade limit under the proposed size. The trade is **rejected, not clamped** (rule 2), with no transaction.
+4. **On-chain cap:** set the ledger cap (Agent access) under the guardrail limit, for example 1 USDC. `ConfidentialSwapExecutor` refuses before sending, so no fee is spent. A raw send would be refused by the program.
+5. **Autopilot:** switch the lever. The agent sends without approval, still inside both limits, and `tradesToday` goes up.
+6. **Revoke:** Agent access → Revoke. The agent's next swap is refused (`delegate` null), and the app shows the agent has no access.
+7. **`can_provide` stays off:** the agent reports its reserve position but never provides (v2 follow-up: agent LP needs its own guardrails first).
+
+**Refusals in the app**
+8. **Over-balance:** swap, provide and unshield above the private balance are refused before the wallet opens.
+9. **Dust swap** (0.000001 USDC): the circuit refuses it, and the card reports "refused" from the opening.
+10. **Posting off:** comment out `PYTH_POSTER_SECRET`, restart the app, swap. Expect `/api/pyth/post` 503, then a clean `StalePrice` with a readable error and nothing queued. Restore the key.
+11. **Post skipped:** two swaps within 5 s. The second `/api/pyth/post` returns `posted: false` (DevTools → Network).
+12. **Slow approval:** wait about 30 s in Phantom before approving. It still lands, because the price is posted after signing.
+13. **Unshield before settle:** right after a swap, unshield is disabled with the "waiting for epoch N" note.
+
+**Two wallets** (about 0.003 SOL of ledger rent, plus devnet USDC from Circle's faucet)
+14. A second Phantom account shields and swaps **in the same epoch** as `2H89…`. One settle, one net for both.
+15. That wallet sees the non-LP view: no Pool admin, and only its own position.
+
+**Pool pages and display**
+16. `/pool`: price, reserve, shielded total, share value and 7d APR match the table above; volume says "hidden"; your position appears after unlock.
+17. `/pool/sol-usdc`: the share-value chart shows the ring's 4 points; the Provide and Withdraw tabs, including the typed-percentage withdraw; Pool admin collapsed.
+18. Reload, then unlock: balances and shares come back verified against the commitment.
+19. A narrow window (phone width) on `/swap`, `/pool` and `/pool/sol-usdc`.
+
+**Later, not needed for M4**
+20. LP exit and exit-mode redemption on the app pool. Only on a throwaway pool: exit freezes the pool.
+
+## Steps (done; kept as the record)
+
+### 1. Drain the v1 app pool (Sohil signs; about 0.0001 SOL in fees) ✅ 2026-12-25
 
 Every signature here belongs to Phantom `2H89…aB4`, so Sohil does it in the browser. **The working-tree app speaks v2 only**, so it can't do this. Run the v1 app from `7017d76`:
 
@@ -70,7 +136,7 @@ Then, in Sohil's browser at `localhost:3001`:
 5. Optionally, **revoke the delegate** on the v1 ledger. It doesn't matter after the upgrade.
 6. Check all 4 vaults read 0: re-run the read in § Checking state. Then remove the worktree with `git worktree remove /private/tmp/shadegpt-v1`, and stop the :3001 server you started.
 
-### 2. Build the devnet program and measure it (free)
+### 2. Build the devnet program and measure it (free) ✅
 
 From `solana/pool`, following README § Build, **without** re-running `arcium build`. The `.hash` files must match the `.arcis` files you will upload in step 4.
 
@@ -86,7 +152,7 @@ anchor build --ignore-keys -- --features localnet  # restore the localnet build
 - Check the devnet IDL has the devnet address and **no** `set_price` instruction.
 - `target/devnet/` currently holds the v1 build (806,320 bytes, sha256 `6cbb8a56…`). Copy it aside first if you want to keep it.
 
-### 3. Upgrade the program (ask first; about 0.21 SOL kept, about 2.28 SOL held temporarily)
+### 3. Upgrade the program (ask first; about 0.21 SOL kept, about 2.28 SOL held temporarily) ✅ 2026-12-25, 882,912 bytes, about 0.197 SOL kept
 
 Measured rent on devnet 2026-12-25: about 0.0026 SOL per KB, much lower than the older README figures. The **localnet** v2 build is 886,160 bytes. If the devnet build is about the same:
 
@@ -112,7 +178,7 @@ solana balance --url "$RPC" | sed …                 # after: should be about 0
 - **If the write fails partway:** re-run the same command; the buffer keypair resumes. If you abandon the upgrade, `solana program close <buffer address> --url "$RPC"` returns the buffer's rent.
 - **Verify:** `solana program dump` the program and compare its sha256 with `target/devnet/shade_pool.so` (strip trailing zero padding, as the v1 check did).
 
-### 4. Publish `shade-pool-circuits-v2` (ask first; free)
+### 4. Publish `shade-pool-circuits-v2` (ask first; free) ✅ 2026-12-25
 
 Do this **before** creating the comp defs: the nodes fetch from the URL the program pins.
 
@@ -127,7 +193,7 @@ gh release create shade-pool-circuits-v2 --prerelease --target <commit with the 
 - `provide_v2.arcis` is 11.2 MB. On devnet it's an off-chain source, so the 10 MiB raw-circuit chunking that localnet does doesn't apply.
 - Afterwards, download each asset and check it against `SHA256SUMS`.
 
-### 5. Run the v2 suite on devnet (ask first)
+### 5. Run the v2 suite on devnet (ask first) ✅ 2026-12-26, 13 passing, 2 pending (fifth run)
 
 What the first v2 run creates, all new because the pool seed is now `pool_v2` and the ledger PDA includes the pool:
 - the 5 `_v2` comp defs (permanent);
@@ -161,7 +227,7 @@ cp /private/tmp/…/scratchpad/shade_pool.localnet.json target/idl/shade_pool.js
 - `PriceTooOld`: rerun once.
 - The fixtures file: `~/.config/solana/shade-pool-devnet-fixtures.json` (version 1, 4 mints, 7 signers) is reused unchanged by v2.
 
-### 6. App round trip (Sohil drives Phantom; about 0.02 SOL of rent)
+### 6. App round trip (Sohil drives Phantom; about 0.02 SOL of rent) ✅ 2026-12-26 to 12-28, except the second account (§ Still to test 14–15)
 
 Run the working-tree (v2) app. `/pool/sol-usdc` → **Pool admin (protocol LP)**:
 1. **Create pool** (`DEVNET_APP_POOL_PARAMS`). The creator, `2H89…`, becomes the LP. Rent is about 0.005 SOL for the pool plus 4 vaults, and the program can't return it.
@@ -194,9 +260,9 @@ The read-only checks used for this handoff: the program-data size, wallet balanc
 
 ## Afterwards: records to update
 
-- `solana/pool/README.md`: the status block (devnet runs v2, with the date and the suite result), § Real clusters (the program size and rent, now about 0.0026 SOL/KB), and the § Test from the app steps (Create pool now sits under Pool admin on `/pool/sol-usdc`; Deposit/Withdraw are now Shield/Unshield).
-- `ROADMAP.md`: the v2 row moves from In progress to Completed for devnet, with the date and commit, and the "v2 on devnet" Next-up item is ticked. Update `_Last updated:_` from `date`.
-- `docs/handoff-confidential-swap-pool.md`: the M4 status line.
+- `solana/pool/README.md`: the status block ✅ 2026-12-28. Still to do: § Real clusters (the program size and rent, now about 0.0026 SOL/KB), and the § Test from the app steps (Create pool now sits under Pool admin on `/pool/sol-usdc`; Deposit/Withdraw are now Shield/Unshield).
+- `ROADMAP.md`: ✅ done 2026-12-28 (v2, M4 and price posting moved to Completed; the remaining checks are one Next-up item).
+- `docs/handoff-confidential-swap-pool.md`: the M4 status line. ✅ 2026-12-28
 - This file: mark each step done, with the real costs.
 - Memory `shade-pool-decisions`: only if a decision changed.
 - `pnpm typecheck` and `pnpm test` before calling it done.

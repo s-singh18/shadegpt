@@ -1,7 +1,7 @@
 # Handoff: a confidential SOL/USDC swap against our own dark pool, on devnet
 
-_Written 2026-12-23. **Status 2026-12-25: M1–M3 are done and the program is live on devnet; M4 is in
-progress; M5 is untouched by choice.** See the milestones below. Read with [solana-arcium-handoff.md](solana-arcium-handoff.md) (the overall plan),
+_Written 2026-12-23. **Status 2026-12-28: M1–M4 are done; devnet runs v2, and M4 ran there from the app and the agent
+(remaining checks: [handoff-shade-pool-v2-devnet.md](handoff-shade-pool-v2-devnet.md) § Still to test); M5 is untouched by choice.** See the milestones below. Read with [solana-arcium-handoff.md](solana-arcium-handoff.md) (the overall plan),
 [arcium-spike.md](arcium-spike.md) (what is already proven) and
 [handoff-devnet-execution.md](handoff-devnet-execution.md) (why public devnet swaps are blocked)._
 
@@ -137,8 +137,8 @@ about 15 minutes old. The suite now posts a fresh Hermes update before each refr
 [handoff-shade-pool-devnet-run.md](handoff-shade-pool-devnet-run.md).
 *Deliverable: the thing you asked for — delivered.*
 
-**M4 — Agent and UI. In progress since 2026-12-24** (`e444c77`, `da40d41`): built and unit-tested
-against an in-memory pool, not yet run on devnet. `ConfidentialSwapExecutor` and `ShadePoolMarket`
+**M4 — Agent and UI. Done 2026-12-28** (`e444c77`, `da40d41`, `3c86900`): run on devnet from the app
+(2026-12-26 to 12-27) and the agent with its keeper (2026-12-28). `ConfidentialSwapExecutor` and `ShadePoolMarket`
 sit in `agent/src/adapters/shadePool.ts` with `MockShadePoolVenue` beside them (rule 5); the enclave
 derives each ledger key with `solanaLedgerX25519For`; the app has a Swap page (`SwapCard`,
 `EpochCard`, `PrivateBalanceCard`, `AgentLedgerCard`) and a `/pool` liquidity panel, both carrying a
