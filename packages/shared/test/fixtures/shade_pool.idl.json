@@ -8,6 +8,30 @@
   },
   "instructions": [
     {
+      "name": "apply_keeper",
+      "docs": [
+        "Permissionless, once the wait is over. The new keeper can read a position after the next order or",
+        "liquidation check on it."
+      ],
+      "discriminator": [
+        207,
+        225,
+        90,
+        26,
+        156,
+        15,
+        214,
+        1
+      ],
+      "accounts": [
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "deposit",
       "docs": [
         "The owner moves tokens into custody now; the encrypted credit lands at the callback. Until",
@@ -254,9 +278,117 @@
         {
           "name": "ledger",
           "optional": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "perp_ledger",
+          "docs": [
+            "Instead of `ledger`: a position whose liquidation never landed."
+          ],
+          "optional": true
         }
       ],
       "args": []
+    },
+    {
+      "name": "exit_perp",
+      "docs": [
+        "Exit mode: the owner opens one position's commitment and is paid what closing it is worth at the",
+        "frozen prices, from the reserve. LP redemptions keep back what the revealed positions are owed."
+      ],
+      "discriminator": [
+        251,
+        182,
+        149,
+        89,
+        156,
+        115,
+        156,
+        138
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book",
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
+          "writable": true
+        },
+        {
+          "name": "owner_base",
+          "writable": true
+        },
+        {
+          "name": "owner_quote",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "position",
+          "type": {
+            "defined": {
+              "name": "Position"
+            }
+          }
+        },
+        {
+          "name": "salt",
+          "type": "u128"
+        }
+      ]
     },
     {
       "name": "exit_redeem",
@@ -323,6 +455,31 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -396,6 +553,31 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -809,6 +991,276 @@
       ]
     },
     {
+      "name": "init_liquidate_comp_def",
+      "discriminator": [
+        173,
+        194,
+        178,
+        252,
+        128,
+        111,
+        75,
+        5
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_perp_comp_def",
+      "discriminator": [
+        70,
+        225,
+        252,
+        133,
+        39,
+        165,
+        92,
+        41
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_perp_ledger",
+      "docs": [
+        "An account for one isolated position. Up to `PERP_SLOTS` per owner; any slot can hold any market."
+      ],
+      "discriminator": [
+        236,
+        243,
+        24,
+        159,
+        34,
+        6,
+        168,
+        192
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "pool"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ledger",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  101,
+                  100,
+                  103,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "init_perps",
+      "docs": [
+        "`lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,",
+        "so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight."
+      ],
+      "discriminator": [
+        244,
+        195,
+        239,
+        255,
+        210,
+        55,
+        83,
+        215
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool"
+        },
+        {
+          "name": "perp_book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "PerpParams"
+            }
+          }
+        },
+        {
+          "name": "keeper",
+          "type": "pubkey"
+        },
+        {
+          "name": "keeper_x25519",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "init_pool",
       "docs": [
         "Creates the pool for one pair and its four token accounts. The payer becomes `lp_authority`",
@@ -1132,6 +1584,51 @@
       "args": []
     },
     {
+      "name": "init_settle_perp_epoch_comp_def",
+      "discriminator": [
+        123,
+        156,
+        206,
+        122,
+        240,
+        119,
+        121,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_swap_amm_comp_def",
       "discriminator": [
         217,
@@ -1267,6 +1764,438 @@
       "args": []
     },
     {
+      "name": "liquidate",
+      "docs": [
+        "Check a position at the oracle mid and close it if it is underwater. The keeper calls it when its",
+        "own copy says so; anyone may, as a backstop, once per `liq_cooldown_slots`. A healthy position is",
+        "left as it was. Queued ahead of everything else on the pool: every other computation here has",
+        "priority 0, fixed, so no trader can outbid a liquidation."
+      ],
+      "discriminator": [
+        223,
+        179,
+        226,
+        125,
+        48,
+        46,
+        39,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "ledger",
+            "perp_book"
+          ]
+        },
+        {
+          "name": "ledger",
+          "writable": true,
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "perp_book"
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "liquidate_v3_callback",
+      "discriminator": [
+        10,
+        234,
+        34,
+        114,
+        236,
+        16,
+        141,
+        247
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "ledger",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "LiquidateV3Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "perp",
+      "docs": [
+        "Queue an encrypted perps order (kind, market, is_long, size, collateral): open, close, or add",
+        "collateral. The owner only. What it does, and in which market, stays hidden; a refusal changes",
+        "nothing and shows only in the owner's openings. Needs a fresh price in every market."
+      ],
+      "discriminator": [
+        125,
+        138,
+        135,
+        2,
+        4,
+        239,
+        130,
+        4
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "ledger",
+          "writable": true,
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              5
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "perp_v3_callback",
+      "discriminator": [
+        112,
+        12,
+        3,
+        15,
+        88,
+        232,
+        13,
+        107
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "ledger",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "PerpV3Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "provide",
       "docs": [
         "Queue an encrypted liquidity order (add, is_base, amount): custody into the reserve for shares,",
@@ -1379,6 +2308,31 @@
         },
         {
           "name": "reserve_quote"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -1689,6 +2643,46 @@
       ]
     },
     {
+      "name": "refresh_perp_price",
+      "docs": [
+        "Market 1's or 2's price, as `refresh_price` does the pool's own (market 0): permissionless, pinned",
+        "feed, fully verified, fresh, and never older than the one stored. A wide confidence is stored too:",
+        "trades then refuse it, but liquidations must not stop because one market is volatile. Market 0 here",
+        "only serves liquidations (`PerpBook::prices`)."
+      ],
+      "discriminator": [
+        3,
+        155,
+        136,
+        135,
+        191,
+        50,
+        6,
+        228
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        },
+        {
+          "name": "price_update"
+        }
+      ],
+      "args": [
+        {
+          "name": "market",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "refresh_price",
       "docs": [
         "Read the oracle and store the price. **Permissionless**: anyone may call it with any price",
@@ -1838,6 +2832,32 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "perp_book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -1927,6 +2947,32 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "perp_book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -2000,6 +3046,106 @@
         {
           "name": "can_provide",
           "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_keeper",
+      "docs": [
+        "Name a new keeper. It takes over once `KEEPER_DELAY_SECS` have passed and anyone calls",
+        "`apply_keeper`: the keeper can read positions, so owners get time to close first."
+      ],
+      "discriminator": [
+        102,
+        94,
+        23,
+        78,
+        157,
+        222,
+        243,
+        214
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "keeper",
+          "type": "pubkey"
+        },
+        {
+          "name": "keeper_x25519",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_perp_price",
+      "docs": [
+        "Localnet-only stand-in for the oracle, as `set_price`."
+      ],
+      "discriminator": [
+        24,
+        137,
+        177,
+        169,
+        205,
+        77,
+        240,
+        186
+      ],
+      "accounts": [
+        {
+          "name": "price_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "market",
+          "type": "u8"
+        },
+        {
+          "name": "price",
+          "type": "u64"
+        },
+        {
+          "name": "conf_bps",
+          "type": "u16"
         }
       ]
     },
@@ -2143,6 +3289,31 @@
         {
           "name": "pool",
           "writable": true
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -2228,6 +3399,201 @@
               ]
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "settle_epoch_v3_callback",
+      "discriminator": [
+        158,
+        192,
+        196,
+        90,
+        183,
+        220,
+        41,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        },
+        {
+          "name": "custody_base",
+          "writable": true
+        },
+        {
+          "name": "custody_quote",
+          "writable": true
+        },
+        {
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "SettleEpochV3Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_perp_epoch",
+      "docs": [
+        "`settle_epoch` for a pool with perps: the same net, plus every market's total open interest, which",
+        "sets the LPs' share value, the borrow rate and the next epoch's limits."
+      ],
+      "discriminator": [
+        76,
+        70,
+        127,
+        70,
+        222,
+        132,
+        18,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
         }
       ]
     },
@@ -2342,6 +3708,31 @@
         },
         {
           "name": "reserve_quote"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -2934,6 +4325,32 @@
       ]
     },
     {
+      "name": "PerpBook",
+      "discriminator": [
+        26,
+        69,
+        31,
+        131,
+        111,
+        27,
+        116,
+        179
+      ]
+    },
+    {
+      "name": "PerpLedger",
+      "discriminator": [
+        236,
+        233,
+        44,
+        139,
+        97,
+        103,
+        72,
+        56
+      ]
+    },
+    {
       "name": "Pool",
       "discriminator": [
         241,
@@ -3027,6 +4444,19 @@
       ]
     },
     {
+      "name": "LiquidationChecked",
+      "discriminator": [
+        19,
+        216,
+        119,
+        205,
+        179,
+        103,
+        255,
+        187
+      ]
+    },
+    {
       "name": "LiquidityChanged",
       "discriminator": [
         132,
@@ -3037,6 +4467,32 @@
         99,
         40,
         28
+      ]
+    },
+    {
+      "name": "PerpExited",
+      "discriminator": [
+        14,
+        217,
+        147,
+        154,
+        210,
+        224,
+        213,
+        71
+      ]
+    },
+    {
+      "name": "PerpUpdated",
+      "discriminator": [
+        18,
+        23,
+        39,
+        52,
+        241,
+        148,
+        161,
+        208
       ]
     },
     {
@@ -3302,6 +4758,46 @@
       "code": 6041,
       "name": "PoolStillLive",
       "msg": "The pool at this pair and fee is still live: it must be in exit mode or empty to be replaced"
+    },
+    {
+      "code": 6042,
+      "name": "UsePerpSettle",
+      "msg": "This pool runs perps: settle it with settle_perp_epoch"
+    },
+    {
+      "code": 6043,
+      "name": "LockedByPerps",
+      "msg": "Open perp positions may need that liquidity"
+    },
+    {
+      "code": 6044,
+      "name": "NoPosition",
+      "msg": "No position here"
+    },
+    {
+      "code": 6045,
+      "name": "LiquidationCooldown",
+      "msg": "This position was checked for liquidation a moment ago"
+    },
+    {
+      "code": 6046,
+      "name": "BadKeeper",
+      "msg": "Bad keeper"
+    },
+    {
+      "code": 6047,
+      "name": "KeeperNotReady",
+      "msg": "No keeper change is ready to apply"
+    },
+    {
+      "code": 6048,
+      "name": "BadMarket",
+      "msg": "Bad market"
+    },
+    {
+      "code": 6049,
+      "name": "PerpsNotStarted",
+      "msg": "Perps haven't started on this pool yet: its LPs have until then to leave"
     }
   ],
   "types": [
@@ -4333,6 +5829,184 @@
       }
     },
     {
+      "name": "LiquidateV3Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "LiquidateV3OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "LiquidateV3OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "3"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "8"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_8",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "field_9",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "field_10",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LiquidationChecked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perp_ledger",
+            "type": "pubkey"
+          },
+          {
+            "name": "liquidated",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
       "name": "LiquidityChanged",
       "type": {
         "kind": "struct",
@@ -4639,6 +6313,42 @@
       }
     },
     {
+      "name": "OpenInterest",
+      "docs": [
+        "One market's totals, as the last settle revealed them. The circuit returns these six per market, in",
+        "this order."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "long_size",
+            "type": "u64"
+          },
+          {
+            "name": "long_value",
+            "type": "u64"
+          },
+          {
+            "name": "long_collateral",
+            "type": "u64"
+          },
+          {
+            "name": "short_size",
+            "type": "u64"
+          },
+          {
+            "name": "short_value",
+            "type": "u64"
+          },
+          {
+            "name": "short_collateral",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "Output",
       "docs": [
         "An output of a computation.",
@@ -4770,6 +6480,671 @@
           },
           {
             "name": "MlKemCiphertext"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpBook",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "book_nonce",
+            "type": "u128"
+          },
+          {
+            "name": "book",
+            "docs": [
+              "Enc<Mxe, Pack<[OpenInterest; 3]>>: every market's live totals."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                6
+              ]
+            }
+          },
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "seeded",
+            "docs": [
+              "The encrypted book exists. The first order writes it, alone: two first orders in flight would each",
+              "start from an empty book, and the second would erase the first."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "seeding_since",
+            "type": "u64"
+          },
+          {
+            "name": "keeper",
+            "docs": [
+              "The keeper reads every position (sealed to `keeper_x25519`) and may liquidate at any time. Anyone",
+              "else may too, under `liq_cooldown_slots`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "keeper_x25519",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "next_keeper",
+            "type": "pubkey"
+          },
+          {
+            "name": "next_keeper_x25519",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "next_keeper_at",
+            "docs": [
+              "Unix seconds from which `apply_keeper` works; 0 when no change is waiting."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "params",
+            "type": {
+              "defined": {
+                "name": "PerpParams"
+              }
+            }
+          },
+          {
+            "name": "starts_at",
+            "docs": [
+              "Unix seconds from which orders are taken (`START_NOTICE_SECS`). Until then nothing is held back."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "prices",
+            "docs": [
+              "Markets 1 and 2. Market 0 trades at the pool's own price; entry 0 is only for liquidations, when the",
+              "pool refuses a newer price for its wide confidence."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "PerpPrice"
+                  }
+                },
+                3
+              ]
+            }
+          },
+          {
+            "name": "index_quote",
+            "docs": [
+              "Cumulative borrow owed per unit of value, × BORROW_INDEX_SCALE, as of `accrued_at`. One per",
+              "backing asset, since each has its own utilization."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "index_base",
+            "type": "u64"
+          },
+          {
+            "name": "accrued_at",
+            "type": "i64"
+          },
+          {
+            "name": "util_quote_bps",
+            "type": "u16"
+          },
+          {
+            "name": "util_base_bps",
+            "type": "u16"
+          },
+          {
+            "name": "open_cap_quote",
+            "docs": [
+              "Fixed at each settle from the revealed book: opens are refused past `open_cap_quote`, and swaps and",
+              "withdrawals must leave the two holds in the reserve."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "hold_quote",
+            "type": "u64"
+          },
+          {
+            "name": "hold_base",
+            "type": "u64"
+          },
+          {
+            "name": "revealed",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "OpenInterest"
+                  }
+                },
+                3
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpExited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perp_ledger",
+            "type": "pubkey"
+          },
+          {
+            "name": "quote",
+            "type": "u64"
+          },
+          {
+            "name": "base",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpLedger",
+      "docs": [
+        "One isolated position: `[PERP_LEDGER_SEED, ledger, slot]`. Its existence is public; whether it holds",
+        "anything, and in which market, is not."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pos_nonce",
+            "type": "u128"
+          },
+          {
+            "name": "pos",
+            "docs": [
+              "Enc<Mxe, Pack<Position>>."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "opening_nonce",
+            "docs": [
+              "Enc<Shared, PositionOpening> (market, is_long, size, entry, collateral, borrow_idx, salt, ok) for",
+              "the owner's x25519 key."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "opening",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                8
+              ]
+            }
+          },
+          {
+            "name": "keeper_nonce",
+            "docs": [
+              "Enc<Shared, Pack<Position>> for `keeper_key`."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "keeper_copy",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "keeper_key",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "commitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "ledger",
+            "type": "pubkey"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "used",
+            "docs": [
+              "An order has landed here, so `pos` is readable."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "epoch",
+            "docs": [
+              "The epoch of the last change. Later than `Pool::epoch` means the revealed book doesn't show it yet."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "liquidating_since",
+            "docs": [
+              "Slot the in-flight liquidation was queued at; 0 when none is."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "prior_swap_epoch",
+            "docs": [
+              "`Ledger::swap_epoch` before it, put back if the position turns out healthy."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "last_check_slot",
+            "type": "u64"
+          },
+          {
+            "name": "exited",
+            "docs": [
+              "Exit mode: the position has been paid out."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpMarketParams",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feed_id",
+            "docs": [
+              "Pyth feed id. Market 0's must be the pool's own."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "max_conf_bps",
+            "docs": [
+              "Refuse to trade on a price whose confidence interval is wider than this, in bps."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "spread_bps",
+            "docs": [
+              "Charged each side of the mid, on top of `PerpParams::k_conf_bps` of the confidence."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "max_leverage_x100",
+            "type": "u16"
+          },
+          {
+            "name": "maint_margin_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_side_value",
+            "docs": [
+              "Ceiling on each side's total entry value, in quote base units."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpParams",
+      "docs": [
+        "Mirrors perps.ts `PerpParams`. Fixed for the life of the pool."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "open_close_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "liq_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_utilization_bps",
+            "type": "u16"
+          },
+          {
+            "name": "add_buffer_bps",
+            "type": "u16"
+          },
+          {
+            "name": "borrow_base_bps_per_hour",
+            "type": "u16"
+          },
+          {
+            "name": "borrow_slope_bps_per_hour",
+            "type": "u16"
+          },
+          {
+            "name": "max_profit_x100",
+            "type": "u16"
+          },
+          {
+            "name": "k_conf_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_price_age_secs",
+            "docs": [
+              "Orders and liquidations need every market's price at most this old."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "liq_cooldown_slots",
+            "docs": [
+              "Anyone but the keeper may check a position for liquidation at most once per this many slots."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "markets",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "PerpMarketParams"
+                  }
+                },
+                3
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpPrice",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "price",
+            "docs": [
+              "Quote base units per whole coin."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "conf_bps",
+            "type": "u16"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perp_ledger",
+            "type": "pubkey"
+          },
+          {
+            "name": "commitment",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpV3Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "PerpV3OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpV3OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "3"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "8"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_8",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "field_9",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }
@@ -5160,6 +7535,41 @@
               "an absurd price: reject, never clamp (CLAUDE.md rule 2)."
             ],
             "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Position",
+      "docs": [
+        "A position as its owner opens it in exit mode."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "u8"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "size",
+            "type": "u64"
+          },
+          {
+            "name": "entry_price",
+            "type": "u64"
+          },
+          {
+            "name": "collateral",
+            "type": "u64"
+          },
+          {
+            "name": "borrow_index",
+            "type": "u64"
           }
         ]
       }
@@ -5558,6 +7968,81 @@
           {
             "name": "field_6",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettleEpochV3Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "SettleEpochV3OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettleEpochV3OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": "bool"
+          },
+          {
+            "name": "field_2",
+            "type": "u64"
+          },
+          {
+            "name": "field_3",
+            "type": "bool"
+          },
+          {
+            "name": "field_4",
+            "type": "u64"
+          },
+          {
+            "name": "field_5",
+            "type": "bool"
+          },
+          {
+            "name": "field_6",
+            "type": "u64"
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "array": [
+                "u64",
+                18
+              ]
+            }
           }
         ]
       }

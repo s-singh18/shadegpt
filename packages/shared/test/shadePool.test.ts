@@ -121,8 +121,8 @@ describe("shade_pool instructions", () => {
     expectMatchesIdl("withdraw", await withdrawIx({ cfg, payer: a, pool: b, ledger: c, destination: d, offset: 3n, isBase: false, amount: 1n }));
     expectMatchesIdl("settle_epoch", await settleEpochIx({ cfg, payer: a, pool: b, offset: 4n }));
     expectMatchesIdl("refresh_price", refreshPriceIx({ programId: cfg.programId, pool: b, priceUpdate: c, reserveBase: d, reserveQuote: e }));
-    expectMatchesIdl("seed_liquidity", liquidityIx({ programId: cfg.programId, lpAuthority: a, pool: b, reserveBase: c, reserveQuote: e, lpToken: d, add: true, isBase: true, amount: 1n }));
-    expectMatchesIdl("remove_liquidity", liquidityIx({ programId: cfg.programId, lpAuthority: a, pool: b, reserveBase: c, reserveQuote: e, lpToken: d, add: false, isBase: true, amount: 1n }));
+    expectMatchesIdl("seed_liquidity", await liquidityIx({ programId: cfg.programId, lpAuthority: a, pool: b, reserveBase: c, reserveQuote: e, lpToken: d, add: true, isBase: true, amount: 1n }));
+    expectMatchesIdl("remove_liquidity", await liquidityIx({ programId: cfg.programId, lpAuthority: a, pool: b, reserveBase: c, reserveQuote: e, lpToken: d, add: false, isBase: true, amount: 1n }));
     expectMatchesIdl("set_delegate", setLedgerDelegateIx({ programId: cfg.programId, owner: a, ledger: c, delegate: d, delegateX25519: new Uint8Array(32), maxInQuote: 1n, maxInBase: 2n, maxTradesPerDay: 3 }));
     expectMatchesIdl("revoke_delegate", revokeLedgerDelegateIx({ programId: cfg.programId, owner: a, ledger: c }));
     const opening = { quote: 1n, base: 2n, shares: 3n, salt: 4n };

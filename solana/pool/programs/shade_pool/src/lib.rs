@@ -31,7 +31,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 use arcium_anchor::prelude::*;
-use arcium_client::idl::arcium::types::{CallbackAccount, CircuitSource};
+use arcium_client::idl::arcium::types::{ArgumentList, CallbackAccount, CircuitSource};
 #[cfg(not(feature = "localnet"))]
 use arcium_client::idl::arcium::types::OffChainCircuitSource;
 use sha3::{Digest, Sha3_256};
@@ -46,6 +46,10 @@ const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("withdraw_v2");
 // v4: constant-product curve pools (v3 is perps). Spec: packages/shared/src/amm.ts.
 const COMP_DEF_OFFSET_SWAP_AMM: u32 = comp_def_offset("swap_amm_v4");
 const COMP_DEF_OFFSET_PROVIDE_AMM: u32 = comp_def_offset("provide_amm_v4");
+// v3: perps (perps.rs). Spec: packages/shared/src/perps.ts.
+const COMP_DEF_OFFSET_PERP: u32 = comp_def_offset("perp_v3");
+const COMP_DEF_OFFSET_LIQUIDATE: u32 = comp_def_offset("liquidate_v3");
+const COMP_DEF_OFFSET_SETTLE_PERP_EPOCH: u32 = comp_def_offset("settle_epoch_v3");
 
 /// Byte offset of an Enc<Mxe> blob (nonce ‖ ciphertexts) inside an account: right after Anchor's
 /// 8-byte discriminator. Read at execution time with packed_account, so a computation always sees
@@ -91,9 +95,17 @@ const CIRCUIT_BASE_URL: &str = "https://github.com/s-singh18/shadegpt/releases/d
 #[cfg(not(feature = "localnet"))]
 const CIRCUIT_BASE_URL_V4: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v4";
 
+/// The v3 (perps) circuits, under their own tag. Not released yet.
+#[cfg(not(feature = "localnet"))]
+const CIRCUIT_BASE_URL_V3: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v3";
+
 #[cfg(not(feature = "localnet"))]
 fn circuit_source(name: &str, hash: [u8; 32]) -> Option<CircuitSource> {
-    let base = if name.ends_with("_v4") { CIRCUIT_BASE_URL_V4 } else { CIRCUIT_BASE_URL };
+    let base = match name.rsplit('_').next() {
+        Some("v4") => CIRCUIT_BASE_URL_V4,
+        Some("v3") => CIRCUIT_BASE_URL_V3,
+        _ => CIRCUIT_BASE_URL,
+    };
     Some(CircuitSource::OffChain(OffChainCircuitSource { source: format!("{base}/{name}.arcis"), hash }))
 }
 #[cfg(feature = "localnet")]
@@ -142,6 +154,15 @@ pub mod shade_pool {
     }
     pub fn init_provide_amm_comp_def(ctx: Context<InitProvideAmmCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, circuit!("provide_amm_v4"))
+    }
+    pub fn init_perp_comp_def(ctx: Context<InitPerpCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("perp_v3"))
+    }
+    pub fn init_liquidate_comp_def(ctx: Context<InitLiquidateCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("liquidate_v3"))
+    }
+    pub fn init_settle_perp_epoch_comp_def(ctx: Context<InitSettlePerpEpochCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("settle_epoch_v3"))
     }
 
     // ---- pool setup and liquidity --------------------------------------------------------------
@@ -196,8 +217,11 @@ pub mod shade_pool {
             if is_base || rb > 0 {
                 pool.require_fresh_price(now)?;
             }
+            let perps = perps::valued(&ctx.accounts.perp_book, pool, now)?;
             let value = pool.value_of(is_base, amount, pool.price, false)?;
-            let rv = pool.reserve_value(rb, rq, pool.price)?;
+            let rv = pool.reserve_value(rb, rq, pool.price)?.saturating_sub(perps.owed);
+            // With perps, the LPs' money can be gone while traders' is still there: no share price then.
+            require!(rv > 0 || perps.owed == 0, PoolError::NoReserve);
             let minted = shares_for_value(value, pool.total_shares, rv)?;
             require!(minted > 0, PoolError::ZeroAmount);
             minted
@@ -214,7 +238,9 @@ pub mod shade_pool {
         pool.total_shares = pool.total_shares.checked_add(minted).ok_or(PoolError::Overflow)?;
         pool.protocol_shares = pool.protocol_shares.checked_add(minted).ok_or(PoolError::Overflow)?;
         let (rb, rq) = if is_base { (rb + amount, rq) } else { (rb, rq + amount) };
-        pool.refresh_share_value(rb, rq)?;
+        perps::refresh_limits(&ctx.accounts.perp_book, pool, rb, rq, now)?;
+        let owed = perps::valued(&ctx.accounts.perp_book, pool, now)?.owed;
+        pool.refresh_share_value_less(rb, rq, owed)?;
         emit!(LiquidityChanged { is_base, amount, added: true, shares: minted });
         Ok(())
     }
@@ -229,12 +255,17 @@ pub mod shade_pool {
         // A curve pool's creator uses `remove_amm_creator_liquidity`, which keeps its lock.
         ctx.accounts.pool.require_oracle_pool()?;
         let (rb, rq) = ctx.accounts.reserves()?;
-        if ctx.accounts.pool.exit_mode {
-            let now = Clock::get()?.slot;
+        let clock = Clock::get()?;
+        // What open perp positions are owed stays in the reserve, in both modes.
+        let perps = if ctx.accounts.pool.exit_mode {
             let pool = &mut ctx.accounts.pool;
-            require!(now >= pool.exit_mode_slot.saturating_add(pool.lp_exit_delay_slots), PoolError::LpExitTooEarly);
-            pool.freeze_exit_nav(rb, rq)?;
-        }
+            require!(clock.slot >= pool.exit_mode_slot.saturating_add(pool.lp_exit_delay_slots), PoolError::LpExitTooEarly);
+            perps::exit_valued(&ctx.accounts.perp_book, pool, rb, rq, clock.slot)?
+        } else {
+            perps::valued(&ctx.accounts.perp_book, &ctx.accounts.pool, clock.unix_timestamp)?
+        };
+        let reserve = if is_base { rb } else { rq };
+        require!(amount <= perps.free(is_base, reserve) || perps.free(is_base, reserve) == reserve, PoolError::LockedByPerps);
         let burned = {
             let pool = &ctx.accounts.pool;
             let burned = if pool.exit_mode {
@@ -243,10 +274,10 @@ pub mod shade_pool {
             } else {
                 require!(pool.orders_in_epoch == 0 && pool.swaps_pending == 0 && pool.settle_since == 0, PoolError::EpochOpen);
                 if rb > 0 {
-                    pool.require_fresh_price(Clock::get()?.unix_timestamp)?;
+                    pool.require_fresh_price(clock.unix_timestamp)?;
                 }
                 let value = pool.value_of(is_base, amount, pool.price, true)?;
-                shares_to_burn(value, pool.total_shares, pool.reserve_value(rb, rq, pool.price)?)?
+                shares_to_burn(value, pool.total_shares, pool.reserve_value(rb, rq, pool.price)?.saturating_sub(perps.owed))?
             };
             require!(burned <= pool.protocol_shares, PoolError::NotEnoughShares);
             burned
@@ -270,7 +301,8 @@ pub mod shade_pool {
             pool.exit_reserve_value = pool.exit_reserve_value.saturating_sub(pool.value_of(is_base, amount, pool.exit_price, false)?);
         } else {
             let (rb, rq) = if is_base { (rb - amount, rq) } else { (rb, rq - amount) };
-            pool.refresh_share_value(rb, rq)?;
+            perps::refresh_limits(&ctx.accounts.perp_book, pool, rb, rq, clock.unix_timestamp)?;
+            pool.refresh_share_value_less(rb, rq, perps.owed)?;
         }
         emit!(LiquidityChanged { is_base, amount, added: false, shares: burned });
         Ok(())
@@ -460,6 +492,9 @@ pub mod shade_pool {
         require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
         let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
         let (ask, bid) = pool.ask_bid(reserve_base, reserve_quote)?;
+        // The circuit pays out of what it is told the reserve holds: leave out what perps may need.
+        let perps = perps::holds(&ctx.accounts.perp_book)?;
+        let (reserve_base, reserve_quote) = (perps.free(true, reserve_base), perps.free(false, reserve_quote));
         let base_scale = pool.base_scale;
         let open_epoch = pool.epoch + 1;
 
@@ -539,7 +574,11 @@ pub mod shade_pool {
         require_keys_eq!(ctx.accounts.reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
         let (reserve_base, reserve_quote) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
         let (ask, bid) = pool.ask_bid(reserve_base, reserve_quote)?;
-        let reserve_value = pool.reserve_value(reserve_base, reserve_quote, pool.price)?;
+        // Shares are worth the reserve less what perp traders are owed, and only what perps can't need
+        // may be withdrawn.
+        let perps = perps::valued(&ctx.accounts.perp_book, pool, now.unix_timestamp)?;
+        let reserve_value = pool.reserve_value(reserve_base, reserve_quote, pool.price)?.saturating_sub(perps.owed);
+        let (reserve_base, reserve_quote) = (perps.free(true, reserve_base), perps.free(false, reserve_quote));
         let total_shares = pool.total_shares;
         // The circuit divides by both: a reserve nobody has seeded has no value per share yet.
         require!(reserve_value > 0 && total_shares > 0, PoolError::NoReserve);
@@ -925,28 +964,10 @@ pub mod shade_pool {
     /// zero (the pool's first call). Swaps are refused while a settle is in flight, so none can be
     /// lost when settle resets the accumulator.
     pub fn settle_epoch(ctx: Context<SettleEpoch>, computation_offset: u64) -> Result<()> {
-        let now = Clock::get()?.slot;
+        // A pool with perps reveals its book at every settle: `settle_perp_epoch`.
+        require!(perps::read_book(&ctx.accounts.perp_book)?.is_none(), PoolError::UsePerpSettle);
         let pool = &mut ctx.accounts.pool;
-        require!(!pool.exit_mode, PoolError::ExitMode);
-        require!(pool.settle_since == 0, PoolError::Settling);
-        let fresh = !pool.flow_seeded;
-        if !fresh {
-            match pool.settle_readiness(now) {
-                SettleReadiness::NotReady => return err!(PoolError::EpochNotReady),
-                // Close the epoch to new orders and return without queuing: a steady stream of swaps
-                // (honest or a griefer's zero-amount orders) would otherwise keep `swaps_pending`
-                // above zero forever. The next call, once the in-flight swaps land, queues the settle.
-                SettleReadiness::Close => {
-                    if !pool.closing {
-                        pool.closing = true;
-                        emit!(EpochClosing { epoch: pool.epoch + 1 });
-                    }
-                    return Ok(());
-                }
-                SettleReadiness::Queue => {}
-            }
-        }
-        pool.settle_since = now;
+        let Some(fresh) = start_settle(pool)? else { return Ok(()) };
         let pool_key = pool.key();
         let (cb, cq, rb, rq) = (pool.custody(true), pool.custody(false), pool.reserve(true), pool.reserve(false));
         let args = ArgBuilder::new().packed_account(pool_key, ENC_OFFSET, FLOW_LEN).plaintext_bool(fresh).build();
@@ -976,63 +997,201 @@ pub mod shade_pool {
         if ctx.accounts.pool.exit_mode {
             return Ok(());
         }
-        {
-            let p = &ctx.accounts.pool;
-            require_keys_eq!(ctx.accounts.custody_base.key(), p.custody(true), PoolError::WrongAccount);
-            require_keys_eq!(ctx.accounts.custody_quote.key(), p.custody(false), PoolError::WrongAccount);
-            require_keys_eq!(ctx.accounts.reserve_base.key(), p.reserve(true), PoolError::WrongAccount);
-            require_keys_eq!(ctx.accounts.reserve_quote.key(), p.reserve(false), PoolError::WrongAccount);
-        }
-        let (quote_net_in, quote_amount, base_net_in, base_amount) = (o.field_1, o.field_2, o.field_3, o.field_4);
-        let (shares_net_minted, shares_amount) = (o.field_5, o.field_6);
-        // The net is what moves between users' custody and the pool's reserve, swaps and liquidity
-        // moves together. Users paid in on net means custody → reserve; users took out on net means
-        // reserve → custody. The circuits' solvency check guarantees the reserve covers it.
-        ctx.accounts.move_net(false, quote_net_in, quote_amount)?;
-        ctx.accounts.move_net(true, base_net_in, base_amount)?;
-        ctx.accounts.reserve_base.reload()?;
-        ctx.accounts.reserve_quote.reload()?;
-        let (rb, rq) = (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount);
+        let net = SettledNet { quote_net_in: o.field_1, quote_amount: o.field_2, base_net_in: o.field_3, base_amount: o.field_4, shares_net_minted: o.field_5, shares_amount: o.field_6 };
+        let a = ctx.accounts;
+        let (rb, rq) = move_settled_net(&a.pool, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
+        finish_settle(&mut a.pool, &net, (o.field_0.nonce, o.field_0.ciphertexts), rb, rq, 0)
+    }
 
-        let clock = Clock::get()?;
-        let now = clock.slot;
-        let pool = &mut ctx.accounts.pool;
-        // Users' shares changed by the revealed net. Burns are bounded by shares users hold, so the
-        // total can't go below the protocol's.
-        pool.total_shares = if shares_net_minted {
-            pool.total_shares.checked_add(shares_amount).ok_or(PoolError::Overflow)?
-        } else {
-            pool.total_shares.checked_sub(shares_amount).ok_or(PoolError::Overflow)?
-        };
-        if pool.is_curve() {
-            // The curve moved by the epoch's net: its new spot prices shares and, if it ever comes
-            // to that, exit mode.
-            pool.price = spot_price(rq, rb, pool.base_scale);
-        }
-        pool.refresh_share_value(rb, rq)?;
-        pool.record_nav(clock.unix_timestamp);
-        pool.last_callback_slot = now;
-        pool.flow_nonce = o.field_0.nonce;
-        pool.flow = o.field_0.ciphertexts;
-        if pool.flow_seeded {
-            pool.epoch += 1;
-        }
-        pool.flow_seeded = true;
-        pool.settle_since = 0;
-        pool.closing = false;
-        pool.orders_in_epoch = 0;
-        pool.epoch_start_slot = now;
-        emit!(EpochSettled {
-            epoch: pool.epoch,
-            quote_net_in,
-            quote_amount,
-            base_net_in,
-            base_amount,
-            shares_net_minted,
-            shares_amount,
-            share_value_e9: pool.share_value_e9,
-        });
+    // ---- perps (v3, perps.rs) ------------------------------------------------------------------
+
+    /// `lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,
+    /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight.
+    pub fn init_perps(ctx: Context<InitPerps>, params: PerpParams, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
+        params.check()?;
+        let pool = &ctx.accounts.pool;
+        pool.require_oracle_pool()?;
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.flow_seeded, PoolError::NotSeeded);
+        require!(pool.between_epochs() && !pool.closing, PoolError::EpochOpen);
+        // Sizes are 1e-9 coins, so market 0's are also amounts of the reserve.
+        require!(pool.base_scale as u128 == perps::SIZE_SCALE, PoolError::BadParams);
+        let feeds = params.markets.map(|m| m.feed_id);
+        require!(feeds[0] == pool.expected_feed_id, PoolError::FeedMismatch);
+        require!(
+            pool.price_source == PRICE_SOURCE_STUB || (feeds[1] != [0; 32] && feeds[2] != [0; 32] && feeds[0] != feeds[1] && feeds[0] != feeds[2] && feeds[1] != feeds[2]),
+            PoolError::BadParams
+        );
+        require!(keeper != Pubkey::default() && keeper_x25519 != [0; 32], PoolError::BadKeeper);
+        let b = &mut ctx.accounts.perp_book;
+        b.pool = pool.key();
+        b.params = params;
+        b.keeper = keeper;
+        b.keeper_x25519 = keeper_x25519;
+        b.bump = ctx.bumps.perp_book;
+        let now = Clock::get()?.unix_timestamp;
+        b.accrued_at = now;
+        // Users who are already LPs didn't sign up to back leverage: they get time to leave first.
+        b.starts_at = if pool.total_shares > pool.protocol_shares { now.saturating_add(perps::START_NOTICE_SECS) } else { now };
+        b.refresh(ctx.accounts.reserve_quote.amount, ctx.accounts.reserve_base.amount, now);
         Ok(())
+    }
+
+    /// Market 1's or 2's price, as `refresh_price` does the pool's own (market 0): permissionless, pinned
+    /// feed, fully verified, fresh, and never older than the one stored. A wide confidence is stored too:
+    /// trades then refuse it, but liquidations must not stop because one market is volatile. Market 0 here
+    /// only serves liquidations (`PerpBook::prices`).
+    pub fn refresh_perp_price(ctx: Context<RefreshPerpPrice>, market: u8) -> Result<()> {
+        let pool = &ctx.accounts.pool;
+        let i = market as usize;
+        require!(i < perps::MARKETS, PoolError::BadMarket);
+        require!(!pool.exit_mode, PoolError::ExitMode);
+        require!(pool.price_source == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
+        let b = &mut ctx.accounts.perp_book;
+        let m = b.params.markets[i];
+        let o = read_pyth_pull(&ctx.accounts.price_update, &m.feed_id, pool.quote_decimals)?;
+        require!(price_is_fresh(Clock::get()?.unix_timestamp, o.publish_time, b.params.max_price_age_secs), PoolError::StalePrice);
+        require!(o.publish_time >= b.prices[i].publish_time, PoolError::PriceRegressed);
+        b.prices[i] = PerpPrice { price: o.price, conf_bps: o.conf_bps, publish_time: o.publish_time };
+        Ok(())
+    }
+
+    /// Localnet-only stand-in for the oracle, as `set_price`.
+    #[cfg(feature = "localnet")]
+    pub fn set_perp_price(ctx: Context<SetPerpPrice>, market: u8, price: u64, conf_bps: u16) -> Result<()> {
+        let i = market as usize;
+        require!(i > 0 && i < perps::MARKETS, PoolError::BadMarket);
+        require!(price > 0, PoolError::BadPrice);
+        require!(!ctx.accounts.pool.exit_mode, PoolError::ExitMode);
+        require!(ctx.accounts.pool.price_source == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
+        ctx.accounts.perp_book.prices[i] = PerpPrice { price, conf_bps, publish_time: Clock::get()?.unix_timestamp };
+        Ok(())
+    }
+
+    /// Name a new keeper. It takes over once `KEEPER_DELAY_SECS` have passed and anyone calls
+    /// `apply_keeper`: the keeper can read positions, so owners get time to close first.
+    pub fn set_keeper(ctx: Context<SetKeeper>, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
+        require!(keeper != Pubkey::default() && keeper_x25519 != [0; 32], PoolError::BadKeeper);
+        let b = &mut ctx.accounts.perp_book;
+        b.next_keeper = keeper;
+        b.next_keeper_x25519 = keeper_x25519;
+        b.next_keeper_at = Clock::get()?.unix_timestamp.saturating_add(perps::KEEPER_DELAY_SECS);
+        Ok(())
+    }
+
+    /// Permissionless, once the wait is over. The new keeper can read a position after the next order or
+    /// liquidation check on it.
+    pub fn apply_keeper(ctx: Context<ApplyKeeper>) -> Result<()> {
+        let b = &mut ctx.accounts.perp_book;
+        require!(b.next_keeper_at != 0 && Clock::get()?.unix_timestamp >= b.next_keeper_at, PoolError::KeeperNotReady);
+        b.keeper = b.next_keeper;
+        b.keeper_x25519 = b.next_keeper_x25519;
+        b.next_keeper = Pubkey::default();
+        b.next_keeper_x25519 = [0; 32];
+        b.next_keeper_at = 0;
+        Ok(())
+    }
+
+    /// An account for one isolated position. Up to `PERP_SLOTS` per owner; any slot can hold any market.
+    pub fn init_perp_ledger(ctx: Context<InitPerpLedger>, slot: u8) -> Result<()> {
+        require!(slot < perps::PERP_SLOTS, PoolError::BadParams);
+        let pl = &mut ctx.accounts.perp_ledger;
+        pl.pool = ctx.accounts.pool.key();
+        pl.owner = ctx.accounts.owner.key();
+        pl.ledger = ctx.accounts.ledger.key();
+        pl.slot = slot;
+        pl.bump = ctx.bumps.perp_ledger;
+        Ok(())
+    }
+
+    /// Queue an encrypted perps order (kind, market, is_long, size, collateral): open, close, or add
+    /// collateral. The owner only. What it does, and in which market, stays hidden; a refusal changes
+    /// nothing and shows only in the owner's openings. Needs a fresh price in every market.
+    pub fn perp(ctx: Context<Perp>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 5]) -> Result<()> {
+        let args = perps::start_perp(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.ledger.key()), writable(a.perp_ledger.key()), writable(a.pool.key()), writable(a.perp_book.key())];
+        let callback = PerpV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "perp_v3")]
+    pub fn perp_v3_callback(ctx: Context<PerpV3Callback>, output: SignedComputationOutputs<PerpV3Output>) -> Result<()> {
+        let raw = output.verify_output_raw(&ctx.accounts.cluster_account, &ctx.accounts.computation_account).map_err(|_| PoolError::AbortedComputation)?;
+        perps::finish_perp(ctx.accounts, &raw)
+    }
+
+    /// Check a position at the oracle mid and close it if it is underwater. The keeper calls it when its
+    /// own copy says so; anyone may, as a backstop, once per `liq_cooldown_slots`. A healthy position is
+    /// left as it was. Queued ahead of everything else on the pool: every other computation here has
+    /// priority 0, fixed, so no trader can outbid a liquidation.
+    pub fn liquidate(ctx: Context<Liquidate>, computation_offset: u64) -> Result<()> {
+        let args = perps::start_liquidation(ctx.accounts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.ledger.key()), writable(a.perp_ledger.key()), writable(a.pool.key()), writable(a.perp_book.key())];
+        let callback = LiquidateV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 1, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "liquidate_v3")]
+    pub fn liquidate_v3_callback(ctx: Context<LiquidateV3Callback>, output: SignedComputationOutputs<LiquidateV3Output>) -> Result<()> {
+        let raw = output.verify_output_raw(&ctx.accounts.cluster_account, &ctx.accounts.computation_account).map_err(|_| PoolError::AbortedComputation)?;
+        perps::finish_liquidation(ctx.accounts, &raw)
+    }
+
+    /// `settle_epoch` for a pool with perps: the same net, plus every market's total open interest, which
+    /// sets the LPs' share value, the borrow rate and the next epoch's limits.
+    pub fn settle_perp_epoch(ctx: Context<SettlePerpEpoch>, computation_offset: u64) -> Result<()> {
+        let a = ctx.accounts;
+        // `init_perps` needed a seeded flow, so there is never a first settle here.
+        if start_settle(&mut a.pool)?.is_none() {
+            return Ok(());
+        }
+        let (pool_key, book_key) = (a.pool.key(), a.perp_book.key());
+        let args = ArgBuilder::new()
+            .packed_account(pool_key, ENC_OFFSET, FLOW_LEN)
+            .plaintext_bool(false)
+            .packed_account(book_key, ENC_OFFSET, 16 + 32 * 6)
+            .plaintext_bool(!a.perp_book.seeded)
+            .build();
+        let p = &a.pool;
+        let written = [
+            writable(pool_key),
+            writable(book_key),
+            writable(p.custody(true)),
+            writable(p.custody(false)),
+            writable(p.reserve(true)),
+            writable(p.reserve(false)),
+            readonly(token::ID),
+        ];
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let callback = SettleEpochV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "settle_epoch_v3")]
+    pub fn settle_epoch_v3_callback(ctx: Context<SettleEpochV3Callback>, output: SignedComputationOutputs<SettleEpochV3Output>) -> Result<()> {
+        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
+            Ok(SettleEpochV3Output { field_0 }) => field_0,
+            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        };
+        let a = ctx.accounts;
+        require_keys_eq!(a.perp_book.pool, a.pool.key(), PoolError::WrongAccount);
+        if a.pool.exit_mode {
+            return Ok(());
+        }
+        let net = SettledNet { quote_net_in: o.field_1, quote_amount: o.field_2, base_net_in: o.field_3, base_amount: o.field_4, shares_net_minted: o.field_5, shares_amount: o.field_6 };
+        let (rb, rq) = move_settled_net(&a.pool, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
+        let owed = a.perp_book.land_settle(&a.pool, &o.field_7, rq, rb, Clock::get()?.unix_timestamp);
+        finish_settle(&mut a.pool, &net, (o.field_0.nonce, o.field_0.ciphertexts), rb, rq, owed)
+    }
+
+    /// Exit mode: the owner opens one position's commitment and is paid what closing it is worth at the
+    /// frozen prices, from the reserve. LP redemptions keep back what the revealed positions are owed.
+    pub fn exit_perp(ctx: Context<ExitPerp>, position: Position, salt: u128) -> Result<()> {
+        ctx.accounts.close(&position, salt)
     }
 
     // ---- withdraw ------------------------------------------------------------------------------
@@ -1101,6 +1260,14 @@ pub mod shade_pool {
             require_keys_eq!(ctx.accounts.destination.key(), l.pending_withdraw_to, PoolError::WrongAccount);
             (l.pending_withdraw_base, l.pending_withdraw)
         };
+        if amount == 0 {
+            // Cancelled by a liquidation queued after it, which reads the balance as if this never ran.
+            ctx.accounts.pool.last_callback_slot = Clock::get()?.slot;
+            let l = &mut ctx.accounts.ledger;
+            l.clear_pending();
+            emit!(Withdrawn { ledger: l.key(), ok: false, is_base, amount });
+            return Ok(());
+        }
         let ok = o.field_4;
         if ok {
             let signer = ctx.accounts.pool.signer();
@@ -1134,12 +1301,16 @@ pub mod shade_pool {
         let now = Clock::get()?.slot;
         let pool = &mut ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
-        let since = match &ctx.accounts.ledger {
-            Some(l) => {
+        let since = match (&ctx.accounts.ledger, &ctx.accounts.perp_ledger) {
+            (Some(l), _) => {
                 require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
                 l.pending_since
             }
-            None => pool.settle_since,
+            (None, Some(pl)) => {
+                require_keys_eq!(pl.pool, pool.key(), PoolError::WrongAccount);
+                pl.liquidating_since
+            }
+            (None, None) => pool.settle_since,
         };
         require!(since != 0, PoolError::NothingPending);
         require!(now >= since.saturating_add(pool.stall_slots), PoolError::NotStalled);
@@ -1148,6 +1319,8 @@ pub mod shade_pool {
         pool.exit_mode_slot = now;
         // Shares are redeemed at this price once the owners' exit window is over (see exit_redeem).
         pool.exit_price = pool.price;
+        let overdue = now >= since.saturating_add(pool.stall_slots.saturating_mul(2));
+        perps::freeze(&ctx.accounts.perp_book, pool, Clock::get()?.unix_timestamp, overdue)?;
         emit!(ExitModeEntered { slot: now });
         Ok(())
     }
@@ -1193,11 +1366,12 @@ pub mod shade_pool {
             require!(Clock::get()?.slot >= p.exit_mode_slot.saturating_add(p.lp_exit_delay_slots), PoolError::LpExitTooEarly);
             (ctx.accounts.reserve_base.amount, ctx.accounts.reserve_quote.amount)
         };
-        ctx.accounts.pool.freeze_exit_nav(rb, rq)?;
+        // Open perp positions come before shares: what they are owed is neither valued nor paid out here.
+        let perps = perps::exit_valued(&ctx.accounts.perp_book, &mut ctx.accounts.pool, rb, rq, Clock::get()?.slot)?;
         let (pay_quote, pay_base, value) = {
             let p = &ctx.accounts.pool;
             let value = value_of_shares(shares, p.exit_total_shares, p.exit_reserve_value)?;
-            let (q, b) = p.split_value(value, prefer_base, rq, rb)?;
+            let (q, b) = p.split_value(value, prefer_base, perps.free(false, rq), perps.free(true, rb))?;
             (q, b, value)
         };
         ctx.accounts.ledger.exit_shares = 0;
@@ -1244,6 +1418,121 @@ fn land_order(
     l.store(bal.0, bal.1, owner, agent, c);
     l.clear_pending();
     emit!(Updated { ledger: l.key(), commitment: l.commitment });
+    Ok(())
+}
+
+/// One epoch's revealed net: what moves between users' custody and the reserve, swaps, liquidity moves and
+/// perps together, and the change in users' shares.
+pub struct SettledNet {
+    pub quote_net_in: bool,
+    pub quote_amount: u64,
+    pub base_net_in: bool,
+    pub base_amount: u64,
+    pub shares_net_minted: bool,
+    pub shares_amount: u64,
+}
+
+/// Both settle instructions' gate. `Some(first)` means queue the settle now, `first` when it only seeds
+/// the encrypted zero; `None` means the epoch just closed to new orders.
+fn start_settle(pool: &mut Pool) -> Result<Option<bool>> {
+    let now = Clock::get()?.slot;
+    require!(!pool.exit_mode, PoolError::ExitMode);
+    require!(pool.settle_since == 0, PoolError::Settling);
+    if pool.flow_seeded {
+        match pool.settle_readiness(now) {
+            SettleReadiness::NotReady => return err!(PoolError::EpochNotReady),
+            // Close the epoch to new orders and return without queuing: a steady stream of swaps
+            // (honest or a griefer's zero-amount orders) would otherwise keep `swaps_pending`
+            // above zero forever. The next call, once the in-flight swaps land, queues the settle.
+            SettleReadiness::Close => {
+                if !pool.closing {
+                    pool.closing = true;
+                    emit!(EpochClosing { epoch: pool.epoch + 1 });
+                }
+                return Ok(None);
+            }
+            SettleReadiness::Queue => {}
+        }
+    }
+    pool.settle_since = now;
+    Ok(Some(!pool.flow_seeded))
+}
+
+/// Move the revealed net: users paid in on net means custody → reserve; users took out on net means
+/// reserve → custody. The circuits' solvency check guarantees the reserve covers it. Returns the reserve
+/// after it, as (base, quote).
+#[inline(never)]
+fn move_settled_net<'info>(
+    pool: &Account<'info, Pool>,
+    token_program: &Program<'info, Token>,
+    custody_base: &Account<'info, TokenAccount>,
+    custody_quote: &Account<'info, TokenAccount>,
+    reserve_base: &mut Account<'info, TokenAccount>,
+    reserve_quote: &mut Account<'info, TokenAccount>,
+    net: &SettledNet,
+) -> Result<(u64, u64)> {
+    require_keys_eq!(custody_base.key(), pool.custody(true), PoolError::WrongAccount);
+    require_keys_eq!(custody_quote.key(), pool.custody(false), PoolError::WrongAccount);
+    require_keys_eq!(reserve_base.key(), pool.reserve(true), PoolError::WrongAccount);
+    require_keys_eq!(reserve_quote.key(), pool.reserve(false), PoolError::WrongAccount);
+    let signer = pool.signer();
+    let seeds = signer.seeds();
+    for (custody, reserve, paid_in, amount) in [
+        (custody_quote, &*reserve_quote, net.quote_net_in, net.quote_amount),
+        (custody_base, &*reserve_base, net.base_net_in, net.base_amount),
+    ] {
+        if amount == 0 {
+            continue;
+        }
+        let (from, to) = if paid_in { (custody, reserve) } else { (reserve, custody) };
+        let accounts = Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: pool.to_account_info() };
+        token::transfer(CpiContext::new_with_signer(token_program.key(), accounts, &[&seeds]), amount)?;
+    }
+    reserve_base.reload()?;
+    reserve_quote.reload()?;
+    Ok((reserve_base.amount, reserve_quote.amount))
+}
+
+/// Start the next epoch from the reserve as the net left it. `owed` is what perp traders are owed out of
+/// that reserve; the rest is the LPs'.
+#[inline(never)]
+fn finish_settle(pool: &mut Pool, net: &SettledNet, flow: (u128, [[u8; 32]; 6]), rb: u64, rq: u64, owed: u64) -> Result<()> {
+    let clock = Clock::get()?;
+    // Users' shares changed by the revealed net. Burns are bounded by shares users hold, so the
+    // total can't go below the protocol's.
+    pool.total_shares = if net.shares_net_minted {
+        pool.total_shares.checked_add(net.shares_amount).ok_or(PoolError::Overflow)?
+    } else {
+        pool.total_shares.checked_sub(net.shares_amount).ok_or(PoolError::Overflow)?
+    };
+    if pool.is_curve() {
+        // The curve moved by the epoch's net: its new spot prices shares and, if it ever comes
+        // to that, exit mode.
+        pool.price = spot_price(rq, rb, pool.base_scale);
+    }
+    pool.refresh_share_value_less(rb, rq, owed)?;
+    pool.record_nav(clock.unix_timestamp);
+    pool.last_callback_slot = clock.slot;
+    pool.flow_nonce = flow.0;
+    pool.flow = flow.1;
+    if pool.flow_seeded {
+        pool.epoch += 1;
+    }
+    pool.flow_seeded = true;
+    pool.settle_since = 0;
+    pool.closing = false;
+    pool.orders_in_epoch = 0;
+    pool.epoch_start_slot = clock.slot;
+    emit!(EpochSettled {
+        epoch: pool.epoch,
+        quote_net_in: net.quote_net_in,
+        quote_amount: net.quote_amount,
+        base_net_in: net.base_net_in,
+        base_amount: net.base_amount,
+        shares_net_minted: net.shares_net_minted,
+        shares_amount: net.shares_amount,
+        share_value_e9: pool.share_value_e9,
+    });
     Ok(())
 }
 
@@ -1754,10 +2043,15 @@ impl Pool {
 
     /// Recompute `share_value_e9` from the reserve as it now stands.
     fn refresh_share_value(&mut self, reserve_base: u64, reserve_quote: u64) -> Result<()> {
+        self.refresh_share_value_less(reserve_base, reserve_quote, 0)
+    }
+
+    /// The same, less what the reserve owes perp traders.
+    fn refresh_share_value_less(&mut self, reserve_base: u64, reserve_quote: u64, owed: u64) -> Result<()> {
         self.share_value_e9 = if self.total_shares == 0 || self.price == 0 {
             0
         } else {
-            let rv = self.reserve_value(reserve_base, reserve_quote, self.price)? as u128;
+            let rv = self.reserve_value(reserve_base, reserve_quote, self.price)?.saturating_sub(owed) as u128;
             u64::try_from(rv * SHARE_SCALE / self.total_shares as u128).unwrap_or(u64::MAX)
         };
         Ok(())
@@ -1778,10 +2072,15 @@ impl Pool {
 
     /// Freeze the exit value per share the first time a share is redeemed after the exit window.
     fn freeze_exit_nav(&mut self, reserve_base: u64, reserve_quote: u64) -> Result<()> {
+        self.freeze_exit_nav_less(reserve_base, reserve_quote, 0)
+    }
+
+    /// The same, less what open perp positions are still owed.
+    fn freeze_exit_nav_less(&mut self, reserve_base: u64, reserve_quote: u64, owed: u64) -> Result<()> {
         if self.exit_nav_set {
             return Ok(());
         }
-        self.exit_reserve_value = self.reserve_value(reserve_base, reserve_quote, self.exit_price)?;
+        self.exit_reserve_value = self.reserve_value(reserve_base, reserve_quote, self.exit_price)?.saturating_sub(owed);
         self.exit_total_shares = self.total_shares;
         self.exit_nav_set = true;
         Ok(())
@@ -2051,6 +2350,9 @@ pub struct Liquidity<'info> {
     #[account(mut, constraint = lp_token.owner == lp_authority.key() @ PoolError::WrongAccount)]
     pub lp_token: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(mut, seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
 }
 
 impl<'info> Liquidity<'info> {
@@ -2171,6 +2473,11 @@ pub struct EnterExitMode<'info> {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
     pub ledger: Option<Account<'info, Ledger>>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(mut, seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
+    /// Instead of `ledger`: a position whose liquidation never landed.
+    pub perp_ledger: Option<Box<Account<'info, PerpLedger>>>,
 }
 
 #[derive(Accounts)]
@@ -2193,6 +2500,9 @@ pub struct ExitWithdraw<'info> {
     #[account(mut, constraint = owner_quote.owner == owner.key() && owner_quote.mint == pool.quote_mint @ PoolError::WrongAccount)]
     pub owner_quote: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
 }
 
 impl<'info> ExitWithdraw<'info> {
@@ -2366,6 +2676,9 @@ queue_accounts!(Swap, "swap_v2", COMP_DEF_OFFSET_SWAP, payer, {
     pub ledger: Box<Account<'info, Ledger>>,
     pub reserve_base: Box<Account<'info, TokenAccount>>,
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
 });
 queue_accounts!(Provide, "provide_v2", COMP_DEF_OFFSET_PROVIDE, payer, {
     #[account(mut)]
@@ -2375,6 +2688,9 @@ queue_accounts!(Provide, "provide_v2", COMP_DEF_OFFSET_PROVIDE, payer, {
     pub ledger: Box<Account<'info, Ledger>>,
     pub reserve_base: Box<Account<'info, TokenAccount>>,
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
 });
 queue_accounts!(SwapAmm, "swap_amm_v4", COMP_DEF_OFFSET_SWAP_AMM, payer, {
     #[account(mut)]
@@ -2399,6 +2715,9 @@ queue_accounts!(ProvideAmm, "provide_amm_v4", COMP_DEF_OFFSET_PROVIDE_AMM, payer
 queue_accounts!(SettleEpoch, "settle_epoch_v2", COMP_DEF_OFFSET_SETTLE_EPOCH, payer, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
+    /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
+    #[account(seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
+    pub perp_book: UncheckedAccount<'info>,
 });
 queue_accounts!(Withdraw, "withdraw_v2", COMP_DEF_OFFSET_WITHDRAW, payer, {
     pub pool: Box<Account<'info, Pool>>,
@@ -2464,26 +2783,9 @@ callback_accounts!(WithdrawV2Callback, "withdraw_v2", COMP_DEF_OFFSET_WITHDRAW, 
     pub token_program: Program<'info, Token>,
 });
 
-impl<'info> SettleEpochV2Callback<'info> {
-    /// Move one asset's revealed net between custody and reserve.
-    fn move_net(&self, is_base: bool, users_paid_in: bool, amount: u64) -> Result<()> {
-        if amount == 0 {
-            return Ok(());
-        }
-        let (custody, reserve) = if is_base { (&self.custody_base, &self.reserve_base) } else { (&self.custody_quote, &self.reserve_quote) };
-        let (from, to) = if users_paid_in { (custody, reserve) } else { (reserve, custody) };
-        let signer = self.pool.signer();
-        let seeds = signer.seeds();
-        token::transfer(
-            CpiContext::new_with_signer(
-                self.token_program.key(),
-                Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() },
-                &[&seeds],
-            ),
-            amount,
-        )
-    }
-}
+// Declared here so the account macros above are in scope.
+pub mod perps;
+pub use perps::*;
 
 // ---- events / errors -----------------------------------------------------------------------------
 
@@ -2667,6 +2969,22 @@ pub enum PoolError {
     BadPoolIndex,
     #[msg("The pool at this pair and fee is still live: it must be in exit mode or empty to be replaced")]
     PoolStillLive,
+    #[msg("This pool runs perps: settle it with settle_perp_epoch")]
+    UsePerpSettle,
+    #[msg("Open perp positions may need that liquidity")]
+    LockedByPerps,
+    #[msg("No position here")]
+    NoPosition,
+    #[msg("This position was checked for liquidation a moment ago")]
+    LiquidationCooldown,
+    #[msg("Bad keeper")]
+    BadKeeper,
+    #[msg("No keeper change is ready to apply")]
+    KeeperNotReady,
+    #[msg("Bad market")]
+    BadMarket,
+    #[msg("Perps haven't started on this pool yet: its LPs have until then to leave")]
+    PerpsNotStarted,
 }
 
 // ---- tests ---------------------------------------------------------------------------------------

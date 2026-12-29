@@ -147,6 +147,9 @@ async function pda(programId: string, seeds: Uint8Array[]): Promise<Address> {
 export const poolAddress = (programId: string, baseMint: string, quoteMint: string) =>
   pda(programId, [utf8ToBytes("pool_v2"), pubkey(baseMint), pubkey(quoteMint)]);
 
+/** The pool's perps book. An empty account unless `init_perps` ran; every instruction that touches the reserve names it. */
+export const perpBookAddress = (programId: string, pool: string) => pda(programId, [utf8ToBytes("perp_book"), pubkey(pool)]);
+
 export const ledgerAddress = (programId: string, pool: string, owner: string) => pda(programId, [utf8ToBytes("ledger"), pubkey(pool), pubkey(owner)]);
 
 /** The pool's four token accounts, PDAs of the pool and each mint. */
@@ -306,10 +309,10 @@ export async function initPoolIx(p: { programId: string; payer: string; baseMint
  * reserve, minting or burning its public shares at the reserve's value per share. Both reserves are
  * named because the program values the whole reserve to price the shares.
  */
-export function liquidityIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; lpToken: string; add: boolean; isBase: boolean; amount: bigint }): Instruction {
+export async function liquidityIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; lpToken: string; add: boolean; isBase: boolean; amount: bigint }): Promise<Instruction> {
   return {
     programAddress: address(p.programId),
-    accounts: [meta(p.lpAuthority, RS), meta(p.pool, W), meta(p.reserveBase, W), meta(p.reserveQuote, W), meta(p.lpToken, W), meta(TOKEN_PROGRAM_ADDRESS, R)],
+    accounts: [meta(p.lpAuthority, RS), meta(p.pool, W), meta(p.reserveBase, W), meta(p.reserveQuote, W), meta(p.lpToken, W), meta(TOKEN_PROGRAM_ADDRESS, R), meta(await perpBookAddress(p.programId, p.pool), W)],
     data: concat(ixDiscriminator(p.add ? "seed_liquidity" : "remove_liquidity"), bool(p.isBase), u64(p.amount)),
   };
 }
@@ -414,6 +417,7 @@ export async function swapIx(p: { cfg: ShadePoolConfig; payer: string; pool: str
       meta(p.ledger, W),
       meta(p.reserveBase, R),
       meta(p.reserveQuote, R),
+      meta(await perpBookAddress(p.cfg.programId, p.pool), R),
     ],
     data: concat(
       ixDiscriminator("swap"),
@@ -440,6 +444,7 @@ export async function provideIx(p: { cfg: ShadePoolConfig; payer: string; pool: 
       meta(p.ledger, W),
       meta(p.reserveBase, R),
       meta(p.reserveQuote, R),
+      meta(await perpBookAddress(p.cfg.programId, p.pool), R),
     ],
     data: concat(
       ixDiscriminator("provide"),
@@ -463,7 +468,7 @@ export async function withdrawIx(p: { cfg: ShadePoolConfig; payer: string; pool:
 export async function settleEpochIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; offset: bigint }): Promise<Instruction> {
   return {
     programAddress: address(p.cfg.programId),
-    accounts: [...(await queueAccounts(p.cfg, "settle_epoch_v2", p.offset, p.payer)), meta(p.pool, W)],
+    accounts: [...(await queueAccounts(p.cfg, "settle_epoch_v2", p.offset, p.payer)), meta(p.pool, W), meta(await perpBookAddress(p.cfg.programId, p.pool), R)],
     data: concat(ixDiscriminator("settle_epoch"), u64(p.offset)),
   };
 }
@@ -719,6 +724,7 @@ async function exitAccounts(p: { cfg: ShadePoolConfig; owner: string; pool: stri
     meta(ownerBase, W),
     meta(ownerQuote, W),
     meta(TOKEN_PROGRAM_ADDRESS, R),
+    meta(await perpBookAddress(p.cfg.programId, p.pool), R),
   ];
 }
 
@@ -838,7 +844,7 @@ export async function liquidityFromWalletIxs(p: {
   const lp = p.lp.address;
   const mint = p.isBase ? p.cfg.baseMint : p.cfg.quoteMint;
   const lpToken = await ataAddress(lp, mint);
-  const ix = liquidityIx({ programId: p.cfg.programId, lpAuthority: lp, pool: p.pool, reserveBase: p.reserveBase, reserveQuote: p.reserveQuote, lpToken, add: p.add, isBase: p.isBase, amount: p.amount });
+  const ix = await liquidityIx({ programId: p.cfg.programId, lpAuthority: lp, pool: p.pool, reserveBase: p.reserveBase, reserveQuote: p.reserveQuote, lpToken, add: p.add, isBase: p.isBase, amount: p.amount });
   const ensure = getCreateAssociatedTokenIdempotentInstruction({ payer: p.lp, ata: lpToken, owner: address(lp), mint: address(mint) });
   const before = p.before ?? [];
   if (mint !== WSOL_MINT) return p.add ? [...before, ix] : [...before, ensure, ix];

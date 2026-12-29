@@ -25,6 +25,8 @@
 // Every rounding favours the pool: what a trader pays rounds up, what a trader receives rounds down.
 // Over-limit orders are refused, never reduced (CLAUDE.md rule 2).
 
+import { sha3_256 } from "@noble/hashes/sha3.js";
+
 export const BPS = 10_000n;
 export const LEVERAGE_SCALE = 100n;
 export const PROFIT_SCALE = 100n;
@@ -45,6 +47,10 @@ export interface MarketParams {
   maintMarginBps: bigint;
   /** Ceiling on each side's total entry value, so one market can't use the whole pool. */
   maxSideValueQuote: bigint;
+  /** Charged each side of the oracle mid, plus `kConfBps` of the oracle's own confidence. */
+  spreadBps: bigint;
+  /** Refuse to trade on a price whose confidence interval is wider than this. */
+  maxConfBps: bigint;
 }
 
 export interface PerpParams {
@@ -61,6 +67,8 @@ export interface PerpParams {
   borrowSlopeBpsPerHour: bigint;
   /** Max profit of a USDC-backed position as a share of its value at open, × 100. 100 = +100%. */
   maxProfitX100: bigint;
+  /** How much of the oracle's confidence is charged as spread, in bps. */
+  kConfBps: bigint;
   markets: MarketParams[];
 }
 
@@ -73,10 +81,11 @@ export const DEVNET_PERP_PARAMS: PerpParams = {
   borrowBaseBpsPerHour: 0n,
   borrowSlopeBpsPerHour: 1n, // 0.01%/h at 100% utilization ≈ 88% a year
   maxProfitX100: 100n,
+  kConfBps: 10_000n,
   markets: [
-    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n },
-    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n },
-    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n },
+    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
   ],
 };
 
@@ -93,7 +102,8 @@ export function checkPerpParams(p: PerpParams): string | null {
     if (m.maxLeverageX100 < LEVERAGE_SCALE) return `${m.symbol}: max leverage must be at least 1x`;
     if (m.maxLeverageX100 > 10n * LEVERAGE_SCALE) return `${m.symbol}: max leverage must be at most 10x`;
     // A position opened at max leverage must not be liquidatable on the spot.
-    const equityAtOpenBps = (BPS * LEVERAGE_SCALE) / m.maxLeverageX100 - p.openCloseFeeBps;
+    if (m.spreadBps < 0n || m.maxConfBps < 0n || p.kConfBps < 0n || widenBps(m.maxConfBps, m, p) >= BPS / 10n) return `${m.symbol}: the widest spread must be under 10%`;
+    const equityAtOpenBps = (BPS * LEVERAGE_SCALE) / m.maxLeverageX100 - p.openCloseFeeBps - widenBps(m.maxConfBps, m, p);
     if (m.maintMarginBps <= 0n || m.maintMarginBps >= equityAtOpenBps) return `${m.symbol}: maintenance margin must be positive and below the equity of a max-leverage position`;
     if (m.maxSideValueQuote <= 0n || m.maxSideValueQuote > U64_MAX) return `${m.symbol}: the open interest cap must be a positive u64`;
   }
@@ -131,6 +141,14 @@ const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 const subFloor = (a: bigint, b: bigint) => (a > b ? a - b : 0n);
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const max = (a: bigint, b: bigint) => (a > b ? a : b);
+
+/** What is charged each side of the mid, in bps. */
+export const widenBps = (confBps: bigint, m: Pick<MarketParams, "spreadBps">, p: Pick<PerpParams, "kConfBps">) => m.spreadBps + (p.kConfBps * confBps) / BPS;
+/** A market's quote from the oracle's price and confidence: the ask rounds up, the bid down. */
+export function perpQuote(mid: bigint, confBps: bigint, m: Pick<MarketParams, "spreadBps">, p: Pick<PerpParams, "kConfBps">): MarketQuote {
+  const w = widenBps(confBps, m, p);
+  return { ask: ceilDiv(mid * (BPS + w), BPS), bid: (mid * (BPS - w)) / BPS };
+}
 
 /** Value of `size` at `price`, rounded down. */
 export const valueDown = (size: bigint, price: bigint) => (size * price) / SIZE_SCALE;
@@ -446,7 +464,11 @@ export const poolUtilization = (r: Reserves, t: BookTotals) => ({ quote: utiliza
 /** Hourly borrow rate in bps at `utilization`, rounded down (display). */
 export const borrowRateBpsPerHour = (utilBps: bigint, p: Pick<PerpParams, "borrowBaseBpsPerHour" | "borrowSlopeBpsPerHour">) => p.borrowBaseBpsPerHour + (p.borrowSlopeBpsPerHour * utilBps) / BPS;
 
-/** The settle callback's index step over `elapsedSecs` at the utilization just revealed. */
+/**
+ * The index after `elapsedSecs` at `utilBps`. The program stores the index and the utilization revealed
+ * at the last settle, and every order and settle advances from there to its own time, so borrow is owed
+ * for quiet hours too, when no epoch settles.
+ */
 export function advanceBorrowIndex(index: bigint, elapsedSecs: bigint, utilBps: bigint, p: Pick<PerpParams, "borrowBaseBpsPerHour" | "borrowSlopeBpsPerHour">): bigint {
   if (elapsedSecs <= 0n) return index;
   // Multiply before dividing: with a 1 bp slope, a rate rounded to whole bps would be 0 below 100%.
@@ -534,4 +556,40 @@ export function previewOpen(
     paidInBase,
     maxProfit: paidInBase ? null : maxProfitOn(value, p),
   };
+}
+
+/** What an exit-mode close pays: `closePosition` with both sides of the quote at the frozen mid. */
+export function exitPayout(pos: Position, mids: bigint[], idx: BorrowIndexes, p: PerpParams): Payout {
+  if (pos.size === 0n) return { quote: 0n, base: 0n };
+  const mid = mids[pos.market]!;
+  const charges = feeOn(valueDown(pos.size, mid), p.openCloseFeeBps) + borrowFee(pos, idx, p);
+  return splitPayout(pos.collateral, pnlAt(pos, mid, p), charges, isBaseBacked(pos, p), mid);
+}
+
+/** `traderLiability` split by the asset it is paid in: what exit mode keeps back from LP redemptions. */
+export function exitOwed(book: Book, mids: bigint[], p: PerpParams): Payout {
+  let quote = 0n;
+  let base = 0n;
+  book.forEach((oi, i) => {
+    const long = valueDown(oi.longSize, mids[i]!) - oi.longEntryValue;
+    if (p.markets[i]!.baseBacked) {
+      quote += max(oi.longCollateral + min(long, 0n), 0n);
+      if (long > 0n) base += ceilDiv(long * SIZE_SCALE, mids[i]!);
+    } else quote += max(oi.longCollateral + min(long, maxProfitOn(oi.longEntryValue, p)), 0n);
+    const short = oi.shortEntryValue - valueUp(oi.shortSize, mids[i]!);
+    quote += max(oi.shortCollateral + min(short, maxProfitOn(oi.shortEntryValue, p)), 0n);
+  });
+  return { quote, base };
+}
+
+/** SHA3-256(market ‖ is_long ‖ size ‖ entry ‖ collateral ‖ borrow index ‖ salt), 50 bytes: what exit mode opens. */
+export function positionCommitment(pos: Position, salt: bigint): Uint8Array {
+  const msg = new Uint8Array(50);
+  const v = new DataView(msg.buffer);
+  msg[0] = pos.market;
+  msg[1] = pos.isLong ? 1 : 0;
+  [pos.size, pos.entryPrice, pos.collateral, pos.borrowIndexAtOpen].forEach((n, i) => v.setBigUint64(2 + 8 * i, n, true));
+  v.setBigUint64(34, salt & U64_MAX, true);
+  v.setBigUint64(42, salt >> 64n, true);
+  return sha3_256(msg);
 }

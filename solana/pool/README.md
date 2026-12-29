@@ -90,6 +90,44 @@ All of it is in pure functions (`price_is_fresh`, `Pool::accept_oracle`, `Pool::
 
 The `pyth-solana-receiver-sdk` is **not** used: it declares `anchor-lang` with default features, which re-enables the `solana-v3` cohort and collides with this workspace's `solana-v4`, and a transitive dependency cannot override that. The 134-byte `PriceUpdateV2` layout is therefore hand-decoded and golden-tested against bytes captured from a live devnet account, the same approach as `packages/shared/src/vault.ts`'s hand-written `Vault` decoder.
 
+## Perps (v3)
+
+Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an oracle pool's own reserve. **Built and passing on localnet 2026-12-29; not on devnet.** The spec is `packages/shared/src/perps.ts`, the program side `programs/shade_pool/src/perps.rs`, the suite `tests/shade_pool_perps.ts`.
+
+**The LPs are the other side of every trade.** Once `init_perps` runs (the pool's `lp_authority`, once, for good), shares are worth the reserve *less what traders are owed*: traders' profits come out of it, their losses and fees go in. The Provide page has to say so before perps go live on a pool. If users already hold shares, orders are refused for a day (`START_NOTICE_SECS`) and nothing is held back from them, so they can leave first; `PerpBook::starts_at` is public. The limits open at the first settle after that.
+
+| Position | Backed by | Profit |
+|---|---|---|
+| SOL long | SOL in the reserve, 1:1 with the size | Paid in SOL, no cap |
+| Everything else | USDC in the reserve | Paid in USDC, capped at 100% of the opening value |
+
+| Hidden | Public |
+|---|---|
+| What an order does (open, close, add), its market, side, size, collateral, and whether it was refused | That an account sent a perps order, and when |
+| Every position | That a position account exists, and that it was checked or liquidated |
+| | Each market's total longs and shorts, at every settle |
+
+- **A lone trader shows.** If one account trades in an epoch, the change in totals is its order.
+- **The keeper can read every position**: each one is also sealed to its key. `set_keeper` names a new one, which waits a day (`KEEPER_DELAY_SECS`) before anyone can `apply_keeper`. A new keeper can read an older position after the next order or check on it.
+- **Exit mode** makes a position public when its owner opens it.
+
+**Accounts.** `PerpBook` (`["perp_book", pool]`): the encrypted totals, parameters, prices, borrow indexes, limits, keeper. `PerpLedger` (`["perp", ledger, slot]`): one position, up to three per owner. `Pool` and `Ledger` keep their layout, so existing pools load unchanged. `swap`, `provide`, `settle_epoch`, `seed_liquidity`, `remove_liquidity`, `enter_exit_mode`, `exit_withdraw` and `exit_redeem` now also take the book's address, last. It is a PDA, so it can't be left out, and it is an empty account on a pool without perps. A client that already passes it works with the older program too, which ignores the extra account.
+
+**What keeps the pool able to pay.** Orders in one epoch can't see each other, so each settle fixes, from the revealed totals, the most opens may lock (`open_cap_quote`) and what swaps and withdrawals must leave (`hold_quote`, `hold_base`). The swap and provide circuits are unchanged: they are told only the part of the reserve they may use. `settle_epoch` is refused on a pool with perps; `settle_perp_epoch` replaces it.
+
+**Liquidation.** `liquidate` rechecks at the oracle mid inside the circuit, and a healthy position is left as it was.
+- It is queued with priority 1 and everything else with 0, both fixed, so it goes ahead and can't be outbid.
+- **It doesn't wait for the owner's other requests.** Otherwise an owner who always kept one in flight could never be liquidated. A withdrawal could pay out a refund that is still in the reserve, so it is cancelled: nothing is paid, and the owner asks again. A withdrawal that can never land (its destination was closed) is cancelled the same way, though it still blocks that owner's own next request.
+- **It accepts a price with up to 4 times the confidence interval that trades do** (`LIQ_CONF_X`), since a volatile market is when positions must still close. `refresh_perp_price` therefore stores wide prices, and takes market 0 too, for liquidations only.
+- The keeper may check at any time. Anyone else may too, once per `liq_cooldown_slots` for each position, since a check holds up the owner's withdrawals until it lands. They can't cancel a withdrawal younger than that.
+
+**Exit mode.** Prices and borrow freeze, and every price must be recent, or whoever enters could pick an old one to be paid at. After twice `stall_slots` that is waived, so a dead oracle can't trap everyone's money. `exit_perp` pays a position from the reserve, against its commitment.
+- LP redemptions leave behind what the last revealed totals say positions are owed.
+- Those totals miss the epoch that never settled, so they can keep too much: a position closed or paid in it is still listed. After a second `lp_exit_delay_slots`, everything left belongs to the shares. **Owners must claim positions before then.**
+- **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window. It is paid from the reserve although its collateral is still in custody, which costs LPs that amount.
+
+**Before mainnet:** a crash can need more liquidations than fit at about 3 s each ([measurements](../../spikes/perps_bench/README.md)); the parameters can't be changed after `init_perps`; the program checks that the BTC and ETH feed ids differ, not that they are the right feeds; there is no pause switch; a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
+
 ### Oracle landscape on Solana devnet, measured 2026-12-23
 
 Worth recording, because it is re-researched every few months and the docs are misleading:
@@ -294,5 +332,7 @@ Each MPC step's computation-account rent is claimed back: the browser keeps uncl
 |---|---|
 | `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw` |
 | `programs/shade_pool/src/lib.rs` | Anchor program: pool and liquidity, ledger and delegate, queues, callbacks, escape hatch |
-| `tests/shade_pool.ts` | The localnet suite |
+| `programs/shade_pool/src/perps.rs` | Perps: accounts, limits, share value, liquidation, exit |
+| `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts` | The localnet suites: oracle pool, curve pools, perps. Each stops the cluster's nodes, so run them one at a time |
+| `tests/fixtures/perp-vectors.txt` | Golden values from `perps.ts` that `cargo test` holds the program to |
 | `keys/shade_pool-keypair.json` | **Localnet-only** program keypair. Never deploy it |

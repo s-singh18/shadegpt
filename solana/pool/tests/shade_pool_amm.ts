@@ -465,7 +465,7 @@ interface CurvePool {
     try {
       await queueWithdraw(locked, u, false, 10n * USDC, new anchor.BN(randomBytes(8), "hex"));
       await waitSlots(STALL_SLOTS + 2);
-      await program.methods.enterExitMode().accounts({ caller: lp.publicKey, pool: locked.pool, ledger: u.ledger }).signers([lp]).rpc({ commitment: "confirmed" });
+      await program.methods.enterExitMode().accounts({ caller: lp.publicKey, pool: locked.pool, ledger: u.ledger, perpLedger: null }).signers([lp]).rpc({ commitment: "confirmed" });
       await waitSlots(LP_EXIT_DELAY_SLOTS + 1);
 
       // Past the exit delay, the creator is still refused: the lock holds in exit mode.
