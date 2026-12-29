@@ -334,7 +334,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     credits:
       env.AI_CREDITS === "1"
         ? {
-            tiers: DEFAULT_CREDIT_TIERS,
+            // Devnet and localnet tokens are free, so a deposit there earns nothing unless we're testing.
+            ...(env.SOLANA_CLUSTER === "mainnet-beta" || env.AI_CREDITS_TEST_TIERS === "1"
+              ? { tiers: DEFAULT_CREDIT_TIERS, depositTiers: true }
+              : { tiers: DEFAULT_CREDIT_TIERS.slice(0, 1), depositTiers: false }),
             price: creditPrice(env),
             globalDailyUsdMicros: BigInt(Math.round(num(env, "AI_CREDITS_GLOBAL_DAILY_USD", 5) * 1e6)),
             fallbackUsage: { promptTokens: 4_000, completionTokens: 1_500 },

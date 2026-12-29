@@ -35,10 +35,12 @@ async function main(): Promise<void> {
   // Chat reads the user's strategies from the loop's own work fetch (chatContext.ts).
   const workSnapshot = new WorkSnapshot();
   const credits = cfg.credits ? new CreditMeter(cfg.credits) : null;
-  log(`ai credits=${credits ? `on${backend.deposits ? "" : " (free tier only: this market can't check pool deposits)"}` : "off"}`);
+  const deposits = cfg.credits?.depositTiers ? (backend.deposits ?? null) : null;
+  const freeOnly = cfg.credits?.depositTiers ? "this market can't check pool deposits" : `deposits earn nothing on ${cfg.solana.cluster}; AI_CREDITS_TEST_TIERS=1 to test`;
+  log(`ai credits=${credits ? `on${deposits ? "" : ` (free tier only: ${freeOnly})`}` : "off"}`);
   const creditStore = credits ? new CreditStore(credits, keys.stateKey, httpCreditTransport(cfg), log) : null;
   creditStore?.start();
-  const desk = new CreditsDesk(credits, backend.deposits ?? null, (accountId, key) => buildChatContext(keys, workSnapshot.strategiesFor(accountId), accountId, key) !== null);
+  const desk = new CreditsDesk(credits, deposits, (accountId, key) => buildChatContext(keys, workSnapshot.strategiesFor(accountId), accountId, key) !== null);
   const sweep = async () => {
     try {
       const r = await desk.sweep();
@@ -47,7 +49,7 @@ async function main(): Promise<void> {
       log("credits: deposits couldn't be checked; will retry");
     }
   };
-  const sweepTimer = credits && backend.deposits ? setInterval(() => void sweep(), SWEEP_MS) : null;
+  const sweepTimer = credits && deposits ? setInterval(() => void sweep(), SWEEP_MS) : null;
   const deps = {
     credits,
     keys,

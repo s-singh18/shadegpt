@@ -55,7 +55,7 @@ export function AiCreditsBody({ hidden = false }: { hidden?: boolean }) {
         </div>
       ) : (
         <p className="text-dim">
-          Everyone gets {free ? usd(free.dailyUsdMicros) : "a free amount"} of AI a day. Your own usage shows here once you create an agent in this browser or count your pool deposit.
+          Everyone gets {free ? usd(free.dailyUsdMicros) : "a free amount"} of AI a day. Your own usage shows here once you create an agent in this browser{data.canProve ? " or count your pool deposit" : ""}.
         </p>
       )}
 

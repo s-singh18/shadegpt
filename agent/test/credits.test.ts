@@ -4,12 +4,12 @@ import { ledgerCommitment } from "@shade/shared/shadePool";
 import { describe, expect, it } from "vitest";
 import { type ChatResponder, handleChatRequest } from "../src/chat";
 import { readConfig } from "../src/config";
-import { CreditMeter, type CreditsConfig, OUT_OF_CREDITS, usageOf } from "../src/credits";
+import { CreditMeter, type CreditsConfig, CreditsState, OUT_OF_CREDITS, usageOf } from "../src/credits";
 import { keysFromRoot } from "../src/enclave/keys";
 
 const DAY = 86_400_000;
 const CFG: CreditsConfig = {
-  tiers: DEFAULT_CREDIT_TIERS, // Free is $0.02 a day
+  tiers: DEFAULT_CREDIT_TIERS, depositTiers: true, // Free is $0.02 a day
   price: { in: 1, out: 1 },
   globalDailyUsdMicros: 1_000_000n,
   fallbackUsage: { promptTokens: 4_000, completionTokens: 1_000 },
@@ -66,6 +66,25 @@ describe("credit meter", () => {
   it("is off unless AI_CREDITS=1", () => {
     expect(readConfig({ NODE_ENV: "test" }).credits).toBeNull();
     expect(readConfig({ NODE_ENV: "test", AI_CREDITS: "1" }).credits?.globalDailyUsdMicros).toBe(5_000_000n);
+  });
+
+  it("offers deposit tiers on mainnet only, unless testing", () => {
+    const names = (env: object) => readConfig({ NODE_ENV: "test", AI_CREDITS: "1", ...env }).credits?.tiers.map((t) => t.name);
+    for (const env of [{}, { SOLANA_CLUSTER: "devnet" }, { SOLANA_CLUSTER: "localnet" }, { AI_CREDITS_TEST_TIERS: "0" }]) expect(names(env)).toEqual(["Free"]);
+    expect(names({ SOLANA_CLUSTER: "devnet", AI_CREDITS_TEST_TIERS: "1" })).toHaveLength(4);
+    expect(names({ SOLANA_CLUSTER: "mainnet-beta" })).toHaveLength(4);
+  });
+
+  it("a deposit proved while testing stops counting once the tiers are off", () => {
+    let now = 0;
+    const o = { quote: 5n, base: 6n, shares: 1_000n, salt: 7n, ok: true };
+    const a = new CreditMeter(CFG, () => now);
+    a.prove("a", o, { owner: "a", commitment: ledgerCommitment(5n, 6n, 1_000n, 7n) }, { totalShares: 1_000n, reserveValue: 20_000_000_000n });
+    const b = new CreditMeter({ ...CFG, tiers: DEFAULT_CREDIT_TIERS.slice(0, 1), depositTiers: false }, () => now);
+    b.restore(CreditsState.parse(a.snapshot()));
+    now = DAY;
+    expect(a.allowance("a").tier).toBe("Gold");
+    expect(b.allowance("a")).toMatchObject({ tier: "Free", dailyUsdMicros: 20_000n });
   });
 
   it("prices calls from the model catalog, and an unlisted model at the top of the range", () => {

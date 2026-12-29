@@ -27,7 +27,7 @@ function setup({ delegate = false } = {}) {
     venue.setDelegate(ALICE, keys.solanaDelegateFor(ALICE).publicKey, agent.publicKey, { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
     move(2_000_000_000n); // the next step seals the agent its copy
   }
-  const meter = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, price: { in: 1, out: 1 }, globalDailyUsdMicros: 10_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } }, () => clock.now);
+  const meter = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, depositTiers: true, price: { in: 1, out: 1 }, globalDailyUsdMicros: 10_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } }, () => clock.now);
   const owned = new Set<string>();
   const desk = new CreditsDesk(meter, { venue, ledgerKeyFor: (a) => keys.solanaLedgerX25519For(a).secretKey }, (_a, k) => owned.has(k), () => clock.now);
   const opening = () => encodeOpening(venue.ledgers.get(ALICE)!);

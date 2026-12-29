@@ -847,7 +847,7 @@ describe("standing down", () => {
   it("out of AI allowance: holds without the model, says so once, and still runs a stop-loss", async () => {
     addStrategy({ autonomy: "autopilot", stopLossPct: 10 });
     const interval = 15 * 60_000;
-    const credits = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, price: { in: 1, out: 1 }, globalDailyUsdMicros: 1_000_000n, fallbackUsage: { promptTokens: 0, completionTokens: 0 } }, () => clock);
+    const credits = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, depositTiers: true, price: { in: 1, out: 1 }, globalDailyUsdMicros: 1_000_000n, fallbackUsage: { promptTokens: 0, completionTokens: 0 } }, () => clock);
     let calls = 0;
     const model: DecisionModel = {
       decide: async (i) => {

@@ -28,6 +28,8 @@ export interface TokenUsage {
 
 export interface CreditsConfig {
   tiers: readonly CreditTier[];
+  /** False: only the free tier is on offer, and no deposit is read or asked for. */
+  depositTiers: boolean;
   price: TokenPrice;
   /** Every account together, a day. The hard ceiling on what we pay. */
   globalDailyUsdMicros: bigint;
@@ -44,7 +46,7 @@ export interface Allowance {
   notice: string | null;
 }
 
-export const OUT_OF_CREDITS = "You've used today's AI allowance. It resets at 00:00 UTC; providing more to the pool raises it.";
+export const OUT_OF_CREDITS = "You've used today's AI allowance. It resets at 00:00 UTC.";
 export const BUDGET_SPENT = "AI is paused for everyone until 00:00 UTC: today's shared budget is used up.";
 
 interface Deposit {

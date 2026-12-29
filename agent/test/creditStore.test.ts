@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { type CreditTransport, CreditStore } from "../src/creditStore";
 import { BUDGET_SPENT, CreditMeter, type CreditsConfig, OUT_OF_CREDITS } from "../src/credits";
 
-const CFG: CreditsConfig = { tiers: DEFAULT_CREDIT_TIERS, price: { in: 1, out: 1 }, globalDailyUsdMicros: 1_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } };
+const CFG: CreditsConfig = { tiers: DEFAULT_CREDIT_TIERS, depositTiers: true, price: { in: 1, out: 1 }, globalDailyUsdMicros: 1_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } };
 const tokens = (n: number) => ({ promptTokens: n, completionTokens: 0 });
 const KEY = randomBytes(32);
 

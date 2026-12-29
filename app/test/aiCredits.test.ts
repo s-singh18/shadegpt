@@ -22,7 +22,7 @@ function setup(accountId: string) {
   const venue = new MockShadePoolVenue({} as never, { price: 150_000_000n });
   venue.deposit(accountId, user.publicKey, { quote: 3n });
   venue.ledgers.get(accountId)!.shares = 2_000_000_000n;
-  const meter = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, price: { in: 1, out: 1 }, globalDailyUsdMicros: 10_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } });
+  const meter = new CreditMeter({ tiers: DEFAULT_CREDIT_TIERS, depositTiers: true, price: { in: 1, out: 1 }, globalDailyUsdMicros: 10_000_000n, fallbackUsage: { promptTokens: 1, completionTokens: 1 } });
   const desk = new CreditsDesk(meter, { venue, ledgerKeyFor: (a) => keys.solanaLedgerX25519For(a).secretKey }, () => false);
   const rows: string[] = [];
   let sent = 0;
