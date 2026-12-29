@@ -13,6 +13,7 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
   await expect(page.getByTestId("enclave-badge")).toContainText("Dev enclave", { timeout: 30_000 });
 
   await page.getByRole("button", { name: "Connect wallet" }).first().click();
+  await page.getByTestId("dev-wallet").click();
   await expect(page.getByTestId("account-button")).toBeVisible();
 
   // Create a financial agent: brief it, set its levers, seal it.
@@ -71,6 +72,7 @@ test("copilot flow end to end, with nothing readable server-side", async ({ page
 test("account sidebar opens from the header, with holdings, the trading account and a hide toggle", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Connect wallet" }).first().click();
+  await page.getByTestId("dev-wallet").click();
   const account = page.getByTestId("account-button");
   await expect(account).toBeVisible();
   const accountId = (await account.getAttribute("title"))!;

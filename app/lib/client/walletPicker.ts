@@ -3,8 +3,11 @@
 import { useSyncExternalStore } from "react";
 import type { StdWallet } from "./solanaWallet";
 
+/** An installed wallet, or the local dev wallet (offered only when NEXT_PUBLIC_DEV_WALLET=1). */
+export type WalletChoice = StdWallet | "dev";
+
 interface Pending {
-  resolve(w: StdWallet): void;
+  resolve(w: WalletChoice): void;
   reject(e: Error): void;
 }
 
@@ -15,10 +18,10 @@ const notify = () => listeners.forEach((l) => l());
 export const WALLET_CANCELLED = "Wallet connection cancelled.";
 
 /** Opens the picker; resolves with the wallet the user chose, or rejects if they close it. */
-export function chooseWallet(): Promise<StdWallet> {
+export function chooseWallet(): Promise<WalletChoice> {
   pending?.reject(new Error(WALLET_CANCELLED));
   let mine: Pending | null = null;
-  return new Promise<StdWallet>((resolve, reject) => {
+  return new Promise<WalletChoice>((resolve, reject) => {
     mine = { resolve, reject };
     pending = mine;
     notify();
@@ -29,7 +32,7 @@ export function chooseWallet(): Promise<StdWallet> {
   });
 }
 
-export function answerWalletChoice(w: StdWallet | null): void {
+export function answerWalletChoice(w: WalletChoice | null): void {
   if (!pending) return;
   if (w) pending.resolve(w);
   else pending.reject(new Error(WALLET_CANCELLED));

@@ -4,8 +4,8 @@
 // `solana:signTransaction` for the vault (create, deposit, withdraw, delegate).
 //
 //   - Wallet Standard: the real thing. When several wallets are installed, WalletPicker asks.
-//   - Dev wallet (NEXT_PUBLIC_DEV_WALLET=1 only): a local ed25519 key, so the whole flow runs without
-//     a wallet extension. Never enable it in production.
+//   - Dev wallet (NEXT_PUBLIC_DEV_WALLET=1 only): a local ed25519 key, offered in WalletPicker next to
+//     the real wallets, so the whole flow also runs without an extension. Never enable it in production.
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { type SignatureBytes, type Transaction, getBase58Decoder, getTransactionDecoder, getTransactionEncoder } from "@solana/kit";
@@ -26,6 +26,8 @@ import { chooseWallet } from "./walletPicker";
 
 // ---- dev wallet --------------------------------------------------------------------------------
 
+export const DEV_WALLET = process.env.NEXT_PUBLIC_DEV_WALLET === "1";
+export const DEV_WALLET_NAME = "Dev wallet";
 const DEV_KEY = "shade-dev-wallet-solana";
 
 export function solanaDevWallet(): Wallet {
@@ -40,7 +42,7 @@ export function solanaDevWallet(): Wallet {
   return {
     chain: "solana",
     kind: "dev",
-    name: "Dev wallet",
+    name: DEV_WALLET_NAME,
     accountId: addr,
     async signMessage({ message, recipient, nonce }) {
       return { accountId: addr, publicKey: addr, signature: signSolanaMessage({ message, recipient, nonce, address: addr }, secret) };
@@ -51,8 +53,10 @@ export function solanaDevWallet(): Wallet {
     async signTransaction(tx) {
       return signDev(tx);
     },
+    // Keeps the key: it is the only copy, and the account may hold devnet funds. Switching to another
+    // wallet and back gives the same account.
     async signOut() {
-      localStorage.removeItem(DEV_KEY);
+      localStorage.removeItem(LAST_WALLET);
     },
   };
 }
@@ -62,7 +66,8 @@ export function solanaDevWallet(): Wallet {
 export type StdWallet = ReturnType<ReturnType<typeof getWallets>["get"]>[number];
 type StdAccount = StdWallet["accounts"][number];
 
-const LAST_WALLET = "shade-solana-wallet";
+/** localStorage: the name of the wallet to restore after a reload. */
+export const LAST_WALLET = "shade-solana-wallet";
 
 /** Every installed wallet that can connect, sign messages and sign transactions on Solana. */
 export function solanaWallets(): StdWallet[] {
@@ -154,12 +159,18 @@ async function connectTo(w: StdWallet, silent: boolean): Promise<Wallet | null> 
  */
 export async function connectSolana(): Promise<Wallet> {
   const w = await chooseWallet();
+  if (w === "dev") {
+    localStorage.setItem(LAST_WALLET, DEV_WALLET_NAME);
+    return solanaDevWallet();
+  }
   return (await connectTo(w, false))!;
 }
 
 /** The already-authorized account after a reload, without prompting; null if there is none. */
 export async function restoreSolana(): Promise<Wallet | null> {
   const last = localStorage.getItem(LAST_WALLET);
+  // No name but a dev key: a dev sign-in from before the picker listed the dev wallet.
+  if (DEV_WALLET && (last === DEV_WALLET_NAME || (!last && localStorage.getItem(DEV_KEY)))) return solanaDevWallet();
   if (!last) return null;
   const w = solanaWallets().find((x) => x.name === last);
   if (!w) return null;

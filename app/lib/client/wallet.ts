@@ -3,11 +3,11 @@
 // NEAR can come back here later through this same interface).
 //   - Solana Wallet Standard (solanaWallet.ts): Phantom, Solflare, Backpack and any other wallet
 //     that registers itself on the page, chosen in WalletPicker.
-//   - Dev wallet (NEXT_PUBLIC_DEV_WALLET=1 only): a local ed25519 key, so the whole flow runs
-//     without a wallet extension. Never enable it in production.
+//   - Dev wallet (NEXT_PUBLIC_DEV_WALLET=1 only): a local ed25519 key, listed in the picker next to
+//     the real wallets, so the whole flow also runs without an extension. Never enable it in production.
 import type { Transaction } from "@solana/kit";
 import type { Chain } from "@shade/shared";
-import { connectSolana, restoreSolana, solanaDevWallet } from "./solanaWallet";
+import { connectSolana, restoreSolana } from "./solanaWallet";
 
 export interface SignedMsg {
   accountId: string;
@@ -43,16 +43,12 @@ export interface Wallet {
 /** The chain this deployment trades on. */
 export const CHAIN: Chain = "solana";
 
-export const DEV_WALLET = process.env.NEXT_PUBLIC_DEV_WALLET === "1";
-
-/** Opens the wallet picker (or reuses the last wallet); resolves once the user connects. */
+/** Opens the wallet picker; resolves once the user connects. */
 export async function connectWallet(): Promise<Wallet> {
-  if (DEV_WALLET) return solanaDevWallet();
   return connectSolana();
 }
 
 /** The already-connected wallet after a reload, if any, without prompting. */
 export async function restoreWallet(): Promise<Wallet | null> {
-  if (DEV_WALLET) return solanaDevWallet();
   return restoreSolana();
 }

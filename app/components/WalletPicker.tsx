@@ -2,7 +2,7 @@
 // "Which wallet?" Lists every Solana wallet registered on the page through Wallet Standard. The list
 // updates live, because extensions often register after the page loads. Mounted once, in Providers.
 import { useEffect, useState } from "react";
-import { type StdWallet, onWalletsChanged, solanaWallets } from "@/lib/client/solanaWallet";
+import { DEV_WALLET, DEV_WALLET_NAME, LAST_WALLET, type StdWallet, onWalletsChanged, solanaWallets } from "@/lib/client/solanaWallet";
 import { answerWalletChoice, useWalletChoicePending } from "@/lib/client/walletPicker";
 import { Modal } from "./ui";
 
@@ -11,8 +11,6 @@ const INSTALL = [
   { name: "Solflare", url: "https://solflare.com/download" },
   { name: "Backpack", url: "https://backpack.app/download" },
 ];
-
-const LAST_WALLET = "shade-solana-wallet";
 
 export function WalletPicker() {
   const open = useWalletChoicePending();
@@ -59,6 +57,20 @@ export function WalletPicker() {
             ))}
           </ul>
         </div>
+      )}
+      {DEV_WALLET && (
+        <button
+          type="button"
+          onClick={() => answerWalletChoice("dev")}
+          data-testid="dev-wallet"
+          className="mt-2 flex w-full items-center gap-3 rounded-sm border border-dashed border-line-bright px-3 py-2.5 text-left hover:border-accent/60 hover:text-accent"
+        >
+          <span className="flex-1">
+            {DEV_WALLET_NAME}
+            <span className="block text-xs text-faint">Development only. A test key kept in this browser.</span>
+          </span>
+          {last === DEV_WALLET_NAME && <span className="text-xs text-faint">last used</span>}
+        </button>
       )}
       <p className="mt-4 text-xs text-faint">
         You&apos;ll sign a message to prove the address is yours. Signing in sends no transaction and costs nothing.
