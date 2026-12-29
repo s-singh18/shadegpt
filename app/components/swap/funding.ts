@@ -1,5 +1,5 @@
 // What the swap card's button should do about funding: swaps spend the shielded balance only, so a
-// short one opens the shield form for the right token instead of stopping you.
+// short one points you to the wallet balance, on the right token, instead of stopping you.
 import { type Side, decimalsOf } from "./common";
 
 /** SOL left in the wallet for fees and computation rent after shielding. */

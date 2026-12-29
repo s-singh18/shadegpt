@@ -11,7 +11,7 @@ import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
 import { Card, Mono, cx, fmtUnits, useNow } from "../ui";
 import { EpochBody } from "./EpochCard";
-import { type Move, ShieldPanel } from "./ShieldForm";
+import { type ShieldAsk, ShieldPanel } from "./ShieldForm";
 import { SwapCard } from "./SwapCard";
 import { type Side, human, usePrivateBalance } from "./common";
 
@@ -109,10 +109,10 @@ export function SwapPage() {
   const { accountId } = useApp();
   const { openAccount } = useAccountDrawer();
   const { pool, poolError } = usePrivateBalance();
-  const [move, setMove] = useState<Move | null>(null);
+  const [ask, setAsk] = useState<ShieldAsk | null>(null);
   const [moving, setMoving] = useState(false);
   const [swapping, setSwapping] = useState(false);
-  const shieldFor = useCallback((side: Side, need?: bigint) => setMove({ out: false, side, need, ask: Date.now() }), []);
+  const shieldFor = useCallback((side: Side, need?: bigint) => setAsk({ side, need, at: Date.now() }), []);
   const balances = !!accountId && !!pool?.state;
   return (
     <>
@@ -134,7 +134,7 @@ export function SwapPage() {
               {balances && (
                 <section aria-label="Your balances" className="rounded-2xl border border-line-bright/70 bg-panel/85 p-4 backdrop-blur" data-testid="balances-card">
                   <h2 className="mb-3 text-sm font-semibold">Your balances</h2>
-                  <ShieldPanel stacked move={move} setMove={setMove} locked={swapping} onBusy={setMoving} />
+                  <ShieldPanel ask={ask} onAskDone={() => setAsk(null)} locked={swapping} onBusy={setMoving} />
                 </section>
               )}
             </div>

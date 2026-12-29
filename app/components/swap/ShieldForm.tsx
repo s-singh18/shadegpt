@@ -1,11 +1,11 @@
 "use client";
 // Your two balances, and moving funds between them. Wallet: public, anyone can look it
 // up. Shielded: private, and what swaps and agents spend. The moves themselves are public (amount and
-// wallet); what you hold afterwards, and every swap in between, is not. The swap page
-// stacks them in a card beside the swap; the account drawer and the pool page show them side by side.
+// wallet); what you hold afterwards, and every swap in between, is not. Shown on the
+// swap page, in the account drawer and on the pool page.
 import { depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
 import { SHADE_POOL, ledgerPublicKey, ledgerRentSol } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
@@ -83,13 +83,12 @@ function useShield() {
   };
 }
 
-/** A move in progress: which way, which token, and how much a swap is waiting for. */
-export interface Move {
-  out: boolean;
+/** The swap card asking for funds: which token, and how much the swap is short by. */
+export interface ShieldAsk {
   side: Side;
   need?: bigint;
-  /** Set when the swap card asks for this move: a new value restarts the form and brings it into view. */
-  ask?: number;
+  /** A new value brings the wallet's amount field into view again. */
+  at: number;
 }
 
 const SIDES = ["USDC", "SOL"] as const;
@@ -112,222 +111,128 @@ function WalletIcon({ className }: { className?: string }) {
   );
 }
 
-function Pocket({ shielded, on, children, action }: { shielded?: boolean; on: boolean; children: ReactNode; action: ReactNode }) {
-  return (
-    <div
-      data-testid={shielded ? "pocket-shielded" : "pocket-wallet"}
-      className={cx("flex min-w-0 flex-col rounded-xl border p-3 transition", shielded ? "border-cyan/50 bg-cyan/5" : "border-line-bright/70 bg-panel-2/40", on && "ring-1 ring-accent/70")}
-    >
-      <p className={cx("flex items-center gap-1.5 text-sm font-semibold", shielded ? "text-cyan" : "text-text")}>
-        {shielded ? <ShieldIcon /> : <WalletIcon />}
-        {shielded ? "Shielded" : "Wallet"}
-      </p>
-      <p className="text-xs text-faint">{shielded ? "Private. Swaps use this." : "Public. Anyone can see it."}</p>
-      <div className="my-3 flex-1 space-y-0.5 font-mono text-base tabular-nums">{children}</div>
-      {action}
-    </div>
-  );
+interface PocketProps {
+  /** The shielded balance, which moves funds out to the wallet; otherwise the wallet, which shields. */
+  out?: boolean;
+  shield: ReturnType<typeof useShield>;
+  side: Side;
+  setSide: (side: Side) => void;
+  hidden: boolean;
+  locked: boolean;
+  unlock: () => void;
+  unlocking: boolean;
+  /** What a swap is waiting for, in the selected token. */
+  need?: bigint;
+  /** Changes when the swap card asks for funds. */
+  askedAt?: number;
+  onDone?: () => void;
 }
 
-function Amounts({ of }: { of: (side: Side) => string }) {
-  return SIDES.map((a) => (
-    <p key={a} className="flex items-baseline justify-between gap-2">
-      <span className="truncate">{of(a)}</span>
-      <span className="text-xs text-dim">{a}</span>
-    </p>
-  ));
-}
-
-interface ShieldPanelProps {
-  /** The open move belongs to the parent, which may open one itself. */
-  move: Move | null;
-  setMove: (m: Move | null) => void;
-  hidden?: boolean;
-  /** Wallet above, shielded below, and the move form between them. */
-  stacked?: boolean;
-  /** Something else is using the balance (a swap in flight), so moves wait. */
-  locked?: boolean;
-  onBusy?: (busy: boolean) => void;
-}
-
-/** The two balances, plus the move form when one is open. */
-export function ShieldPanel({ move, setMove, hidden = false, stacked = false, locked = false, onBusy }: ShieldPanelProps) {
-  const { accountId } = useApp();
-  const shield = useShield();
-  const { unlock, unlocking, error } = useUnlock();
-  const moving = !!shield.busy;
-  useEffect(() => onBusy?.(moving), [onBusy, moving]);
-  if (!accountId) return null;
-  const { key, busy, ledger, wallet, shielded, unreadable } = shield;
-  const start = (out: boolean) => setMove(move?.out === out ? null : { out, side: move?.side ?? "USDC" });
-  const small = "w-full px-2 py-1.5 text-xs";
-  const form = move && <MoveForm key={`${move.out}-${move.ask ?? ""}`} move={move} shield={shield} hidden={hidden} locked={locked} onClose={() => setMove(null)} />;
-  return (
-    <div className="space-y-3">
-      <div className={cx("grid gap-3", stacked ? "grid-cols-1" : "grid-cols-2")}>
-        <Pocket
-          on={move?.out === false}
-          action={
-            <Button variant="ghost" className={small} aria-pressed={move?.out === false} disabled={!!busy} onClick={() => start(false)}>
-              Shield {stacked ? "↓" : "→"}
-            </Button>
-          }
-        >
-          <Amounts of={(a) => (hidden ? MASK : wallet ? fmtUnits(wallet[a]) : "…")} />
-        </Pocket>
-        {stacked && form}
-        <Pocket
-          shielded
-          on={move?.out === true}
-          action={
-            key ? (
-              <Button variant="ghost" className={small} aria-pressed={move?.out === true} disabled={!!busy || !ledger?.funded} onClick={() => start(true)}>
-                {stacked ? "↑" : "←"} Unshield
-              </Button>
-            ) : (
-              <Button variant="ghost" className={small} loading={unlocking} onClick={() => void unlock()}>
-                Unlock to view
-              </Button>
-            )
-          }
-        >
-          {key ? (
-            <Amounts
-              of={(a) => {
-                const n = shielded(a);
-                return hidden ? MASK : n === null ? "—" : fmtUnits(human(n, a));
-              }}
-            />
-          ) : (
-            <p className="text-sm text-dim">Locked</p>
-          )}
-        </Pocket>
-      </div>
-      {/* Not while a request is pending: unwrapping closes the account an unshield is about to pay into. */}
-      {shield.wrapped > 0 && !shield.pending && (
-        <div className="space-y-2 rounded-xl border border-warn/40 bg-warn/5 p-3" data-testid="wrapped-sol">
-          <p className="text-xs text-dim">
-            Your wallet also holds {hidden ? MASK : fmtUnits(shield.wrapped)} <span className="text-text">wrapped SOL</span>. Unwrap it to use it as SOL.
-          </p>
-          <Button variant="ghost" className={small} loading={busy === "unwrap"} disabled={!!busy || locked} onClick={() => void shield.unwrap()}>
-            Unwrap to SOL
-          </Button>
-          {!move && <ErrorNote error={shield.error} />}
-        </div>
-      )}
-      {unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
-      <ErrorNote error={error} />
-      {!stacked && form}
-    </div>
-  );
-}
-
-function MoveForm({ move, shield: sh, hidden, locked, onClose }: { move: Move; shield: ReturnType<typeof useShield>; hidden: boolean; locked: boolean; onClose: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  // Opened from the swap button, which on a phone sits a screen above this form.
+/** One balance in the selected token, with the amount to move out of it. */
+function Pocket({ out = false, shield: sh, side, setSide, hidden, locked, unlock, unlocking, need, askedAt, onDone }: PocketProps) {
+  const input = useRef<HTMLInputElement>(null);
+  // Asked for by the swap button, which on a phone sits a screen above this field.
   useEffect(() => {
-    if (!move.ask) return;
-    box.current?.scrollIntoView({ block: "nearest" });
-    box.current?.querySelector("input")?.focus({ preventScroll: true });
-  }, [move.ask]);
-  const { unlock, unlocking, error: unlockError } = useUnlock();
-  const { busy, error, key, ledger, wallet, ready, pending, settled } = sh;
-  const { out } = move;
-  const [side, setSide] = useState<Side>(move.side);
-  const [text, setText] = useState("");
+    if (!askedAt) return;
+    input.current?.scrollIntoView({ block: "center" });
+    input.current?.focus({ preventScroll: true });
+  }, [askedAt]);
+  // The typed amount belongs to one token: another token starts empty.
+  const [typed, setTyped] = useState<{ side: Side; text: string }>({ side, text: "" });
+  const text = typed.side === side ? typed.text : "";
+  const setText = (t: string) => setTyped({ side, text: t });
+  const { busy, key, ledger, wallet, ready, pending, settled } = sh;
   const amount = parseAmount(text, side);
   const max = out ? sh.shielded(side) : sh.spendable(side);
   const verb = out ? "Unshield" : "Shield";
+  const working = busy === (out ? "unshield" : "shield");
   const opens = !out && !!key && !ledger;
   const [rent, setRent] = useState<number | null>(null);
   useEffect(() => {
     if (opens) ledgerRentSol().then(setRent, () => {}); // the note reads fine without the number
   }, [opens]);
-  const need = !out && side === move.side ? move.need : undefined;
 
-  let label = amount ? `${verb} ${amountText(amount, side)} ${side}` : "Enter an amount";
-  let disabled = !amount;
-  if (!ready) {
-    disabled = true;
-    label = "Pool not available";
-  } else if (pending || locked) {
-    disabled = true;
-    if (!busy) label = "Finishing last request…";
-  } else if (out && !settled) {
-    disabled = true;
-    label = "Epoch settling…";
-  } else if (max === null) {
-    disabled = true;
-    label = out ? "Can't read this balance" : "Reading your wallet…";
-  } else if (amount && amount > max) {
-    disabled = true;
-    label = out ? `Not enough shielded ${side}` : `Not enough ${side}`;
-  }
+  let label = verb;
+  let disabled = true;
+  if (working) label = out ? "Unshielding…" : "Shielding…";
+  else if (!ready) label = "Pool not available";
+  else if (busy || pending || locked) label = "Finishing last request…";
+  else if (out && !settled) label = "Epoch settling…";
+  else if (max === null) label = out ? "Can't read this balance" : "Reading your wallet…";
+  else if (amount && amount > max) label = out ? `Not enough shielded ${side}` : `Not enough ${side}`;
+  else disabled = max === 0n;
 
   const submit = async () => {
-    if (amount && (await (out ? sh.unshield : sh.shield)(side, amount))) onClose();
+    if (!amount) return input.current?.focus();
+    if (await (out ? sh.unshield : sh.shield)(side, amount)) {
+      setText("");
+      onDone?.();
+    }
   };
 
+  const shielded = sh.shielded(side);
+  const held = out ? (shielded === null ? null : human(shielded, side)) : (wallet?.[side] ?? null);
   // Where both balances land, so the direction is never in doubt.
-  const now = sh.shielded(side);
   const after =
-    amount && max !== null && amount <= max && wallet && now !== null
-      ? { wallet: wallet[side] + (out ? 1 : -1) * human(amount, side), shielded: human(out ? now - amount : now + amount, side) }
+    amount && max !== null && amount <= max && wallet && shielded !== null
+      ? { wallet: wallet[side] + (out ? 1 : -1) * human(amount, side), shielded: human(out ? shielded - amount : shielded + amount, side) }
       : null;
+  const small = "w-full px-2 py-2 text-xs";
 
   return (
-    <div ref={box} className="space-y-3 rounded-xl border border-accent/40 bg-panel-2/40 p-4" data-testid="shield-form">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-semibold">{out ? "Move to your wallet" : "Move to your shielded balance"}</p>
-        <button type="button" className="text-xs text-dim hover:text-accent disabled:opacity-40" disabled={!!busy} onClick={onClose}>
-          Cancel
-        </button>
+    <div data-testid={out ? "pocket-shielded" : "pocket-wallet"} className={cx("flex min-w-0 flex-col gap-3 rounded-xl border p-3", out ? "border-cyan/50 bg-cyan/5" : "border-line-bright/70 bg-panel-2/40")}>
+      <div>
+        <p className={cx("flex items-center gap-1.5 text-sm font-semibold", out ? "text-cyan" : "text-text")}>
+          {out ? <ShieldIcon /> : <WalletIcon />}
+          {out ? "Shielded" : "Wallet"}
+        </p>
+        <p className="text-xs text-faint">{out ? "Private. Swaps use this." : "Public. Anyone can see it."}</p>
       </div>
 
+      {out && !key ? (
+        <p className="flex-1 font-mono text-sm text-dim">Locked</p>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate font-mono text-xl tabular-nums" data-testid="pocket-balance">
+            {hidden ? MASK : held === null ? (out ? "—" : "…") : fmtUnits(held)}
+          </span>
+          <select
+            aria-label={out ? "Shielded token" : "Wallet token"}
+            className="shrink-0 rounded-md border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm disabled:opacity-40"
+            value={side}
+            disabled={!!busy}
+            onChange={(e) => setSide(e.target.value as Side)}
+          >
+            {SIDES.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {!key ? (
-        <>
-          <p className="text-xs text-dim">First, unlock: your wallet signs one free message, which opens your shielded balance in this tab only.</p>
-          <Button className="w-full rounded-xl py-3" loading={unlocking} onClick={() => void unlock()}>
-            {unlocking ? "Check your wallet…" : "Unlock"}
-          </Button>
-          <ErrorNote error={unlockError} />
-        </>
+        <Button variant="ghost" className={small} loading={unlocking} onClick={unlock}>
+          {unlocking ? "Check your wallet…" : out ? "Unlock to view" : "Unlock to shield"}
+        </Button>
       ) : (
         <>
-          <div role="group" aria-label="Token" className="grid grid-cols-2 gap-1 rounded-lg border border-line p-1">
-            {SIDES.map((a) => (
-              <button
-                key={a}
-                type="button"
-                aria-pressed={side === a}
-                disabled={!!busy}
-                className={cx("rounded-md py-1.5 font-mono text-sm transition", side === a ? "bg-accent/15 font-semibold text-accent" : "text-dim hover:text-text")}
-                onClick={() => {
-                  setSide(a);
-                  setText("");
-                }}
-              >
-                {a}
-              </button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-md border border-line bg-panel-2/70 px-2.5 py-2 focus-within:border-accent/60">
             <input
+              ref={input}
               aria-label={`Amount of ${side} to ${verb.toLowerCase()}`}
               inputMode="decimal"
               placeholder="0.0"
-              className="w-0 min-w-36 flex-1 bg-transparent font-mono text-2xl outline-none placeholder:text-faint"
+              className="w-0 min-w-0 flex-1 bg-transparent font-mono text-sm outline-none placeholder:text-faint"
               value={text}
+              disabled={!!busy}
               onChange={(e) => setText(e.target.value.replace(",", "."))}
             />
             {max !== null && max > 0n && (
-              <div className="flex gap-2">
-                {([["25%", 4n], ["50%", 2n], ["Max", 1n]] as const).map(([l, d]) => (
-                <button key={l} type="button" className="rounded-full border border-line-bright px-2 py-1 font-mono text-xs text-dim hover:border-accent/60 hover:text-accent" onClick={() => setText(amountText(max / d, side))}>
-                  {l}
-                </button>
-              ))}
-              </div>
+              <button type="button" disabled={!!busy} className="font-mono text-xs text-accent hover:underline disabled:opacity-40" onClick={() => setText(amountText(max, side))}>
+                Max
+              </button>
             )}
           </div>
           {need !== undefined && (
@@ -335,23 +240,77 @@ function MoveForm({ move, shield: sh, hidden, locked, onClose }: { move: Move; s
               Your swap needs at least {amountText(need, side)} {side} more. Shield extra: this amount is public, so an exact match would hint at your order size.
             </p>
           )}
-          <Button className="w-full rounded-xl py-3" loading={!!busy} disabled={disabled} onClick={() => void submit()}>
+          <Button variant="ghost" className={small} loading={working} disabled={disabled} onClick={() => void submit()}>
             {label}
           </Button>
-          {after && !hidden && (
-            <p className="text-center font-mono text-xs text-dim" data-testid="shield-after">
-              After: wallet {fmtUnits(after.wallet)} · <span className="text-cyan">shielded {fmtUnits(after.shielded)}</span> {side}
-            </p>
+          {amount && (
+            <div className="space-y-1 text-xs text-faint">
+              {after && !hidden && (
+                <p className="font-mono text-dim" data-testid="shield-after">
+                  After: wallet {fmtUnits(after.wallet)} · <span className="text-cyan">shielded {fmtUnits(after.shielded)}</span> {side}
+                </p>
+              )}
+              <p>
+                The amount you {verb.toLowerCase()} is public.
+                {opens && ` Your first shield also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open the balance.`}
+                {out && !settled && " Your last swap has to settle first, about a minute."}
+                {out && side === "SOL" && " SOL needs a second signature, to unwrap it."}
+              </p>
+            </div>
           )}
-          <p className="text-xs text-faint">
-            The amount you {verb.toLowerCase()} is public.
-            {opens && ` Your first shield also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open the balance.`}
-            {out && !settled && " Your last swap has to settle first, about a minute."}
-            {out && side === "SOL" && " SOL needs a second signature, to unwrap it."}
-          </p>
-          <ErrorNote error={error} />
         </>
       )}
+    </div>
+  );
+}
+
+interface ShieldPanelProps {
+  /** Funds the swap card is waiting for. */
+  ask?: ShieldAsk | null;
+  /** The ask was met, or another token was picked. */
+  onAskDone?: () => void;
+  hidden?: boolean;
+  /** Something else is using the balance (a swap in flight), so moves wait. */
+  locked?: boolean;
+  onBusy?: (busy: boolean) => void;
+}
+
+/** The two balances, each showing one token at a time (the same one), each moving funds to the other. */
+export function ShieldPanel({ ask, onAskDone, hidden = false, locked = false, onBusy }: ShieldPanelProps) {
+  const { accountId } = useApp();
+  const shield = useShield();
+  const { unlock, unlocking, error } = useUnlock();
+  const [picked, setPicked] = useState<Side>("USDC");
+  const side = ask?.side ?? picked;
+  const moving = !!shield.busy;
+  useEffect(() => onBusy?.(moving), [onBusy, moving]);
+  if (!accountId) return null;
+  const { busy, unreadable } = shield;
+  const pick = (a: Side) => {
+    setPicked(a);
+    onAskDone?.();
+  };
+  const pocket = { shield, side, setSide: pick, hidden, locked, unlock: () => void unlock(), unlocking };
+  return (
+    <div className="space-y-3">
+      {/* Side by side where both fit, stacked in a narrow card. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
+        <Pocket {...pocket} need={ask?.need} askedAt={ask?.at} onDone={() => pick(side)} />
+        <Pocket {...pocket} out />
+      </div>
+      <ErrorNote error={shield.error ?? error} />
+      {/* Not while a request is pending: unwrapping closes the account an unshield is about to pay into. */}
+      {shield.wrapped > 0 && !shield.pending && (
+        <div className="space-y-2 rounded-xl border border-warn/40 bg-warn/5 p-3" data-testid="wrapped-sol">
+          <p className="text-xs text-dim">
+            Your wallet also holds {hidden ? MASK : fmtUnits(shield.wrapped)} <span className="text-text">wrapped SOL</span>. Unwrap it to use it as SOL.
+          </p>
+          <Button variant="ghost" className="w-full px-2 py-1.5 text-xs" loading={busy === "unwrap"} disabled={!!busy || locked} onClick={() => void shield.unwrap()}>
+            Unwrap to SOL
+          </Button>
+        </div>
+      )}
+      {unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
     </div>
   );
 }

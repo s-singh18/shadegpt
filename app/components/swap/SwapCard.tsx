@@ -25,7 +25,7 @@ function TokenChip({ side }: { side: Side }) {
 }
 
 interface SwapCardProps {
-  /** Opens the shield form in the balances card, with what this swap is short by. */
+  /** Points the balances card at this token, with what this swap is short by. */
   onShield: (side: Side, need?: bigint) => void;
   /** Funds are moving in or out of the shielded balance, so a swap waits. */
   locked: boolean;
