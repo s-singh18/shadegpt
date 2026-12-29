@@ -69,9 +69,12 @@ export function reloadPoll(key: string): Promise<void> {
   const p = pollers.get(key);
   if (!p) return Promise.resolve();
   const next = (p.inflight ?? Promise.resolve()).then(() => fetchOnce(p));
-  p.inflight = next.finally(() => {
-    if (p.inflight === next) p.inflight = null;
+  // Compare against the promise actually stored: `finally` returns a new one, so comparing with
+  // `next` never matched, `inflight` stayed set, and every later timer tick skipped its fetch.
+  const tracked: Promise<void> = next.finally(() => {
+    if (p.inflight === tracked) p.inflight = null;
   });
+  p.inflight = tracked;
   return next;
 }
 

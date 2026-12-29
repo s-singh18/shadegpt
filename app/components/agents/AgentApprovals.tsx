@@ -91,8 +91,9 @@ function ApprovalCard({ a, now, onDone }: { a: OpenedApproval; now: number; onDo
       </div>
       <p className="text-sm text-dim">“{r.proposal.reasoning}”</p>
       <div className="grid gap-1 text-xs text-faint sm:grid-cols-2">
-        <span>
-          Sell {fmtUnits(r.proposal.amountIn)} {r.proposal.fromAsset}
+        {/* You approve the dollar amount. The enclave converts it at the price when it executes, so the token amount can differ a little. */}
+        <span title={`You approve ${usd(r.proposal.amountUsd)}. The ${r.proposal.fromAsset} amount is worked out again at the price when the trade executes.`}>
+          Sell ≈{fmtUnits(r.proposal.amountIn)} {r.proposal.fromAsset} (estimate, set at execution)
         </span>
         <span>
           Quote: {usd(r.quote.amountInUsd)} → {usd(r.quote.amountOutUsd)} ({r.quote.priceImpactBps.toFixed(0)} bps)

@@ -114,6 +114,22 @@ describe("shared poller", () => {
     off();
   });
 
+  it("keeps polling on its timer after a reloadPoll (an action's reload must not stop the poll)", async () => {
+    const l = loader<string>();
+    let status = "approved";
+    l.answer(() => status);
+    const off = subscribePoll("approvals:x", l.fn, 5_000, () => {});
+    await flush();
+    await reloadPoll("approvals:x"); // what useAction's `reload` does after Approve
+    await flush();
+    const calls = l.fn.mock.calls.length;
+    status = "executed"; // the agent ran
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(l.fn.mock.calls.length).toBe(calls + 1);
+    expect(pollState("approvals:x").data).toBe("executed");
+    off();
+  });
+
   it("reloadUntil re-reads until the condition holds (a chain read lagging finality)", async () => {
     const l = loader<number>();
     let balance = 1;
