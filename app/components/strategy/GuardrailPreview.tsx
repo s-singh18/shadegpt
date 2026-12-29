@@ -1,9 +1,10 @@
 "use client";
 // Try a hypothetical trade against the levers. This runs validateDecision, the exact function
 // the enclave runs before signing, on your latest portfolio snapshot (or a $10k USDC example).
-import { ASSETS, type Amounts, type Asset, type Levers, validateDecision } from "@shade/shared";
+import { type Amounts, type Asset, type Levers, validateDecision } from "@shade/shared";
 import { useState } from "react";
 import { usd } from "../ui";
+import { APP_ASSETS } from "./LeverPanel";
 
 export function GuardrailPreview({ levers, balances, prices }: { levers: Levers; balances: Amounts | null; prices: Amounts | null }) {
   const [to, setTo] = useState<Asset>("SOL");
@@ -28,7 +29,7 @@ export function GuardrailPreview({ levers, balances, prices }: { levers: Levers;
         />
         <span className="text-dim">USDC →</span>
         <select aria-label="Preview target asset" className="rounded-sm border border-line-bright bg-panel-2 px-2 py-1" value={to} onChange={(e) => setTo(e.target.value as Asset)}>
-          {ASSETS.filter((a) => a !== "USDC").map((a) => (
+          {APP_ASSETS.filter((a) => a !== "USDC").map((a) => (
             <option key={a}>{a}</option>
           ))}
         </select>

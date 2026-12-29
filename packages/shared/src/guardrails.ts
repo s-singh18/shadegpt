@@ -219,7 +219,7 @@ export function validateDecision(decision: AgentDecision, ctx: GuardrailContext)
   // Autopilot must have a lifetime cap. The browser refuses to seal without one; this catches
   // strategies sealed before that rule existed.
   if (autopilotNeedsLimit(levers)) {
-    v.push({ rule: "autopilot_no_limit", message: "Autopilot requires Max trades. Edit the strategy and set it." });
+    v.push({ rule: "autopilot_no_limit", message: "Autopilot requires Max lifetime trades. Edit the strategy and set it." });
   }
   // Frequency: a strategy can never trade on every evaluation indefinitely.
   const perDay = effectiveMaxTradesPerDay(levers);

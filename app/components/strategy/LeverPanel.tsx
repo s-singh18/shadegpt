@@ -2,7 +2,6 @@
 // The hard levers. Every control is bounded by the risk preset's ceilings, and the same Levers
 // schema validates them here and again inside the enclave.
 import {
-  ASSETS,
   AUTOPILOT_DEFAULT_MAX_TRADES,
   AUTOPILOT_HARD_CAP_USD,
   type Asset,
@@ -15,6 +14,18 @@ import {
 } from "@shade/shared";
 import type { ReactNode } from "react";
 import { Pill, cx, usd } from "../ui";
+
+/**
+ * The assets the app offers: it trades on Solana through the SOL/USDC pool, and NEAR and ETH have
+ * no pool there. The shared Asset type keeps all four for the agent's NEAR market.
+ */
+export const APP_ASSETS = ["USDC", "SOL"] as const satisfies readonly Asset[];
+
+/** Drops assets the app doesn't offer, so none stays allowed while hidden from the panel. */
+export function withAppAssets(l: Levers): Levers {
+  const kept = l.allowedAssets.filter((a) => (APP_ASSETS as readonly Asset[]).includes(a));
+  return { ...l, allowedAssets: kept.length >= 2 ? kept : [...APP_ASSETS] };
+}
 
 export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
@@ -81,7 +92,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
           <Segmented
             label="Autonomy"
             value={levers.autonomy}
-            // Max trades is required on Autopilot and has no meaning on Copilot (you sign every
+            // Max lifetime trades is required on Autopilot and has no meaning on Copilot (you sign every
             // trade), so switching prefills it or clears it: a hidden limit never applies.
             onChange={(v) =>
               onChange({ ...levers, autonomy: v, maxLifetimeTrades: v === "autopilot" ? (levers.maxLifetimeTrades ?? AUTOPILOT_DEFAULT_MAX_TRADES) : undefined })
@@ -97,7 +108,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
 
       {levers.autonomy === "autopilot" && (
         <Row
-          label="Max trades"
+          label="Max lifetime trades"
           hint="Required on Autopilot. The most trades this agent may ever execute, enforced before signing. When it gets there, it pauses as complete; to trade again, raise the limit and resume."
         >
           <label className="inline-flex items-center gap-2">
@@ -180,7 +191,7 @@ export function LeverPanel({ levers, onChange }: { levers: Levers; onChange: (l:
 
       <Row label="Assets & allocation caps" hint={`Max share of the portfolio per asset after a trade. Ceiling ${c.maxAllocationPct}%.`}>
         <div className="space-y-2">
-          {ASSETS.map((a) => {
+          {APP_ASSETS.map((a) => {
             const allowed = levers.allowedAssets.includes(a);
             const toggle = () => set("allowedAssets", allowed ? levers.allowedAssets.filter((x) => x !== a) : [...levers.allowedAssets, a]);
             return (

@@ -956,7 +956,7 @@ describe("trade frequency", () => {
     await tick(deps({ decide: async (input) => ((called = true), fixed({}).decide(input)) }));
     expect(called).toBe(false);
     expect(receipts(app.last).map((r) => r.status)).toEqual(["paused_blocked"]);
-    expect(receipts(app.last)[0]!.note).toMatch(/requires Max trades/);
+    expect(receipts(app.last)[0]!.note).toMatch(/requires Max lifetime trades/);
     expect(stateOf(id).pausedReason).toBe("blocked");
   });
 

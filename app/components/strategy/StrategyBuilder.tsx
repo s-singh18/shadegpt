@@ -17,7 +17,7 @@ import { useApp } from "../Providers";
 import { PreviewLevers } from "../agents/levers/PreviewLevers";
 import { Button, Card, ErrorNote, Mono, Pill } from "../ui";
 import { GuardrailPreview } from "./GuardrailPreview";
-import { LeverPanel } from "./LeverPanel";
+import { LeverPanel, withAppAssets } from "./LeverPanel";
 import { ModelPicker } from "./ModelPicker";
 import { devModelsEnabled, pickViolations } from "@/lib/models";
 
@@ -99,7 +99,7 @@ export function FinancialStrategyForm({
   const [name, setName] = useState(existing?.payload?.name ?? template?.name ?? "My agent");
   const [thesis, setThesis] = useState(existing?.payload?.thesis ?? template?.examplePrompt ?? "");
   // Frequency limits written out explicitly, so the panel shows them and the agent's prompt carries them.
-  const [levers, setLevers] = useState<Levers>(() => withFrequencyLimits(existing?.payload?.levers ?? defaultLevers("conservative")));
+  const [levers, setLevers] = useState<Levers>(() => withAppAssets(withFrequencyLimits(existing?.payload?.levers ?? defaultLevers("conservative"))));
   const [model, setModel] = useState<string | undefined>(existing?.payload?.model);
   const { run, busy } = useAction();
   const [error, setError] = useState<string | null>(null);

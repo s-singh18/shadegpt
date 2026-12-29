@@ -49,10 +49,10 @@ function FinancialStats({ id }: { id: string }) {
 
 const PAUSE_REASON: Record<string, string> = {
   idle: "Stood down: it held too many times in a row. Resume when you want it to look again.",
-  complete: "Complete: it reached its Max trades limit. Raise the limit before resuming, or it pauses again.",
+  complete: "Complete: it reached its Max lifetime trades limit. Raise the limit before resuming, or it pauses again.",
   drawdown: "Paused by the daily drawdown limit.",
   blocked:
-    "Stood down: the guardrails kept refusing its proposals (or it is on Autopilot without Max trades). Check the activity log, adjust the levers or the brief, then resume.",
+    "Stood down: the guardrails kept refusing its proposals (or it is on Autopilot without Max lifetime trades). Check the activity log, adjust the levers or the brief, then resume.",
   failing: "Stood down: execution failed several times in a row. Check your trading account's balances, then resume.",
 };
 

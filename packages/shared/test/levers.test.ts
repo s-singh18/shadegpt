@@ -87,7 +87,7 @@ describe("levers", () => {
 
   it("requires Max trades to seal an Autopilot strategy, but still parses one sealed without it", () => {
     const auto = { ...defaultLevers("balanced"), autonomy: "autopilot" as const };
-    expect(sealViolations(auto)).toEqual(["Autopilot requires Max trades"]);
+    expect(sealViolations(auto)).toEqual(["Autopilot requires Max lifetime trades"]);
     expect(sealViolations({ ...auto, maxLifetimeTrades: 5 })).toEqual([]);
     expect(sealViolations(defaultLevers("balanced"))).toEqual([]); // Copilot: you sign every trade
     expect(Levers.safeParse(auto).success).toBe(true); // the enclave must still open it (and stands it down)

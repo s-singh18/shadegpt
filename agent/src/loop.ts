@@ -646,7 +646,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
     if (pauseIfComplete(o, value)) return;
     // Autopilot without a lifetime cap (sealed before the browser required one): never evaluate it.
     if (autopilotNeedsLimit(levers)) {
-      standDown(o, "blocked", "paused_blocked", value, "Autopilot requires Max trades. Edit the strategy, set Max trades, then resume.");
+      standDown(o, "blocked", "paused_blocked", value, "Autopilot requires Max lifetime trades. Edit the strategy, set Max lifetime trades, then resume.");
       return;
     }
 
@@ -857,7 +857,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
       "complete",
       "paused_complete",
       value,
-      `Executed ${o.state.lifetimeTrades} of ${max} allowed trades, so the strategy is complete and paused. Stop-loss and take-profit do not run while paused. To trade again, raise Max trades, then resume.`,
+      `Executed ${o.state.lifetimeTrades} of ${max} allowed trades, so the strategy is complete and paused. Stop-loss and take-profit do not run while paused. To trade again, raise Max lifetime trades, then resume.`,
     );
     return true;
   }

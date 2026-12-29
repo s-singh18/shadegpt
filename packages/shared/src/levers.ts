@@ -125,7 +125,7 @@ export function presetViolations(l: z.infer<typeof LeversShape>): string[] {
  */
 export function sealViolations(l: Pick<Levers, "autonomy" | "maxLifetimeTrades">): string[] {
   const out: string[] = [];
-  if (l.autonomy === "autopilot" && l.maxLifetimeTrades === undefined) out.push("Autopilot requires Max trades");
+  if (l.autonomy === "autopilot" && l.maxLifetimeTrades === undefined) out.push("Autopilot requires Max lifetime trades");
   return out;
 }
 
