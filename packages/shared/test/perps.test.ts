@@ -64,7 +64,7 @@ const open = (over: Partial<OpenInput> = {}, side = pool()) => {
 };
 
 describe("perp params", () => {
-  const market = (over: object) => ({ ...P, markets: [{ ...P.markets[0]!, ...over }] });
+  const market = (over: object) => ({ ...P, markets: P.markets.map((m, i) => (i === 1 ? { ...m, ...over } : m)) });
   it("accepts the devnet defaults", () => {
     expect(checkPerpParams(P)).toBeNull();
   });
@@ -72,7 +72,8 @@ describe("perp params", () => {
     expect(checkPerpParams(market({ maxLeverageX100: 1_000n, maintMarginBps: 1_000n }))).toMatch(/maintenance/);
     expect(checkPerpParams(market({ maxLeverageX100: 1_100n }))).toMatch(/at most 10x/);
     expect(checkPerpParams(market({ maxLeverageX100: 99n }))).toMatch(/at least 1x/);
-    expect(checkPerpParams({ ...P, markets: P.markets.map((m) => ({ ...m, baseBacked: true })) })).toMatch(/only one market/);
+    expect(checkPerpParams(market({ baseBacked: true }))).toMatch(/only market 0/);
+    expect(checkPerpParams({ ...P, markets: P.markets.slice(0, 2) })).toMatch(/exactly 3/);
   });
   it("refuses a utilization and buffer that together pass the whole reserve", () => {
     expect(checkPerpParams({ ...P, maxUtilizationBps: 9_800n })).toMatch(/buffer/);

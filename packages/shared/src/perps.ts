@@ -30,6 +30,8 @@ export const LEVERAGE_SCALE = 100n;
 export const PROFIT_SCALE = 100n;
 export const BORROW_INDEX_SCALE = 1_000_000_000n;
 export const SIZE_SCALE = 1_000_000_000n;
+/** Markets in the encrypted book. Changing it means new circuits. */
+export const MARKETS = 3;
 export const SECONDS_PER_HOUR = 3_600n;
 export const U64_MAX = (1n << 64n) - 1n;
 
@@ -84,8 +86,9 @@ export function checkPerpParams(p: PerpParams): string | null {
   if (p.maxUtilizationBps <= 0n || p.addBufferBps < 0n || p.maxUtilizationBps + p.addBufferBps > BPS) return "max utilization plus the collateral buffer must be in (0, 100%]";
   if (p.maxProfitX100 <= 0n) return "max profit must be positive";
   if (p.borrowBaseBpsPerHour < 0n || p.borrowSlopeBpsPerHour < 0n || p.borrowBaseBpsPerHour + p.borrowSlopeBpsPerHour >= BPS) return "borrow rate must be under 100% an hour";
-  if (p.markets.length === 0) return "at least one market is needed";
-  if (p.markets.filter((m) => m.baseBacked).length > 1) return "only one market can be backed by the pool's base asset";
+  // The circuits are compiled for exactly this shape: market 0 is the pool's own base asset.
+  if (p.markets.length !== MARKETS) return `exactly ${MARKETS} markets are needed`;
+  if (p.markets.some((m, i) => m.baseBacked !== (i === 0))) return "market 0, and only market 0, must be backed by the pool's base asset";
   for (const m of p.markets) {
     if (m.maxLeverageX100 < LEVERAGE_SCALE) return `${m.symbol}: max leverage must be at least 1x`;
     if (m.maxLeverageX100 > 10n * LEVERAGE_SCALE) return `${m.symbol}: max leverage must be at most 10x`;
@@ -364,7 +367,8 @@ export function splitPayout(collateral: bigint, pnl: bigint, charges: bigint, ba
   const gain = pnl > 0n ? pnl : 0n;
   const owed = charges + (pnl < 0n ? -pnl : 0n);
   if (!baseBacked) return { quote: subFloor(collateral + gain, owed), base: 0n };
-  const gainLeft = subFloor(gain, subFloor(owed, collateral));
+  // The circuit bounds the gain to u64 ($18 trillion) to keep the division cheap.
+  const gainLeft = min(subFloor(gain, subFloor(owed, collateral)), U64_MAX);
   return { quote: subFloor(collateral, owed), base: (gainLeft * SIZE_SCALE) / ask };
 }
 

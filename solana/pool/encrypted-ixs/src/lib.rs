@@ -388,34 +388,42 @@ mod circuits {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // v3: perps (SOL-PERP margined in quote, isolated, one position per owner), against the reserve.
+    // v3: perps on SOL, BTC and ETH, margined in quote, isolated, against the pool's reserve.
     //
-    // The spec is packages/shared/src/perps.ts: every function here mirrors one there, with the same
+    // The spec is packages/shared/src/perps.ts: every rule here mirrors one there, with the same
     // rounding (what a trader pays rounds up, what a trader receives rounds down), and golden tests
-    // hold the two together. The v2 circuits above are untouched: a position lives in its own
-    // account (PerpLedger: Enc<Mxe, Position> plus its openings and commitment) and the aggregate in
-    // the pool's PerpMarket (Enc<Mxe, OpenInterest>). Perp cash moves through the same Flow as swaps
-    // (collateral and fees in, payouts and refunds out), so settle nets it with everything else.
+    // hold the two together. The v2 circuits above are untouched: a position lives in its own account
+    // and the aggregate of every market in one encrypted book, so an order never shows its market.
+    // Perp cash moves through the same Flow as swaps, so settle nets it with everything else.
+    //
+    // Market 0 is the pool's base asset: its longs lock their size in base and are paid their gain in
+    // base. Everything else locks quote. Sizes are 1e-9 coins in every market, so every divisor stays
+    // public. State only the MXE reads is packed, to keep the callback small.
     // ---------------------------------------------------------------------------------------------
 
     const BPS: u128 = 10_000;
     const LEVERAGE_SCALE: u128 = 100;
     const PROFIT_SCALE: u128 = 100;
     const BORROW_INDEX_SCALE: u128 = 1_000_000_000;
+    const SIZE_SCALE: u128 = 1_000_000_000;
+    const MARKETS: usize = 3;
 
+    #[derive(Copy, Clone)]
     pub struct Position {
+        pub market: u8,
         pub is_long: bool,
-        /// Base units. 0 means no position.
+        /// 1e-9 coins. 0 means no position.
         pub size: u64,
-        /// Fill price at open (quote base units per whole base token).
+        /// Fill price at open (quote base units per whole coin).
         pub entry: u64,
         pub collateral: u64,
-        /// The pool's public borrow index when the position opened.
+        /// The public borrow index of the asset backing it when it opened.
         pub borrow_idx: u64,
     }
 
     /// The owner's view of the position, with what opens its commitment in exit mode.
     pub struct PositionOpening {
+        pub market: u8,
         pub is_long: bool,
         pub size: u64,
         pub entry: u64,
@@ -426,84 +434,84 @@ mod circuits {
         pub ok: bool,
     }
 
-    /// The liquidation keeper's view (the attested enclave's key): the position and nothing else.
-    pub struct KeeperView {
-        pub is_long: bool,
-        pub size: u64,
-        pub entry: u64,
-        pub collateral: u64,
-        pub borrow_idx: u64,
-    }
-
     pub struct PerpOrder {
         /// 0 = open, 1 = close (the whole position), 2 = add collateral.
         pub kind: u8,
+        /// Open only: which market. Close and add act on the position's own.
+        pub market: u8,
         pub is_long: bool,
-        /// Open: base units.
+        /// Open: 1e-9 coins.
         pub size: u64,
         /// Open: collateral. Add: the amount added.
         pub collateral: u64,
     }
 
-    /// Persistent aggregate; settle_epoch_v3 reveals a snapshot. Locked USDC is derived from the
-    /// entry values (perps.ts `lockedTotal`) rather than stored.
+    /// One market's aggregate. settle_epoch_v3 reveals a snapshot of all of them. What is locked is
+    /// derived from these (perps.ts `bookTotals`) rather than stored.
+    #[derive(Copy, Clone)]
     pub struct OpenInterest {
         pub long_size: u64,
-        pub long_entry_value: u64,
-        pub long_collateral: u64,
+        pub long_value: u64,
+        pub long_coll: u64,
         pub short_size: u64,
-        pub short_entry_value: u64,
-        pub short_collateral: u64,
+        pub short_value: u64,
+        pub short_coll: u64,
     }
 
-    /// Public pool parameters a perp op needs (perps.ts `PerpParams`), passed as plaintext.
+    /// Public inputs of a perp op, per market.
+    pub struct MarketPublic {
+        pub ask: [u64; MARKETS],
+        pub bid: [u64; MARKETS],
+        pub max_leverage_x100: [u64; MARKETS],
+        pub max_side_value: [u64; MARKETS],
+    }
+
+    /// Public inputs of a perp op, for the pool (perps.ts `PerpParams`, `EpochLimits`).
     pub struct PerpPublic {
-        pub ask: u64,
-        pub bid: u64,
-        pub base_scale: u64,
-        pub borrow_index: u64,
+        pub index_quote: u64,
+        pub index_base: u64,
         pub reserve_quote: u64,
-        pub max_leverage_x100: u64,
+        pub reserve_base: u64,
+        pub open_cap_quote: u64,
+        pub hold_quote: u64,
+        pub hold_base: u64,
         pub fee_bps: u64,
-        pub max_utilization_bps: u64,
         pub max_profit_x100: u64,
     }
 
     fn no_position() -> Position {
-        Position { is_long: false, size: 0, entry: 0, collateral: 0, borrow_idx: 0 }
+        Position { market: 0, is_long: false, size: 0, entry: 0, collateral: 0, borrow_idx: 0 }
     }
 
     fn zero_oi() -> OpenInterest {
-        OpenInterest { long_size: 0, long_entry_value: 0, long_collateral: 0, short_size: 0, short_entry_value: 0, short_collateral: 0 }
+        OpenInterest { long_size: 0, long_value: 0, long_coll: 0, short_size: 0, short_value: 0, short_coll: 0 }
     }
 
-    /// SHA3-256(is_long ‖ size ‖ entry ‖ collateral ‖ borrow_idx ‖ salt), 49 bytes: the exit-mode anchor.
+    /// SHA3-256(market ‖ is_long ‖ size ‖ entry ‖ collateral ‖ borrow_idx ‖ salt), 50 bytes: the
+    /// exit-mode anchor.
     fn commit_position(p: &Position, salt: u128) -> [u8; 32] {
-        let mut msg = [0u8; 49];
-        msg[0] = if p.is_long { 1 } else { 0 };
+        let mut msg = [0u8; 50];
+        msg[0] = p.market;
+        msg[1] = if p.is_long { 1 } else { 0 };
         let a = p.size.to_le_bytes();
         let b = p.entry.to_le_bytes();
         let c = p.collateral.to_le_bytes();
         let d = p.borrow_idx.to_le_bytes();
         let t = salt.to_le_bytes();
         for i in 0..8 {
-            msg[1 + i] = a[i];
-            msg[9 + i] = b[i];
-            msg[17 + i] = c[i];
-            msg[25 + i] = d[i];
+            msg[2 + i] = a[i];
+            msg[10 + i] = b[i];
+            msg[18 + i] = c[i];
+            msg[26 + i] = d[i];
         }
         for i in 0..16 {
-            msg[33 + i] = t[i];
+            msg[34 + i] = t[i];
         }
         SHA3_256::new().digest(&msg)
     }
 
     fn position_opening(p: &Position, salt: u128, ok: bool) -> PositionOpening {
-        PositionOpening { is_long: p.is_long, size: p.size, entry: p.entry, collateral: p.collateral, borrow_idx: p.borrow_idx, salt, ok }
-    }
-
-    fn keeper_view(p: &Position) -> KeeperView {
-        KeeperView { is_long: p.is_long, size: p.size, entry: p.entry, collateral: p.collateral, borrow_idx: p.borrow_idx }
+        PositionOpening { market: p.market, is_long: p.is_long, size: p.size, entry: p.entry, collateral: p.collateral, borrow_idx: p.borrow_idx, salt, ok }
     }
 
     fn ceil_div(a: u128, b: u128) -> u128 {
@@ -514,189 +522,249 @@ mod circuits {
         if a > b { a - b } else { 0 }
     }
 
-    /// perps.ts `pnlAt`, split into a capped gain and a loss (Arcis has no signed integers here).
-    fn gain_loss(p: &Position, price: u128, base_scale: u128, max_profit_x100: u128) -> (u128, u128) {
+    /// `values[market]`, without showing which. An unknown market reads 0.
+    fn pick(values: &[u64; MARKETS], market: u8) -> u128 {
+        let mut out = 0u64;
+        for i in 0..MARKETS {
+            if market == (i as u8) {
+                out = values[i];
+            }
+        }
+        out as u128
+    }
+
+    /// One side of one market: (size, entry value, collateral).
+    fn pick_side(book: &[OpenInterest; MARKETS], market: u8, is_long: bool) -> (u128, u128, u128) {
+        let mut size = 0u64;
+        let mut value = 0u64;
+        let mut coll = 0u64;
+        for i in 0..MARKETS {
+            if market == (i as u8) {
+                size = if is_long { book[i].long_size } else { book[i].short_size };
+                value = if is_long { book[i].long_value } else { book[i].short_value };
+                coll = if is_long { book[i].long_coll } else { book[i].short_coll };
+            }
+        }
+        (size as u128, value as u128, coll as u128)
+    }
+
+    /// The book with one side of one market replaced, when `write`. Values must already fit u64.
+    fn put_side(book: &[OpenInterest; MARKETS], write: bool, market: u8, is_long: bool, size: u128, value: u128, coll: u128) -> [OpenInterest; MARKETS] {
+        let mut out = *book;
+        for i in 0..MARKETS {
+            let hit = write && market == (i as u8);
+            if hit && is_long {
+                out[i].long_size = size as u64;
+                out[i].long_value = value as u64;
+                out[i].long_coll = coll as u64;
+            }
+            if hit && !is_long {
+                out[i].short_size = size as u64;
+                out[i].short_value = value as u64;
+                out[i].short_coll = coll as u64;
+            }
+        }
+        out
+    }
+
+    /// perps.ts `bookTotals`, before the profit scale: (collateral, quote-backed entry value, locked base).
+    fn book_totals(book: &[OpenInterest; MARKETS]) -> (u128, u128, u128) {
+        let mut coll = 0u128;
+        let mut quote_backed = 0u128;
+        for i in 0..MARKETS {
+            coll = coll + (book[i].long_coll as u128) + (book[i].short_coll as u128);
+            quote_backed = quote_backed + (book[i].short_value as u128);
+            if i > 0 {
+                quote_backed = quote_backed + (book[i].long_value as u128);
+            }
+        }
+        (coll, quote_backed, book[0].long_size as u128)
+    }
+
+    /// perps.ts `pnlAt`, split into a gain (capped unless base-backed) and a loss.
+    fn gain_loss(p: &Position, price: u128, base_backed: bool, max_profit_x100: u128) -> (u128, u128) {
         let size = p.size as u128;
-        let entry_val = size * (p.entry as u128) / base_scale;
-        let exit_down = size * price / base_scale;
-        let exit_up = ceil_div(size * price, base_scale);
+        let entry_val = size * (p.entry as u128) / SIZE_SCALE;
+        let exit_down = size * price / SIZE_SCALE;
+        let exit_up = ceil_div(size * price, SIZE_SCALE);
         let gain = if p.is_long { sub_floor(exit_down, entry_val) } else { sub_floor(entry_val, exit_up) };
         let loss = if p.is_long { sub_floor(entry_val, exit_down) } else { sub_floor(exit_up, entry_val) };
         let cap = entry_val * max_profit_x100 / PROFIT_SCALE;
-        let capped = if gain > cap { cap } else { gain };
+        let capped = if !base_backed && gain > cap { cap } else { gain };
         (capped, loss)
     }
 
     /// perps.ts `borrowFee`.
-    fn borrow_owed(p: &Position, borrow_index: u128, base_scale: u128) -> u128 {
-        let entry_val = (p.size as u128) * (p.entry as u128) / base_scale;
-        let delta = sub_floor(borrow_index, p.borrow_idx as u128);
-        ceil_div(entry_val * delta, BORROW_INDEX_SCALE)
+    fn borrow_owed(p: &Position, base_backed: bool, index_quote: u64, index_base: u64) -> u128 {
+        let entry_val = (p.size as u128) * (p.entry as u128) / SIZE_SCALE;
+        let index = if base_backed { index_base } else { index_quote };
+        ceil_div(entry_val * sub_floor(index as u128, p.borrow_idx as u128), BORROW_INDEX_SCALE)
     }
 
-    /// perps.ts `removeFromOi`.
-    fn remove_from_oi(oi: &OpenInterest, p: &Position, base_scale: u128) -> OpenInterest {
-        let entry_val = (p.size as u128) * (p.entry as u128) / base_scale;
-        let mut n = OpenInterest {
-            long_size: oi.long_size,
-            long_entry_value: oi.long_entry_value,
-            long_collateral: oi.long_collateral,
-            short_size: oi.short_size,
-            short_entry_value: oi.short_entry_value,
-            short_collateral: oi.short_collateral,
-        };
-        if p.is_long {
-            n.long_size = sub_floor(oi.long_size as u128, p.size as u128) as u64;
-            n.long_entry_value = sub_floor(oi.long_entry_value as u128, entry_val) as u64;
-            n.long_collateral = sub_floor(oi.long_collateral as u128, p.collateral as u128) as u64;
-        } else {
-            n.short_size = sub_floor(oi.short_size as u128, p.size as u128) as u64;
-            n.short_entry_value = sub_floor(oi.short_entry_value as u128, entry_val) as u64;
-            n.short_collateral = sub_floor(oi.short_collateral as u128, p.collateral as u128) as u64;
-        }
-        n
+    /// perps.ts `splitPayout`: (quote, base). `base_ask` is market 0's public price.
+    fn split_payout(coll: u128, gain: u128, owed: u128, base_backed: bool, base_ask: u128) -> (u128, u128) {
+        let gain_left = sub_floor(gain, sub_floor(owed, coll));
+        // Bounded to u64 so the division stays cheap: by a runtime price, a dividend the compiler can't
+        // bound costs 7x the circuit depth, and depth is what a liquidation waits for.
+        let max = u64::MAX as u128;
+        let bounded = (if gain_left > max { max } else { gain_left }) as u64;
+        let in_base = (bounded as u128) * SIZE_SCALE / base_ask;
+        let quote = if base_backed { sub_floor(coll, owed) } else { sub_floor(coll + gain, owed) };
+        let base = if base_backed { in_base } else { 0 };
+        (quote, base)
     }
 
     /// Open, close or add collateral (perps.ts `openPosition`, `closePosition`, `addCollateral`).
     /// Nothing per order is revealed except the two new commitments. Refused, with nothing changed
     /// and only the openings saying so, when any check fails: never reduced.
     ///
-    /// `fresh_pos`: the PerpLedger's first use (ignore its stored bytes). `fresh_oi`: the market's
-    /// first perp op. `is_delegate`: refused in v1 (humans first).
+    /// `fresh_pos`: the position account's first use (ignore its stored bytes). `fresh_book`: the
+    /// pool's first perp op. `is_delegate`: refused in v1 (humans first).
     #[instruction]
     pub fn perp_v3(
         stored: Enc<Mxe, Balances>,
-        stored_pos: Enc<Mxe, Position>,
+        stored_pos: Enc<Mxe, Pack<Position>>,
         order: Enc<Shared, PerpOrder>,
         owner_key: ArcisX25519Pubkey,
         agent_key: ArcisX25519Pubkey,
         keeper_key: ArcisX25519Pubkey,
         flow_in: Enc<Mxe, Flow>,
-        oi_in: Enc<Mxe, OpenInterest>,
+        book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         fresh_pos: bool,
-        fresh_oi: bool,
+        fresh_book: bool,
         is_delegate: bool,
+        mp: MarketPublic,
         pp: PerpPublic,
     ) -> (
         Enc<Mxe, Balances>,
         Enc<Shared, Opening>,
         Enc<Shared, Opening>,
-        Enc<Mxe, Position>,
+        Enc<Mxe, Pack<Position>>,
         Enc<Shared, PositionOpening>,
-        Enc<Shared, KeeperView>,
+        Enc<Shared, Pack<Position>>,
         Enc<Mxe, Flow>,
-        Enc<Mxe, OpenInterest>,
+        Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         [u8; 32],
         [u8; 32],
     ) {
         let mut b = stored.to_arcis();
         let o = order.to_arcis();
         let mut f = flow_in.to_arcis();
-        let sp = stored_pos.to_arcis();
+        let sp = stored_pos.to_arcis().unpack();
         let pos = if fresh_pos { no_position() } else { sp };
-        let so = oi_in.to_arcis();
-        let oi = if fresh_oi { zero_oi() } else { so };
+        let sb = book_in.to_arcis().unpack();
+        let book = if fresh_book { [zero_oi(); MARKETS] } else { sb };
 
         let max = u64::MAX as u128;
-        let bs = pp.base_scale as u128;
-        let idx = pp.borrow_index as u128;
         let is_open = o.kind == 0;
         let is_close = o.kind == 1;
         let is_add = o.kind == 2;
         let has_pos = pos.size > 0;
 
-        // --- open ---
-        let price = if o.is_long { pp.ask as u128 } else { pp.bid as u128 };
-        let size = o.size as u128;
+        // The side of the book this order touches.
+        let market = if is_open { o.market } else { pos.market };
+        let is_long = if is_open { o.is_long } else { pos.is_long };
+        let base_backed = is_long && market == 0;
+        let ask = pick(&mp.ask, market);
+        let bid = pick(&mp.bid, market);
+        let (s_size, s_value, s_coll) = pick_side(&book, market, is_long);
+        let (t_coll, t_quote_backed, t_base) = book_totals(&book);
         let coll = o.collateral as u128;
-        let value = size * price / bs;
-        let open_fee = ceil_div(value * (pp.fee_bps as u128), BPS);
-        let debit = coll + open_fee;
-        let n_long_size = if o.is_long { (oi.long_size as u128) + size } else { oi.long_size as u128 };
-        let n_long_val = if o.is_long { (oi.long_entry_value as u128) + value } else { oi.long_entry_value as u128 };
-        let n_long_coll = if o.is_long { (oi.long_collateral as u128) + coll } else { oi.long_collateral as u128 };
-        let n_short_size = if o.is_long { oi.short_size as u128 } else { (oi.short_size as u128) + size };
-        let n_short_val = if o.is_long { oi.short_entry_value as u128 } else { (oi.short_entry_value as u128) + value };
-        let n_short_coll = if o.is_long { oi.short_collateral as u128 } else { (oi.short_collateral as u128) + coll };
-        let locked = (n_long_val + n_short_val) * (pp.max_profit_x100 as u128) / PROFIT_SCALE;
-        let open_quote_in = (f.quote_in as u128) + debit;
+
+        // --- open ---
+        let price = if is_long { ask } else { bid };
+        let size = o.size as u128;
+        let value = size * price / SIZE_SCALE;
+        let debit = coll + ceil_div(value * (pp.fee_bps as u128), BPS);
+        let locked_quote = (if base_backed { t_quote_backed } else { t_quote_backed + value }) * (pp.max_profit_x100 as u128) / PROFIT_SCALE;
+        let locked_base = if base_backed { t_base + size } else { t_base };
+        let open_owed = t_coll + coll + locked_quote;
+        let open_in = (f.quote_in as u128) + debit;
         let open_ok = !is_delegate
+            && o.market < (MARKETS as u8)
             && !has_pos
             && size > 0
             && coll > 0
             && value > 0
-            && value * LEVERAGE_SCALE <= coll * (pp.max_leverage_x100 as u128)
+            && value * LEVERAGE_SCALE <= coll * pick(&mp.max_leverage_x100, market)
             && debit <= (b.quote as u128)
-            && locked * BPS <= (pp.reserve_quote as u128) * (pp.max_utilization_bps as u128)
-            && n_long_size <= max
-            && n_long_val <= max
-            && n_long_coll <= max
-            && n_short_size <= max
-            && n_short_val <= max
-            && n_short_coll <= max
-            && open_quote_in <= max;
+            && s_value + value <= pick(&mp.max_side_value, market)
+            && open_owed <= (pp.open_cap_quote as u128)
+            && locked_base <= (pp.hold_base as u128)
+            && open_owed + (f.quote_out as u128) <= (pp.reserve_quote as u128) + open_in
+            && locked_base + (f.base_out as u128) <= (pp.reserve_base as u128) + (f.base_in as u128)
+            && s_size + size <= max
+            && s_coll + coll <= max
+            && open_in <= max;
 
         // --- close ---
-        let close_price = if pos.is_long { pp.bid as u128 } else { pp.ask as u128 };
-        let (gain, loss) = gain_loss(&pos, close_price, bs, pp.max_profit_x100 as u128);
-        let close_fee = ceil_div(((pos.size as u128) * close_price / bs) * (pp.fee_bps as u128), BPS);
-        let borrow = borrow_owed(&pos, idx, bs);
-        let plus = (pos.collateral as u128) + gain;
-        let minus = loss + close_fee + borrow;
-        let payout = sub_floor(plus, minus);
-        let close_quote_out = (f.quote_out as u128) + payout;
-        let close_credit = (b.quote as u128) + payout;
+        let close_price = if is_long { bid } else { ask };
+        let (gain, loss) = gain_loss(&pos, close_price, base_backed, pp.max_profit_x100 as u128);
+        let close_fee = ceil_div(((pos.size as u128) * close_price / SIZE_SCALE) * (pp.fee_bps as u128), BPS);
+        let owed = loss + close_fee + borrow_owed(&pos, base_backed, pp.index_quote, pp.index_base);
+        let (pay_quote, pay_base) = split_payout(pos.collateral as u128, gain, owed, base_backed, mp.ask[0] as u128);
+        let close_quote_out = (f.quote_out as u128) + pay_quote;
+        let close_base_out = (f.base_out as u128) + pay_base;
+        let close_quote = (b.quote as u128) + pay_quote;
+        let close_base = (b.base as u128) + pay_base;
         let close_ok = has_pos
             && close_quote_out <= max
-            && close_credit <= max
-            // The pool pays out of its reserve plus what this epoch's users paid in.
-            && close_quote_out <= (pp.reserve_quote as u128) + (f.quote_in as u128);
+            && close_base_out <= max
+            && close_quote <= max
+            && close_base <= max
+            // Always true while the limits hold. A last check that settle can pay.
+            && close_quote_out <= (pp.reserve_quote as u128) + (f.quote_in as u128)
+            && close_base_out <= (pp.reserve_base as u128) + (f.base_in as u128);
 
         // --- add collateral ---
-        let add_coll = (pos.collateral as u128) + coll;
-        let add_side_coll = if pos.is_long { (oi.long_collateral as u128) + coll } else { (oi.short_collateral as u128) + coll };
-        let add_quote_in = (f.quote_in as u128) + coll;
-        let add_ok = has_pos && !is_delegate && coll > 0 && coll <= (b.quote as u128) && add_coll <= max && add_side_coll <= max && add_quote_in <= max;
+        let add_owed = t_coll + coll + t_quote_backed * (pp.max_profit_x100 as u128) / PROFIT_SCALE;
+        let add_in = (f.quote_in as u128) + coll;
+        let add_ok = !is_delegate
+            && has_pos
+            && coll > 0
+            && coll <= (b.quote as u128)
+            && add_owed <= (pp.hold_quote as u128)
+            && add_owed + (f.quote_out as u128) <= (pp.reserve_quote as u128) + add_in
+            && (pos.collateral as u128) + coll <= max
+            && s_coll + coll <= max
+            && add_in <= max;
 
-        let ok = (is_open && open_ok) || (is_close && close_ok) || (is_add && add_ok);
+        let do_open = is_open && open_ok;
+        let do_close = is_close && close_ok;
+        let do_add = is_add && add_ok;
+        let ok = do_open || do_close || do_add;
 
-        let mut np = Position { is_long: pos.is_long, size: pos.size, entry: pos.entry, collateral: pos.collateral, borrow_idx: pos.borrow_idx };
-        let mut noi = OpenInterest {
-            long_size: oi.long_size,
-            long_entry_value: oi.long_entry_value,
-            long_collateral: oi.long_collateral,
-            short_size: oi.short_size,
-            short_entry_value: oi.short_entry_value,
-            short_collateral: oi.short_collateral,
-        };
-        let removed = remove_from_oi(&oi, &pos, bs);
-        if is_open && open_ok {
+        let pos_value = (pos.size as u128) * (pos.entry as u128) / SIZE_SCALE;
+        let mut np = pos;
+        let mut n_size = s_size;
+        let mut n_value = s_value;
+        let mut n_coll = s_coll;
+        if do_open {
             b.quote = b.quote - (debit as u64);
-            f.quote_in = open_quote_in as u64;
-            np = Position { is_long: o.is_long, size: o.size, entry: price as u64, collateral: o.collateral, borrow_idx: pp.borrow_index };
-            noi.long_size = n_long_size as u64;
-            noi.long_entry_value = n_long_val as u64;
-            noi.long_collateral = n_long_coll as u64;
-            noi.short_size = n_short_size as u64;
-            noi.short_entry_value = n_short_val as u64;
-            noi.short_collateral = n_short_coll as u64;
+            f.quote_in = open_in as u64;
+            let index = if base_backed { pp.index_base } else { pp.index_quote };
+            np = Position { market: o.market, is_long: o.is_long, size: o.size, entry: price as u64, collateral: o.collateral, borrow_idx: index };
+            n_size = s_size + size;
+            n_value = s_value + value;
+            n_coll = s_coll + coll;
         }
-        if is_close && close_ok {
-            b.quote = close_credit as u64;
+        if do_close {
+            b.quote = close_quote as u64;
+            b.base = close_base as u64;
             f.quote_out = close_quote_out as u64;
+            f.base_out = close_base_out as u64;
             np = no_position();
-            noi = removed;
+            n_size = sub_floor(s_size, pos.size as u128);
+            n_value = sub_floor(s_value, pos_value);
+            n_coll = sub_floor(s_coll, pos.collateral as u128);
         }
-        if is_add && add_ok {
+        if do_add {
             b.quote = b.quote - o.collateral;
-            f.quote_in = add_quote_in as u64;
-            np.collateral = add_coll as u64;
-            if pos.is_long {
-                noi.long_collateral = add_side_coll as u64;
-            } else {
-                noi.short_collateral = add_side_coll as u64;
-            }
+            f.quote_in = add_in as u64;
+            np.collateral = ((pos.collateral as u128) + coll) as u64;
+            n_coll = s_coll + coll;
         }
+        let nb = put_side(&book, ok, market, is_long, n_size, n_value, n_coll);
 
         let salt = ArcisRNG::gen_uniform::<u128>();
         let psalt = ArcisRNG::gen_uniform::<u128>();
@@ -705,16 +773,15 @@ mod circuits {
         let op = opening(&b, salt, ok);
         let ap = opening(&b, salt, ok);
         let po = position_opening(&np, psalt, ok);
-        let kv = keeper_view(&np);
         (
             stored.owner.from_arcis(b),
             Shared::new(owner_key).from_arcis(op),
             Shared::new(agent_key).from_arcis(ap),
-            Mxe::get().from_arcis(np),
+            Mxe::get().from_arcis(Pack::new(np)),
             Shared::new(owner_key).from_arcis(po),
-            Shared::new(keeper_key).from_arcis(kv),
+            Shared::new(keeper_key).from_arcis(Pack::new(np)),
             flow_in.owner.from_arcis(f),
-            Mxe::get().from_arcis(noi),
+            Mxe::get().from_arcis(Pack::new(nb)),
             c.reveal(),
             pc.reveal(),
         )
@@ -728,68 +795,81 @@ mod circuits {
     #[instruction]
     pub fn liquidate_v3(
         stored: Enc<Mxe, Balances>,
-        stored_pos: Enc<Mxe, Position>,
+        stored_pos: Enc<Mxe, Pack<Position>>,
         owner_key: ArcisX25519Pubkey,
         agent_key: ArcisX25519Pubkey,
         keeper_key: ArcisX25519Pubkey,
         flow_in: Enc<Mxe, Flow>,
-        oi_in: Enc<Mxe, OpenInterest>,
-        mid: u64,
-        base_scale: u64,
-        borrow_index: u64,
-        maint_margin_bps: u64,
+        book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
+        mid: [u64; MARKETS],
+        maint_margin_bps: [u64; MARKETS],
+        index_quote: u64,
+        index_base: u64,
+        reserve_quote: u64,
+        reserve_base: u64,
         liq_fee_bps: u64,
         max_profit_x100: u64,
     ) -> (
         Enc<Mxe, Balances>,
         Enc<Shared, Opening>,
         Enc<Shared, Opening>,
-        Enc<Mxe, Position>,
+        Enc<Mxe, Pack<Position>>,
         Enc<Shared, PositionOpening>,
-        Enc<Shared, KeeperView>,
+        Enc<Shared, Pack<Position>>,
         Enc<Mxe, Flow>,
-        Enc<Mxe, OpenInterest>,
+        Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         [u8; 32],
         [u8; 32],
         bool,
     ) {
         let mut b = stored.to_arcis();
-        let pos = stored_pos.to_arcis();
+        let pos = stored_pos.to_arcis().unpack();
         let mut f = flow_in.to_arcis();
-        let oi = oi_in.to_arcis();
+        let book = book_in.to_arcis().unpack();
         let max = u64::MAX as u128;
-        let bs = base_scale as u128;
-        let m = mid as u128;
 
-        let (gain, loss) = gain_loss(&pos, m, bs, max_profit_x100 as u128);
-        let borrow = borrow_owed(&pos, borrow_index as u128, bs);
+        let base_backed = pos.is_long && pos.market == 0;
+        let m = pick(&mid, pos.market);
+        let (gain, loss) = gain_loss(&pos, m, base_backed, max_profit_x100 as u128);
+        let borrow = borrow_owed(&pos, base_backed, index_quote, index_base);
         let plus = (pos.collateral as u128) + gain;
         let minus = loss + borrow;
-        let mark_value = (pos.size as u128) * m / bs;
-        // equity < maint × mark value, with equity = plus − minus possibly negative:
-        // plus × BPS < (minus × BPS) + mark × maint
-        let under = plus * BPS < minus * BPS + mark_value * (maint_margin_bps as u128);
-        let equity = sub_floor(plus, minus);
-        let refund = sub_floor(equity, ceil_div(mark_value * (liq_fee_bps as u128), BPS));
-        let quote_out = (f.quote_out as u128) + refund;
-        let credit = (b.quote as u128) + refund;
-        let liquidated = pos.size > 0 && under && quote_out <= max && credit <= max;
+        let mark_value = (pos.size as u128) * m / SIZE_SCALE;
+        // equity < maint × mark value, with equity = plus − minus possibly negative.
+        let under = plus * BPS < minus * BPS + mark_value * pick(&maint_margin_bps, pos.market);
+        let charges = minus + ceil_div(mark_value * (liq_fee_bps as u128), BPS);
+        let (pay_quote, pay_base) = split_payout(pos.collateral as u128, gain, charges, base_backed, mid[0] as u128);
+        let quote_out = (f.quote_out as u128) + pay_quote;
+        let base_out = (f.base_out as u128) + pay_base;
+        let quote_after = (b.quote as u128) + pay_quote;
+        let base_after = (b.base as u128) + pay_base;
+        let liquidated = pos.size > 0
+            && under
+            && quote_out <= max
+            && base_out <= max
+            && quote_after <= max
+            && base_after <= max
+            && quote_out <= (reserve_quote as u128) + (f.quote_in as u128)
+            && base_out <= (reserve_base as u128) + (f.base_in as u128);
 
-        let mut np = Position { is_long: pos.is_long, size: pos.size, entry: pos.entry, collateral: pos.collateral, borrow_idx: pos.borrow_idx };
-        let mut noi = OpenInterest {
-            long_size: oi.long_size,
-            long_entry_value: oi.long_entry_value,
-            long_collateral: oi.long_collateral,
-            short_size: oi.short_size,
-            short_entry_value: oi.short_entry_value,
-            short_collateral: oi.short_collateral,
-        };
-        let removed = remove_from_oi(&oi, &pos, bs);
+        let (s_size, s_value, s_coll) = pick_side(&book, pos.market, pos.is_long);
+        let pos_value = (pos.size as u128) * (pos.entry as u128) / SIZE_SCALE;
+        let nb = put_side(
+            &book,
+            liquidated,
+            pos.market,
+            pos.is_long,
+            sub_floor(s_size, pos.size as u128),
+            sub_floor(s_value, pos_value),
+            sub_floor(s_coll, pos.collateral as u128),
+        );
+        let mut np = pos;
         if liquidated {
-            b.quote = credit as u64;
+            b.quote = quote_after as u64;
+            b.base = base_after as u64;
             f.quote_out = quote_out as u64;
+            f.base_out = base_out as u64;
             np = no_position();
-            noi = removed;
         }
         let salt = ArcisRNG::gen_uniform::<u128>();
         let psalt = ArcisRNG::gen_uniform::<u128>();
@@ -798,34 +878,33 @@ mod circuits {
         let op = opening(&b, salt, true);
         let ap = opening(&b, salt, true);
         let po = position_opening(&np, psalt, true);
-        let kv = keeper_view(&np);
         (
             stored.owner.from_arcis(b),
             Shared::new(owner_key).from_arcis(op),
             Shared::new(agent_key).from_arcis(ap),
-            stored_pos.owner.from_arcis(np),
+            stored_pos.owner.from_arcis(Pack::new(np)),
             Shared::new(owner_key).from_arcis(po),
-            Shared::new(keeper_key).from_arcis(kv),
+            Shared::new(keeper_key).from_arcis(Pack::new(np)),
             flow_in.owner.from_arcis(f),
-            oi_in.owner.from_arcis(noi),
+            book_in.owner.from_arcis(Pack::new(nb)),
             c.reveal(),
             pc.reveal(),
             liquidated.reveal(),
         )
     }
 
-    /// settle_epoch_v2 plus a snapshot of the open interest, which the program needs for the LP's
-    /// NAV (perps.ts `traderLiability`) and for utilization. The OI isn't re-encrypted or written:
-    /// only revealed (as one nested tuple: a circuit returns at most 12 values). `fresh_oi`: no perp op
-    /// has run yet, so the snapshot is zero.
+    /// settle_epoch_v2 plus a snapshot of the book, which the program needs for the LPs' share value
+    /// (perps.ts `traderLiability`), utilization and the next epoch's limits. The book isn't
+    /// re-encrypted or written. `fresh_book`: no perp op has run yet, so the snapshot is zero.
     #[instruction]
     pub fn settle_epoch_v3(
         flow_in: Enc<Mxe, Flow>,
         fresh: bool,
-        oi_in: Enc<Mxe, OpenInterest>,
-        fresh_oi: bool,
-    ) -> (Enc<Mxe, Flow>, bool, u64, bool, u64, bool, u64, (u64, u64, u64, u64, u64, u64)) {
+        book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
+        fresh_book: bool,
+    ) -> (Enc<Mxe, Flow>, bool, u64, bool, u64, bool, u64, [OpenInterest; MARKETS]) {
         let stored = flow_in.to_arcis();
+        let zero = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
         let mut f = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
         if !fresh {
             f.quote_in = stored.quote_in;
@@ -835,15 +914,14 @@ mod circuits {
             f.shares_minted = stored.shares_minted;
             f.shares_burned = stored.shares_burned;
         }
-        let so = oi_in.to_arcis();
-        let oi = if fresh_oi { zero_oi() } else { so };
+        let sb = book_in.to_arcis().unpack();
+        let book = if fresh_book { [zero_oi(); MARKETS] } else { sb };
         let quote_net_in = f.quote_in >= f.quote_out;
         let quote_amt = if quote_net_in { f.quote_in - f.quote_out } else { f.quote_out - f.quote_in };
         let base_net_in = f.base_in >= f.base_out;
         let base_amt = if base_net_in { f.base_in - f.base_out } else { f.base_out - f.base_in };
         let shares_net_minted = f.shares_minted >= f.shares_burned;
         let shares_amt = if shares_net_minted { f.shares_minted - f.shares_burned } else { f.shares_burned - f.shares_minted };
-        let zero = Flow { quote_in: 0, quote_out: 0, base_in: 0, base_out: 0, shares_minted: 0, shares_burned: 0 };
         (
             Mxe::get().from_arcis(zero),
             quote_net_in.reveal(),
@@ -852,14 +930,7 @@ mod circuits {
             base_amt.reveal(),
             shares_net_minted.reveal(),
             shares_amt.reveal(),
-            (
-                oi.long_size.reveal(),
-                oi.long_entry_value.reveal(),
-                oi.long_collateral.reveal(),
-                oi.short_size.reveal(),
-                oi.short_entry_value.reveal(),
-                oi.short_collateral.reveal(),
-            ),
+            book.reveal(),
         )
     }
 }
