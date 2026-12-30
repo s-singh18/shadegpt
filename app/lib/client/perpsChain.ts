@@ -2,19 +2,21 @@
 // The Perps page on a real pool: reads the public perps book, opens your positions in this tab with your
 // ledger key, and sends sealed orders. Nothing about a position goes to our server or into storage; the
 // history is kept in memory, so it lasts as long as the tab.
-import { type PerpOrder, type PositionOpening, encryptPerpOrder, initPerpLedgerIx, perpIx, readPositionOpening } from "@shade/shared/shadePerps";
-import { ledgerAddress, ledgerCipher } from "@shade/shared/shadePool";
+import { type PerpOrder, type PositionOpening, encryptPerpOrder, initPerpLedgerIx, perpComputeLimitIx, perpIx, readPositionOpening, unpricedMarkets } from "@shade/shared/shadePerps";
+import { fillPrice, ledgerAddress, ledgerCipher } from "@shade/shared/shadePool";
 import { address } from "@solana/kit";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useApp } from "@/components/Providers";
 import { usePrivateBalance } from "@/components/swap/common";
 import { useNow } from "@/components/ui";
-import { lastChange, likelyRefusal, market, openFeeOf, orderBlock } from "../perps/chain";
-import { type HistoryRow, type OrderInput, type PerpsView, REFUSAL_TEXT, previewOn } from "../perps/view";
+import { lastChange, likelyRefusal, market, openFeeOf, orderBlock, pricedAt } from "../perps/chain";
+import { type HistoryRow, type OrderInput, type PerpsView, REFUSAL_TEXT, previewOn, refusalText } from "../perps/view";
 import { useAction } from "./action";
 import { pollKeys, usePerpSlots, usePolling } from "./hooks";
+import { useTickers } from "./perpsStore";
 import { reloadPoll } from "./poll";
-import { type PerpSlot, SHADE_POOL, ledgerIdle, openLedger, readLedger, readPerpSlots, readPool, runStep } from "./shadePool";
+import { postFreshPrice } from "./pyth";
+import { type PerpSlot, type PoolSnapshot, SHADE_POOL, ledgerIdle, openLedger, postsPrice, priceRefreshIxs, readLedger, readPerpSlots, readPool, runStep } from "./shadePool";
 import { rpc } from "./solana";
 
 // ---- this tab's history ---------------------------------------------------------------------------
@@ -59,6 +61,12 @@ async function wasLiquidated(s: PerpSlot): Promise<boolean> {
   return false;
 }
 
+/** The pool at the newest SOL price posted, which the order copies in. BTC's and ETH's are already in the book. */
+function newest(pool: PoolSnapshot) {
+  const p = fillPrice(pool.state!, pool.pyth);
+  return { ...pool.state!, price: p.price, confBps: p.confBps, pricePublishTime: p.publishTime };
+}
+
 // ---- the view -------------------------------------------------------------------------------------
 
 export interface ChainPerps {
@@ -80,6 +88,7 @@ export function useChainPerps(): ChainPerps | null {
   const slots = usePerpSlots(!!book).data;
   const mxe = pool?.mxeKey ?? null;
   const now = BigInt(Math.floor(useNow(1000) / 1000));
+  const tickers = useTickers().data;
   const history = useSyncExternalStore(subscribe, () => (accountId ? (histories.get(accountId) ?? NONE) : NONE), () => NONE);
 
   // The rest of the app reads the pool every 6 s. Prices here should move faster.
@@ -120,8 +129,12 @@ export function useChainPerps(): ChainPerps | null {
   });
 
   if (!pool?.state || !book) return null;
-  const state = pool.state;
-  const m = market(book, state, pool.reserves, now);
+  const posts = postsPrice(pool);
+  const posted = newest(pool);
+  // Prices are posted with each order, so between orders the pool's own can be hours old. Show the market's.
+  const old = posts && unpricedMarkets(book, posted, now).length > 0;
+  const shown = old && tickers ? pricedAt(book, posted, tickers.map((t) => BigInt(Math.round(t.price * 1e6))), now) : { book, pool: posted };
+  const m = market(shown.book, shown.pool, pool.reserves, now);
 
   /** Send one order and wait for its result. Resolves with what went wrong, or null. */
   const order = async (name: string, slot: number, make: (fresh: { m: typeof m; usdc: bigint }) => { order: PerpOrder; input: OrderInput | null }, done: string): Promise<string | null> => {
@@ -138,9 +151,10 @@ export function useChainPerps(): ChainPerps | null {
           if (!p.state || !p.perps || !p.mxeKey || !l || !bal?.verified) throw new Error("Couldn't read your private balance. Try again.");
           const at = BigInt(Math.floor(Date.now() / 1000));
           const c = ledgerCipher(key, p.mxeKey);
-          return { pool: p, state: p.state, book: p.perps, mxe: p.mxeKey, ledger: l, bal, at, m: market(p.perps, p.state, p.reserves, at), slots: all.map((s) => ({ ...s, opening: s.state ? readPositionOpening(s.state, c) : null })) };
+          return { pool: p, state: newest(p), book: p.perps, mxe: p.mxeKey, ledger: l, bal, at, m: market(p.perps, newest(p), p.reserves, at), slots: all.map((s) => ({ ...s, opening: s.state ? readPositionOpening(s.state, c) : null })) };
         };
-        // Read again rather than trust the screen: the size is fixed from this price.
+        // Post, then read again rather than trust the screen: the size is fixed from this price.
+        if (posts) await postFreshPrice("perps");
         const before = await read();
         const blocked = orderBlock(before.book, before.state, before.ledger, before.at);
         if (blocked) throw new Error(blocked);
@@ -150,10 +164,14 @@ export function useChainPerps(): ChainPerps | null {
         await runStep(
           wallet,
           async (offset) => [
+            perpComputeLimitIx(),
+            ...(await priceRefreshIxs(before.pool, "perps")),
             ...(was.state ? [] : [await initPerpLedgerIx({ programId: cfg.programId, owner: accountId, pool: before.pool.address, ledger: ledgerAddr, slot })]),
             await perpIx({ cfg, owner: accountId, pool: before.pool.address, ledger: ledgerAddr, slot, reserveBase: before.state.reserveBase, reserveQuote: before.state.reserveQuote, offset, order: encryptPerpOrder(key, before.mxe, o) }),
           ],
           ledgerIdle(accountId),
+          // Signing can outlast the price. The server skips this when what it posted is still fresh.
+          posts ? { beforeSend: () => postFreshPrice("perps"), maxClaims: 1 } : { maxClaims: 3 },
         );
         const after = await read();
         const now = after.slots[slot]!.opening;
@@ -190,8 +208,10 @@ export function useChainPerps(): ChainPerps | null {
     usdc: balance ? balance.USDC : null,
     positions,
     history,
+    paused: book.paused,
+    indicative: old && !!tickers,
     full: opened.length > 0 && !freeSlot,
-    blocked: !pool.compDefsReady || !mxe ? "The pool's perps circuits or key aren't ready yet." : key && !slots ? "Reading your positions…" : orderBlock(book, state, ledger, now),
+    blocked: !pool.compDefsReady || !mxe ? "The pool's perps circuits or key aren't ready yet." : key && !slots ? "Reading your positions…" : old && !tickers ? "Reading live prices…" : orderBlock(book, posted, ledger, now, posts),
     busy,
     open: (input) =>
       freeSlot
@@ -200,7 +220,7 @@ export function useChainPerps(): ChainPerps | null {
             freeSlot.slot,
             ({ m: f, usdc }) => {
               const p = previewOn({ ...f, usdc }, input);
-              if (p.refusal) throw new Error(REFUSAL_TEXT[p.refusal]);
+              if (p.refusal) throw new Error(refusalText(p.refusal, f.params, input.market, book.paused));
               return { order: { kind: "open", market: input.market, isLong: input.isLong, size: p.size, collateral: input.collateral }, input };
             },
             "Position opened",

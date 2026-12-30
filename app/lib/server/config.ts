@@ -23,8 +23,8 @@ export interface ServerConfig {
   /** live: the agent trades each user's on-chain vault (MARKET=solana). mock: the agent's mock ledger. */
   deposits: "live" | "mock";
   /**
-   * Posting fresh Pyth prices for /swap (POST /api/pyth/post). live: Hermes (PYTH_API_KEY) and a
-   * server fee payer (PYTH_POSTER_SECRET), devnet only. mock: PYTH_POSTER=mock, nothing on chain.
+   * Posting fresh Pyth prices for /swap and /perps (POST /api/pyth/post). live: Hermes (PYTH_API_KEY) and a
+   * server fee payer (PYTH_POSTER_SECRET), on devnet, or on localnet with PYTH_POSTER=live. mock: PYTH_POSTER=mock, nothing on chain.
    * off: the route answers 503 and swaps refresh from whatever Pyth account is freshest.
    */
   pyth: {
@@ -58,11 +58,12 @@ function readPyth(env: NodeJS.ProcessEnv): ServerConfig["pyth"] {
   const apiKey = env.PYTH_API_KEY || null;
   if (env.PYTH_POSTER === "mock") return { mode: "mock", hermesUrl, apiKey: null, posterSecret: null, rpcUrl };
   const posterSecret = parseSecretKey(env.PYTH_POSTER_SECRET);
-  // Mainnet feeds are sponsored by Pyth, and shade_pool isn't deployed there; localnet has no receiver.
+  // Mainnet feeds are sponsored by Pyth, and shade_pool isn't deployed there. A localnet has no receiver
+  // unless it was loaded in, which PYTH_POSTER=live says (solana/pool/scripts/perps-localnet.sh with PYTH=1).
   // Pyth's own Hermes hosts refuse requests without a key since 2026-08-26; a self-hosted one may not.
   const host = new URL(hermesUrl).hostname;
   const keyOk = !!apiKey || !(host.endsWith("pyth.network") || host.endsWith("dourolabs.app"));
-  const live = cluster === "devnet" && !!posterSecret && keyOk && env.PYTH_POSTER !== "off";
+  const live = (cluster === "devnet" || (cluster === "localnet" && env.PYTH_POSTER === "live")) && !!posterSecret && keyOk && env.PYTH_POSTER !== "off";
   return { mode: live ? "live" : "off", hermesUrl, apiKey, posterSecret: live ? posterSecret : null, rpcUrl };
 }
 

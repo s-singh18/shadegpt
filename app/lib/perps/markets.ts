@@ -1,8 +1,9 @@
 // The perps markets as the page shows them, and the shapes our market-data routes return. The order
 // of PERP_MARKETS is the order of DEVNET_PERP_PARAMS.markets: the index is the market id.
-import { DEVNET_PERP_PARAMS } from "@shade/shared";
+import { DEVNET_PERP_PARAMS, type PerpParams } from "@shade/shared";
 
-export const PERP_PARAMS = DEVNET_PERP_PARAMS;
+/** For the sample account: devnet's parameters, with caps to fit its much larger pool. */
+export const PERP_PARAMS: PerpParams = { ...DEVNET_PERP_PARAMS, markets: DEVNET_PERP_PARAMS.markets.map((m) => ({ ...m, maxSideValueQuote: 1_000_000_000_000n })) };
 export const PERP_SYMBOLS = ["SOL", "BTC", "ETH"] as const;
 export type PerpSymbol = (typeof PERP_SYMBOLS)[number];
 

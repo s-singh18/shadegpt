@@ -142,14 +142,14 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
         const order = encryptOrder(key, mxe, buyBase, amount);
         const ledgerAddr = await ledgerAddress(cfg.programId, pool.address, accountId);
         return [
-          ...priceRefreshIxs(pool),
+          ...(await priceRefreshIxs(pool)),
           await swapIx({ cfg, payer: accountId, pool: pool.address, ledger: ledgerAddr, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote, offset, order }),
         ];
       },
       "Swapped privately",
       "Sealing your order for the Arcium cluster…",
       undefined,
-      posts ? { beforeSend: postFreshPrice } : undefined,
+      posts ? { beforeSend: () => postFreshPrice("sol") } : undefined,
     );
     if (ok) setText("");
   }

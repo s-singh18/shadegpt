@@ -10,6 +10,7 @@ const { FRESH_SECS, MAX_POSTS_PER_MIN, MAX_REQUESTS_PER_ACCOUNT_PER_MIN, PricePo
 const { HttpError } = await import("@/lib/server/http");
 const { parseSecretKey, resetConfigForTests, getConfig } = await import("@/lib/server/config");
 
+const req = (body: unknown = { prices: "sol" }) => new Request("http://localhost/api/pyth/post", { method: "POST", body: JSON.stringify(body) });
 const KEY = "hermes-secret-key-xyz";
 
 function setup(start: number | null = null) {
@@ -19,7 +20,7 @@ function setup(start: number | null = null) {
     () => Math.floor(nowMs / 1000),
     (t) => (publishTime = t),
   );
-  const svc = new PricePostService({ poster, payerSecret: new Uint8Array(64), readPublishTime: async () => publishTime, now: () => nowMs });
+  const svc = new PricePostService({ posters: { sol: poster, perps: poster }, payerSecret: new Uint8Array(64), readPublishTime: async () => publishTime, now: () => nowMs });
   return {
     svc,
     poster,
@@ -54,6 +55,20 @@ describe("PricePostService", () => {
     expect(new Set(rs.map((r) => r.publishTime)).size).toBe(1);
   });
 
+  it("posts all three markets for perps, and shares that post with a swap, but not the reverse", async () => {
+    const [sol, perps] = [new MockPythPoster(), new MockPythPoster()];
+    const read: number[] = [];
+    const svc = () => new PricePostService({ posters: { sol, perps }, payerSecret: new Uint8Array(64), readPublishTime: async (ids) => (read.push(ids.length), null) });
+    await svc().request("a", "perps");
+    expect([sol.calls.length, perps.calls.length, read]).toEqual([0, 1, [3]]);
+    const both = svc();
+    await Promise.all([both.request("a", "perps"), both.request("b", "sol")]);
+    expect([sol.calls.length, perps.calls.length]).toEqual([0, 2]);
+    const other = svc();
+    await Promise.all([other.request("a", "sol"), other.request("b", "perps")]);
+    expect([sol.calls.length, perps.calls.length]).toEqual([1, 3]);
+  });
+
   it("caps requests per account", async () => {
     const t = setup();
     for (let i = 0; i < MAX_REQUESTS_PER_ACCOUNT_PER_MIN; i++) await t.svc.request("a");
@@ -67,7 +82,7 @@ describe("PricePostService", () => {
     // The freshness skip already holds posts to ~12 a minute; the cap covers an account that can't
     // be read (or a post that doesn't make it fresh), when every request would otherwise post.
     const poster = new MockPythPoster();
-    const svc = new PricePostService({ poster, payerSecret: new Uint8Array(64), readPublishTime: async () => null });
+    const svc = new PricePostService({ posters: { sol: poster, perps: poster }, payerSecret: new Uint8Array(64), readPublishTime: async () => null });
     const t = { svc, poster };
     for (let i = 0; i < MAX_POSTS_PER_MIN; i++) await t.svc.request(`acct-${i}`);
     expect(t.poster.calls).toHaveLength(MAX_POSTS_PER_MIN);
@@ -95,6 +110,12 @@ describe("config", () => {
     process.env.PYTH_API_KEY = KEY;
     resetConfigForTests();
     expect(getConfig().pyth).toMatchObject({ mode: "live", apiKey: KEY });
+    process.env.NEXT_PUBLIC_SOLANA_CLUSTER = "localnet";
+    resetConfigForTests();
+    expect(getConfig().pyth.mode).toBe("off");
+    process.env.PYTH_POSTER = "live"; // only a localnet that has Pyth's programs
+    resetConfigForTests();
+    expect(getConfig().pyth.mode).toBe("live");
     process.env.NEXT_PUBLIC_SOLANA_CLUSTER = "mainnet-beta";
     resetConfigForTests();
     expect(getConfig().pyth.mode).toBe("off");
@@ -118,7 +139,7 @@ describe("config", () => {
 describe("POST /api/pyth/post", () => {
   it("needs a session", async () => {
     const { POST } = await import("@/app/api/pyth/post/route");
-    expect((await POST()).status).toBe(401);
+    expect((await POST(req())).status).toBe(401);
   });
 
   it("answers 503 when posting is off", async () => {
@@ -127,7 +148,7 @@ describe("POST /api/pyth/post", () => {
     const { POST } = await import("@/app/api/pyth/post/route");
     const { setPricePostForTests: set } = await import("@/lib/server/pythPost");
     set(null);
-    const res = await POST();
+    const res = await POST(req());
     expect(res.status).toBe(503);
     vi.doUnmock("@/lib/server/session");
   });

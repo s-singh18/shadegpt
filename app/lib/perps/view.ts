@@ -49,6 +49,10 @@ export interface PerpsView {
   usdc: bigint | null;
   positions: OpenedPosition[];
   history: HistoryRow[];
+  /** The pool's operator has stopped new positions. Closing and adding collateral still work. */
+  paused: boolean;
+  /** The marks are live market prices, not the pool's: it takes its own just before an order. */
+  indicative: boolean;
   /** Every slot is taken. */
   full: boolean;
   /** Why no order can go out now, or null. */
@@ -73,11 +77,20 @@ export const livePnl = (v: Pick<PerpsView, "params" | "idx" | "mids">, pos: Posi
  */
 export const sliderMaxX100 = (maxLeverageX100: bigint) => Number(maxLeverageX100) - 10;
 
+/** `REFUSAL_TEXT`, with the pool's own numbers where they say more. */
+export function refusalText(r: Refusal, p: Pick<PerpParams, "minValueQuote" | "markets">, market: number, paused = false): string {
+  if (r === "min-size") return `The smallest position is $${Number(p.minValueQuote) / 1e6}. Add collateral or leverage.`;
+  if (r === "market-cap" && paused) return "New positions are paused. You can still close, or add collateral.";
+  if (r === "market-cap" && p.markets[market]?.maxSideValueQuote === 0n) return "This market isn't taking new positions.";
+  return REFUSAL_TEXT[r];
+}
+
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   delegate: "Agents can't open positions yet.",
   market: "This market isn't open.",
   "has-position": "That slot already holds a position.",
   empty: "Enter an amount.",
+  "min-size": "That's smaller than this pool's smallest position.",
   leverage: "That's over this market's maximum leverage.",
   balance: "Not enough USDC in your balance for the collateral and the fee.",
   "market-cap": "This side of the market is at its limit. Try a smaller size.",

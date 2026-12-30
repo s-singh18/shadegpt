@@ -12,6 +12,7 @@ import {
   LEDGER_KEY_MESSAGE,
   PYTH_SOL_USD_FEED_ID,
   PYTH_SOL_USD_PUSH_ACCOUNT,
+  pythPushAccount,
   type LedgerState,
   type Opening,
   type PoolState,
@@ -40,10 +41,11 @@ import {
   refreshPriceIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
-import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, unpricedMarkets } from "@shade/shared/shadePerps";
+import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, refreshPerpPriceIx, unpricedMarkets } from "@shade/shared/shadePerps";
 import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
 import { deleteLedgerSecrets, loadLedgerSecret, saveLedgerSecret } from "./keystore";
+import type { PriceSet } from "./pyth";
 import { type OnSent, SOLANA_CLUSTER, SPL, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
 import type { Wallet } from "./wallet";
 
@@ -88,7 +90,10 @@ export interface PoolSnapshot {
   custody: { base: bigint; quote: bigint };
   /** The MXE's x25519 key, null while keygen hasn't finished. */
   mxeKey: Uint8Array | null;
-  /** The pool's perps: prices, limits and each market's revealed totals. null on a pool without perps. */
+  /**
+   * The pool's perps: prices, limits and each market's revealed totals. null on a pool without perps. BTC's
+   * and ETH's prices are the newest posted, which our transactions copy in before they use them.
+   */
   perps: PerpBookState | null;
   /** Every circuit this pool uses is registered (the test suite's first run creates them). */
   compDefsReady: boolean;
@@ -115,11 +120,28 @@ export async function readPool(): Promise<PoolSnapshot> {
     reserves: { base: tokenAmount(rb!), quote: tokenAmount(rq!) },
     custody: { base: tokenAmount(cb!), quote: tokenAmount(cq!) },
     mxeKey: mxe ? decodeMxeX25519(mxe) : null,
-    perps: book ? decodePerpBook(book) : null,
+    perps: book ? await withPosted(decodePerpBook(book), state) : null,
     compDefsReady: (book ? defs : defs.slice(0, compDefs.length)).every((d) => d !== null),
     slot: BigInt(slot),
     pyth: await readPyth(state?.expectedFeedId ?? PYTH_SOL_USD_FEED_ID),
   };
+}
+
+/** `book` with any newer price waiting in BTC's and ETH's push accounts. */
+async function withPosted(book: PerpBookState, state: PoolState | null): Promise<PerpBookState> {
+  if (state?.priceSource !== POOL_PRICE_SOURCE.pythPull) return book;
+  const { value } = await rpc.getMultipleAccounts(await Promise.all(book.feedIds.map(pythPushAccount)), { encoding: "base64", commitment: "confirmed" }).send();
+  const prices = book.prices.map((stored, i) => {
+    const v = value[i];
+    if (i === 0 || !v || String(v.owner) !== PYTH_RECEIVER_ID) return stored; // SOL's is PoolSnapshot.pyth
+    try {
+      const o = decodePriceUpdateV2(b64(v.data[0]), book.feedIds[i]!, QUOTE_DECIMALS);
+      return BigInt(o.publishTime) > stored.publishTime ? { price: o.price, confBps: o.confBps, publishTime: BigInt(o.publishTime) } : stored;
+    } catch {
+      return stored;
+    }
+  });
+  return { ...book, prices };
 }
 
 /** The freshest update among PYTH_ACCOUNTS that decodes on `feedId`, the same checks refresh_price makes. */
@@ -152,13 +174,20 @@ export const holdsOf = (pool: PoolSnapshot, price?: bigint): PerpHolds | null =>
  * The `refresh_price` to put first in a transaction that prices against the reserve (a swap, a
  * liquidity move, the protocol LP's seed). refresh_price accepts an update as new as the pool's,
  * so including it is safe even when nothing newer was posted. Empty when there is nothing to read.
+ * With "perps", BTC's and ETH's too (`refresh_perp_price`), which a perps order needs.
  */
-export function priceRefreshIxs(pool: PoolSnapshot): Instruction[] {
-  const s = pool.state;
+export async function priceRefreshIxs(pool: PoolSnapshot, prices: PriceSet = "sol"): Promise<Instruction[]> {
+  const { state: s, perps } = pool;
   if (!s || s.priceSource !== POOL_PRICE_SOURCE.pythPull) return [];
   const from = postsPrice(pool) ? PYTH_SOL_USD_PUSH_ACCOUNT : fillPrice(s, pool.pyth).refreshFrom;
-  return from ? [refreshPriceIx({ programId: SHADE_POOL!.programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
+  const programId = SHADE_POOL!.programId;
+  const sol = from ? [refreshPriceIx({ programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
+  if (prices === "sol" || !perps || !postsPrice(pool)) return sol;
+  return [...sol, ...(await Promise.all([1, 2].map(async (market) => refreshPerpPriceIx({ programId, pool: pool.address, market, priceUpdate: await pythPushAccount(perps.feedIds[market]!) }))))];
 }
+
+/** The prices moving liquidity needs: every market's once BTC or ETH has open trades, which shares are then valued on. */
+export const liquidityPrices = (pool: PoolSnapshot): PriceSet => (pool.perps?.revealed.some((oi, i) => i > 0 && (oi.longSize > 0n || oi.shortSize > 0n)) ? "perps" : "sol");
 
 /**
  * Why the pool would refuse to move liquidity now because of perps, or null: shares are priced on what
@@ -166,12 +195,10 @@ export function priceRefreshIxs(pool: PoolSnapshot): Instruction[] {
  */
 export function liquidityBlock(pool: PoolSnapshot, nowSecs: number): string | null {
   const { state: s, perps } = pool;
-  if (!s || !perps) return null;
-  const now = BigInt(Math.floor(nowSecs));
+  // Where we post prices, the same transaction brings them up to date (`liquidityPrices`).
+  if (!s || !perps || postsPrice(pool)) return null;
   const p = fillPrice(s, pool.pyth);
-  // Where we post a price, the same transaction brings SOL's up to date.
-  const sol = { price: p.price, confBps: p.confBps, pricePublishTime: postsPrice(pool) ? now : p.publishTime };
-  const stale = unpricedMarkets(perps, sol, now, true).map((i) => perps.params.markets[i]!.symbol);
+  const stale = unpricedMarkets(perps, { price: p.price, confBps: p.confBps, pricePublishTime: p.publishTime }, BigInt(Math.floor(nowSecs)), true).map((i) => perps.params.markets[i]!.symbol);
   return stale.length ? `Waiting for a recent ${stale.join(" and ")} price: open trades there decide what a share is worth.` : null;
 }
 
@@ -303,10 +330,10 @@ export function unclaimedCount(payer: string | null): number {
   return payer ? unclaimed(payer).length : 0;
 }
 
-/** Claim instructions for finished computations (at most 4 per transaction, to keep it small). */
-async function claimIxs(payer: string): Promise<{ ixs: Instruction[]; offsets: bigint[] }> {
+/** Claim instructions for finished computations (at most `max` per transaction, to keep it small). */
+async function claimIxs(payer: string, max = 4): Promise<{ ixs: Instruction[]; offsets: bigint[] }> {
   const cfg = SHADE_POOL!;
-  const pending = unclaimed(payer).slice(0, 4);
+  const pending = unclaimed(payer).slice(0, max);
   if (!pending.length) return { ixs: [], offsets: [] };
   const comps = await accounts(await Promise.all(pending.map((o) => computationAddress(cfg.clusterOffset, o))));
   const ixs: Instruction[] = [];
@@ -325,6 +352,8 @@ async function claimIxs(payer: string): Promise<{ ixs: Instruction[]; offsets: b
 
 export interface StepOptions {
   timeoutMs?: number;
+  /** Rent claims that fit beside this step (default 4). Fewer when it also refreshes three prices. */
+  maxClaims?: number;
   /**
    * Runs after the wallet approves and before the transaction is sent (the swap posts a fresh Pyth
    * price here, so a slow approval can't age it). With a wallet that can only sign-and-send, it runs
@@ -342,7 +371,7 @@ export interface StepOptions {
 export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise<Instruction[]>, done: () => Promise<boolean>, opts: StepOptions = {}): Promise<string> {
   const payer = wallet.accountId;
   const offset = randomComputationOffset();
-  const claims = await claimIxs(payer);
+  const claims = await claimIxs(payer, opts.maxClaims);
   const { beforeSend } = opts;
   let sentBefore = false;
   // Remember this step's deposit the moment it is out: if anything after that goes wrong, it can still be reclaimed.

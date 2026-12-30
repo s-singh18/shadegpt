@@ -185,6 +185,19 @@ describe("LiquidationKeeper", () => {
     expect(venue.queued.length).toBe(0);
   });
 
+  it("applies an announced change once its day is up, and only with execution on", async () => {
+    const next = { params: { ...venue.book.params, borrowSlopeBpsPerHour: 9n }, maxPriceAgeSecs: 30n, liqCooldownSlots: 25n, at: venue.time + 60n };
+    venue.book.next = next;
+    const k = keeper();
+    await k.tick();
+    expect(venue.book.next, "not yet").toBe(next);
+    pass(60);
+    await keeper({ executionEnabled: false }).tick();
+    expect(venue.book.next).toBe(next);
+    expect(await k.tick()).toEqual(report({}));
+    expect([venue.book.next, venue.book.params.borrowSlopeBpsPerHour, venue.book.maxPriceAgeSecs]).toEqual([null, 9n, 30n]);
+  });
+
   it("reports prices too old or too uncertain to liquidate on", async () => {
     venue.open("a", long3x(10n));
     const k = keeper();

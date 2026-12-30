@@ -1,8 +1,9 @@
-// Ask our server to post a fresh Pyth SOL/USD price (POST /api/pyth/post) just before a private swap
-// is sent. No order data goes with it. Resolves false when posting is off on this deployment, so the
-// swap still goes out and refreshes from whatever Pyth account is freshest.
-export async function postFreshPrice(): Promise<boolean> {
-  const res = await fetch("/api/pyth/post", { method: "POST", credentials: "same-origin" });
+// Ask our server to post fresh Pyth prices (POST /api/pyth/post) just before a transaction that needs
+// them: SOL's for a swap, every market's for a perps order. No order data goes with it. Resolves false when
+// posting is off on this deployment, so the transaction still refreshes from whatever account is freshest.
+export type PriceSet = "sol" | "perps";
+export async function postFreshPrice(prices: PriceSet): Promise<boolean> {
+  const res = await fetch("/api/pyth/post", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prices }) });
   if (res.status === 503 || res.status === 404) return false;
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
