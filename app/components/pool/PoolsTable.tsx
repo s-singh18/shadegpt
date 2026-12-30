@@ -107,7 +107,7 @@ function CurvePoolsCard() {
     <Card
       title="Curve pools"
       flat
-      className="mt-5 overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-5"
+      className="mt-5 overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-4 sm:p-5"
       action={
         <Link href="/pool/create" className="text-sm text-accent hover:underline">
           + Create a pool
@@ -120,7 +120,7 @@ function CurvePoolsCard() {
       ) : pools.length === 0 ? (
         <p className="text-sm text-dim">No curve pools yet. Create the first: deposit both tokens and your deposit sets the price.</p>
       ) : (
-        <table className="w-full font-mono text-sm" data-testid="curve-pools-table">
+        <table className="w-full font-mono text-xs sm:text-sm" data-testid="curve-pools-table">
           <thead>
             <tr className="text-left text-xs text-faint">
               <th className="py-2 font-normal">Pool</th>
@@ -138,13 +138,19 @@ function CurvePoolsCard() {
               return (
                 <tr key={p.address} className="border-t border-line hover:bg-panel-2/60">
                   <td className="py-3">
-                    <Link href={curvePoolHref(p.address)} className="flex items-center gap-2 whitespace-nowrap font-semibold hover:text-accent">
+                    <Link href={curvePoolHref(p.address)} className="flex flex-col items-start gap-1 whitespace-nowrap font-semibold hover:text-accent sm:flex-row sm:items-center sm:gap-2">
                       {b} / {q} <Pill tone="dim">{s.feeBps / 100}%</Pill>
                     </Link>
                   </td>
                   <td className="py-3 pl-3 text-right">{fmtUnits(price)}</td>
                   <td className="py-3 pl-3 text-right text-dim">
-                    {fmtUnits(Number(p.reserves.base) / 10 ** bd)} {b} · {fmtUnits(Number(p.reserves.quote) / 10 ** s.quoteDecimals)} {q}
+                    {/* One side per line below lg, each kept whole, so a phone-width table doesn't wrap it into fragments. */}
+                    <span className="whitespace-nowrap">
+                      {fmtUnits(Number(p.reserves.base) / 10 ** bd)} {b}
+                      <span className="hidden lg:inline"> · </span>
+                      <br className="lg:hidden" />
+                      {fmtUnits(Number(p.reserves.quote) / 10 ** s.quoteDecimals)} {q}
+                    </span>
                   </td>
                   <td className="py-3 pl-3 text-right">{s.exitMode ? <Pill tone="bad">exit mode</Pill> : !s.flowSeeded ? <Pill tone="warn">starting</Pill> : <Pill tone="good">live</Pill>}</td>
                 </tr>

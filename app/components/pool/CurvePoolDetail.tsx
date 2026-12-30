@@ -34,12 +34,23 @@ const human = (n: bigint, decimals: number) => Number(n) / 10 ** decimals;
 export function CurvePoolDetail({ address: addr }: { address: string }) {
   const { data: pool, error } = useCurvePool(addr);
   if (!SHADE_POOL) return <PreviewNote>Private pools aren&apos;t deployed on {SOLANA_CLUSTER}. They run on devnet today.</PreviewNote>;
-  if (error && !pool) return <p className="text-sm text-bad">Couldn&apos;t read the pool: {error}</p>;
+  if (error && !pool)
+    return (
+      <Card title="No curve pool here" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
+        <p className="text-sm text-bad" data-testid="curve-pool-error">
+          {error}
+        </p>
+        <Link href="/pool" className="mt-3 inline-block text-sm text-accent hover:underline">
+          ← All pools
+        </Link>
+      </Card>
+    );
   if (pool === null) return <Loading label="Reading the pool…" />;
   return <Detail pool={pool} />;
 }
 
 function Detail({ pool }: { pool: CurvePool }) {
+  const now = useNow(30_000);
   const s = pool.state;
   const base = mintLabel(s.baseMint);
   const quote = mintLabel(s.quoteMint);
@@ -103,6 +114,16 @@ function Detail({ pool }: { pool: CurvePool }) {
               <dd className="sm:col-span-3">
                 {s.exitMode ? <Pill tone="bad">exit mode</Pill> : pool.current ? <Pill tone="good">live</Pill> : <Pill tone="warn">replaced</Pill>} <span className="text-xs">#{String(pool.index)}</span>
               </dd>
+              {pool.config && (
+                <>
+                  <dt className="text-xs text-faint">Creator lock</dt>
+                  <dd className="sm:col-span-3" data-testid="curve-creator-lock">
+                    {Number(pool.config.lockUntil) * 1000 > now
+                      ? `the creator's liquidity stays until ${new Date(Number(pool.config.lockUntil) * 1000).toLocaleString()}`
+                      : "passed: the creator can take its liquidity back"}
+                  </dd>
+                </>
+              )}
               <dt className="text-xs text-faint">Address</dt>
               <dd className="sm:col-span-3">
                 <a className="hover:text-accent" href={explorerUrl("address", pool.address)} target="_blank" rel="noreferrer">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lpAdd } from "@shade/shared/amm";
-import { SOL_FEE_RESERVE_LAMPORTS, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
+import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
   it("parses amounts at any mint's decimals, rounding down", () => {
@@ -9,6 +9,17 @@ describe("curve trade helpers", () => {
     expect(parseUnits(".05", 9)).toBe(50_000_000n);
     expect(parseUnits("7", 0)).toBe(7n);
     for (const bad of ["", ".", "0", "0.0000001", "-1", "1e3", "abc"]) expect(parseUnits(bad, 6)).toBeNull();
+  });
+
+  it("reads commas the way the app prints numbers: thousands groups drop out, a lone comma is a decimal", () => {
+    expect(parseUnits("1,000", 6)).toBe(1_000_000_000n);
+    expect(parseUnits("1,234,567.5", 6)).toBe(1_234_567_500_000n);
+    expect(parseUnits(" 12,345 ", 0)).toBe(12_345n);
+    expect(parseUnits("1,5", 6)).toBe(1_500_000n);
+    expect(parseUnits("0,25", 6)).toBe(250_000n);
+    expect(parseUnits("0,001", 6)).toBe(1_000n);
+    expect(parseUnits("1,", 6)).toBe(1_000_000n);
+    for (const bad of ["1,00,0", "1,000,00", "1.000,5", ",", "1,2,3"]) expect(parseUnits(bad, 6)).toBeNull();
   });
 
   it("prints base units as plain decimals that parse back", () => {
@@ -67,5 +78,41 @@ describe("curve trade helpers", () => {
     expect(sharesFraction(3n, 50)).toBe(1n);
     expect(sharesFraction(7n, 100)).toBe(7n);
     for (const bad of [0, 101, -5, 2.5]) expect(() => sharesFraction(10n, bad)).toThrow();
+  });
+
+  it("refuses a pool the wallet can't fund, keeping rent and the fee reserve back from native SOL", () => {
+    const W = "So11111111111111111111111111111111111111112";
+    const T = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+    const extra = CREATE_RENT_LAMPORTS + SOL_FEE_RESERVE_LAMPORTS;
+    const solUsdc = (held: { base: bigint; quote: bigint; sol: bigint }) =>
+      createShortfall({ baseMint: W, quoteMint: T, baseAmount: 1_000_000_000n, quoteAmount: 60_000_000n, held, wsolMint: W });
+    expect(solUsdc({ base: 5_000_000_000n, quote: 0n, sol: 5_000_000_000n })).toEqual({ token: "quote" });
+    expect(solUsdc({ base: 0n, quote: 60_000_000n, sol: 1_000_000_000n + extra })).toBeNull();
+    expect(solUsdc({ base: 0n, quote: 60_000_000n, sol: 1_000_000_000n + extra - 1n })).toEqual({ token: "sol", needed: 1_000_000_000n + extra });
+    // Two SPL tokens: each from its account, and SOL only for rent and fees.
+    const spl = (held: { base: bigint; quote: bigint; sol: bigint }) => createShortfall({ baseMint: "A", quoteMint: "B", baseAmount: 5n, quoteAmount: 7n, held, wsolMint: W });
+    expect(spl({ base: 4n, quote: 7n, sol: extra })).toEqual({ token: "base" });
+    expect(spl({ base: 5n, quote: 7n, sol: extra })).toBeNull();
+    expect(spl({ base: 5n, quote: 7n, sol: extra - 1n })).toEqual({ token: "sol", needed: extra });
+  });
+
+  it("measures the opening price against Pyth SOL/USD, for SOL and USDC either way round", () => {
+    const W = "wsol";
+    const U = "usdc";
+    const now = 1_000_000;
+    const solUsd = { price: 120, publishTime: now - 60 };
+    const gap = (baseMint: string, quoteMint: string, price: number, s: { price: number; publishTime: number } | null = solUsd) =>
+      openingPriceGap({ baseMint, quoteMint, price, solUsd: s, now, wsolMint: W, usdcMint: U });
+    expect(gap(W, U, 120)).toEqual({ market: 120, gapPct: 0 });
+    expect(gap(W, U, 60)?.gapPct).toBeCloseTo(-50);
+    expect(gap(W, U, 132)?.gapPct).toBeCloseTo(10);
+    // Reversed: SOL per USDC.
+    expect(gap(U, W, 1 / 120)?.gapPct).toBeCloseTo(0);
+    expect(gap(U, W, 1 / 60)?.gapPct).toBeCloseTo(100);
+    // No market for other pairs, without a price, or with a stale one.
+    expect(gap("A", U, 120)).toBeNull();
+    expect(gap(W, U, 120, null)).toBeNull();
+    expect(gap(W, U, 120, { price: 120, publishTime: now - MARKET_MAX_AGE_SECS - 1 })).toBeNull();
+    expect(gap(W, U, 0)).toBeNull();
   });
 });

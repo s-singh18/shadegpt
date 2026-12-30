@@ -11,13 +11,16 @@ import { address, createNoopSigner } from "@solana/kit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCurvePool } from "@/lib/client/ammPools";
+import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
+import { MARKET_GAP_WARN_PCT, createShortfall, openingPriceGap, parseUnits } from "@/lib/client/curveTrade";
+import { useShadePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { PreviewNote } from "../game";
-import { Button, Card, ErrorNote, Pill, cx, fmtUnits } from "../ui";
+import { Button, Card, ErrorNote, Pill, cx, fmtUnits, useNow } from "../ui";
 import { useShadeAction } from "../swap/common";
+import { mintLabel } from "./CurvePoolDetail";
 
 const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
 const LOCKS = [
@@ -26,14 +29,8 @@ const LOCKS = [
   { label: "30 days", secs: 30n * 86_400n },
 ];
 
-/** Base units for a typed decimal amount, rounded down; null when it isn't a positive number. */
-function parseUnits(text: string, decimals: number): bigint | null {
-  const t = text.trim();
-  if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
-  const [w = "0", f = ""] = t.split(".");
-  const n = BigInt((w || "0") + (f + "0".repeat(decimals)).slice(0, decimals));
-  return n > 0n ? n : null;
-}
+/** A gap in %, to one decimal ("49.2"). */
+const pct = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
 const isAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s.trim());
 
@@ -53,28 +50,35 @@ export function CreatePoolForm() {
   const [minText, setMinText] = useState("");
   const [maxText, setMaxText] = useState("");
   // What the chain says about the chosen mints and fee, keyed by them so a stale answer reads as none.
-  const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex } | null>(null);
+  const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex; held: { base: bigint; quote: bigint; sol: bigint } | null } | null>(null);
   const [created, setCreated] = useState<string | null>(null);
 
   const baseMint = preset === "sol-usdc" ? WSOL_MINT : customBase.trim();
   const quoteMint = preset === "sol-usdc" ? (usdc ?? "") : customQuote.trim();
   const mintsOk = isAddress(baseMint) && isAddress(quoteMint) && baseMint !== quoteMint;
 
-  const key = `${baseMint}/${quoteMint}/${fee}`;
+  const key = `${baseMint}/${quoteMint}/${fee}/${accountId ?? ""}`;
   // Decimals and the pair's slot follow the chosen mints and fee.
   useEffect(() => {
     if (!mintsOk || !SHADE_POOL) return;
     let live = true;
-    void Promise.all([mintDecimals(baseMint), mintDecimals(quoteMint), nextPoolIndex(baseMint, quoteMint, fee)])
-      .then(([base, quote, slot]) => live && setChain({ key, base, quote, slot }))
-      .catch(() => live && setChain({ key, base: null, quote: null, slot: { ok: false, reason: "Couldn't read the chain. Try again in a moment." } }));
+    // What the wallet holds of each side (native SOL for wrapped SOL, which the create wraps) and its SOL for rent and fees.
+    const held = accountId
+      ? readWalletMints(accountId, [baseMint, quoteMint, WSOL_MINT]).then(([base = 0n, quote = 0n, sol = 0n]) => ({ base, quote, sol }))
+      : Promise.resolve(null);
+    void Promise.all([mintDecimals(baseMint), mintDecimals(quoteMint), nextPoolIndex(baseMint, quoteMint, fee), held])
+      .then(([base, quote, slot, held]) => live && setChain({ key, base, quote, slot, held }))
+      .catch(() => live && setChain({ key, base: null, quote: null, slot: { ok: false, reason: "Couldn't read the chain. Try again in a moment." }, held: null }));
     return () => {
       live = false;
     };
-  }, [baseMint, quoteMint, fee, mintsOk, key]);
+  }, [baseMint, quoteMint, fee, mintsOk, key, accountId]);
   const fresh = mintsOk && chain?.key === key ? chain : null;
   const slot = fresh?.slot ?? null;
   const decimals = { base: fresh ? fresh.base : null, quote: fresh ? fresh.quote : null };
+  // Pyth SOL/USD, from the oracle pool's reading, to warn when a SOL/USDC opening price is far off.
+  const pyth = useShadePool().data?.pyth ?? null;
+  const now = useNow(30_000);
 
   if (!SHADE_POOL) return <PreviewNote>Private pools aren&apos;t deployed on {SOLANA_CLUSTER}. They run on devnet today.</PreviewNote>;
   const cfg = SHADE_POOL;
@@ -91,6 +95,27 @@ export function CreatePoolForm() {
   const shares = baseAmount && quoteAmount && pricing ? initShares(baseAmount, quoteAmount, pricing) : null;
   const price = baseAmount && quoteAmount && baseScale && pricing ? curveSpotPrice(baseAmount, quoteAmount, params.priceMin, params.priceMax, baseScale) : null;
   const priceHuman = price !== null && decimals.quote !== null ? Number(price) / 10 ** decimals.quote : null;
+  const [baseLabel, quoteLabel] = [mintLabel(baseMint), mintLabel(quoteMint)];
+  const gap = priceHuman !== null && usdc
+    ? openingPriceGap({
+        baseMint,
+        quoteMint,
+        price: priceHuman,
+        solUsd: pyth ? { price: Number(pyth.price) / 1e6, publishTime: pyth.publishTime } : null,
+        now: now / 1000,
+        wsolMint: WSOL_MINT,
+        usdcMint: usdc,
+      })
+    : null;
+  const farOff = gap && Math.abs(gap.gapPct) >= MARKET_GAP_WARN_PCT ? gap : null;
+  // Refused before the wallet opens: each side from the wallet, and native SOL for the deposit (if a side is SOL), rent and fees.
+  const held = fresh?.held ?? null;
+  const lack = held && baseAmount && quoteAmount ? createShortfall({ baseMint, quoteMint, baseAmount, quoteAmount, held, wsolMint: WSOL_MINT }) : null;
+  const short = !lack
+    ? null
+    : lack.token === "sol"
+      ? `Not enough SOL: this needs about ${fmtUnits(Number(lack.needed) / 1e9)} SOL with rent and fees.`
+      : `Not enough ${lack.token === "base" ? baseLabel : quoteLabel} in your wallet.`;
   const problem = !mintsOk
     ? "Enter two different mint addresses."
     : !fresh
@@ -102,7 +127,7 @@ export function CreatePoolForm() {
         : !rangeTyped
           ? "Enter the range's low and high price."
           : (checkAmmParams(params) ??
-          (!baseAmount || !quoteAmount ? "Enter both amounts." : !pricing ? "Those amounts are too large for this range." : !shares ? `The quote amount must be over ${MIN_LOCKED_SHARES / 2n} base units.` : price === 0n ? "That price rounds to zero: add more of the quote token." : null));
+          (!baseAmount || !quoteAmount ? "Enter both amounts." : !pricing ? "Those amounts are too large for this range." : !shares ? `The quote amount must be over ${MIN_LOCKED_SHARES / 2n} base units.` : price === 0n ? "That price rounds to zero: add more of the quote token." : short));
 
   const create = async () => {
     if (!accountId || !slot?.ok || !baseAmount || !quoteAmount) return;
@@ -258,6 +283,13 @@ export function CreatePoolForm() {
             {!accountId ? "Connect a wallet to create" : busy === "settle" ? "Starting the first epoch…" : "Create pool"}
           </Button>
           {accountId && problem && <p className="mt-2 text-xs text-warn">{problem}</p>}
+          {farOff && priceHuman !== null && (
+            <p className="mt-2 text-xs text-warn" data-testid="create-market-gap">
+              This opening price is {pct(Math.abs(farOff.gapPct))}% {farOff.gapPct < 0 ? "below" : "above"} the market ({fmtUnits(priceHuman)} vs{" "}
+              {fmtUnits(farOff.market)} {quoteLabel} per {baseLabel}, Pyth). Traders will {farOff.gapPct < 0 ? "buy" : "sell"} {baseLabel}{" "}
+              {farOff.gapPct < 0 ? "from" : "to"} the pool until its price meets the market, and the difference comes out of your deposit.
+            </p>
+          )}
           <ErrorNote error={error} />
           {created && !busy && (
             <p className="mt-3 text-xs text-dim">
@@ -273,7 +305,9 @@ export function CreatePoolForm() {
         <Card title="What you get" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
           <dl className="grid grid-cols-2 gap-y-1.5 font-mono text-xs text-dim">
             <dt>Opening price</dt>
-            <dd className="text-right">{priceHuman !== null ? fmtUnits(priceHuman) : "—"}</dd>
+            <dd className="text-right">{priceHuman !== null ? `${fmtUnits(priceHuman)} ${quoteLabel} per ${baseLabel}` : "—"}</dd>
+            <dt>Market</dt>
+            <dd className="text-right">{gap ? `${fmtUnits(gap.market)} (${gap.gapPct >= 0 ? "+" : ""}${pct(gap.gapPct)}%)` : "—"}</dd>
             <dt>Shares minted</dt>
             <dd className="text-right">{shares ? shares.totalShares.toString() : "—"}</dd>
             <dt>Locked forever</dt>

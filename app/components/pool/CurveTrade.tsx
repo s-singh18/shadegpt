@@ -203,7 +203,7 @@ export function CurveBalanceCard({ pool, pair }: { pool: CurvePool; pair: Pair }
           </div>
           <label className="mt-2 block text-xs text-faint">
             Amount of {symbol}
-            <input className={input} inputMode="decimal" placeholder="0.0" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value.replace(",", "."))} />
+            <input className={input} inputMode="decimal" placeholder="0.0" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value)} />
           </label>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <Button variant="ghost" loading={busy === "shield"} disabled={!!shieldBlock} onClick={() => void shield()}>
@@ -336,7 +336,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
             </button>
           )}
         </span>
-        <input className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value.replace(",", "."))} placeholder="0.0" />
+        <input className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value)} placeholder="0.0" />
       </label>
       <p className="mt-3 font-mono text-sm" data-testid="curve-quote">
         {q?.ok && !pastBound ? `≈ ${fmtUnits(Number(q.out) / 10 ** getD)} ${getSym}` : refused ? <span className="text-warn">{refused}</span> : "—"}
@@ -498,7 +498,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
                 placeholder="0.0"
                 disabled={!!busy}
                 value={typed.isBase === isBase ? typed.text : offer ? unitsText(isBase ? offer.base : offer.quote, d) : ""}
-                onChange={(e) => setTyped({ isBase, text: e.target.value.replace(",", ".") })}
+                onChange={(e) => setTyped({ isBase, text: e.target.value })}
               />
             </label>
           ))}
