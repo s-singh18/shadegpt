@@ -45,7 +45,7 @@ export interface Pair {
  * The last request this tab sent on each pool, so a refusal can be told apart by kind (and a swap's
  * explained): the circuit records only that the last request on your ledger was refused.
  */
-type Sent = { kind: "swap"; swap: SentSwap } | { kind: "lp" | "move" };
+type Sent = ({ kind: "swap"; swap: SentSwap } | { kind: "lp" | "move" }) & { /** The pool's epoch when it was sent. */ epoch?: bigint };
 const lastSent = new Map<string, Sent>();
 
 /** Your ledger on this pool, opened in this tab, and everything the two cards share. */
@@ -82,7 +82,7 @@ function useCurveTrade(pool: CurvePool) {
       return lastSent.get(pool.address) ?? null;
     },
     /** Note what is about to be sent, before the wallet opens. */
-    willSend: (x: Sent) => lastSent.set(pool.address, x),
+    willSend: (x: Sent) => lastSent.set(pool.address, { ...x, epoch: s.epoch }),
     /** The ledger is idle again: what each MPC step waits for. Notes whether the circuit refused the step. */
     idle: async () => {
       const now = await readCurveLedger(pool.address, accountId!);
@@ -105,11 +105,20 @@ function notReady(pool: CurvePool): string | null {
   return null;
 }
 
-/** What to say about a refused request, from what this tab last sent (the circuit gives no reason). */
-function refusalText(sent: Sent | null): string {
+/**
+ * What to say about a refused request, from what this tab last sent (the circuit gives no reason).
+ * Given the pool's epoch now, a refusal from an earlier epoch drops its advice: the pool has settled since.
+ */
+function refusalText(sent: Sent | null, epochNow?: bigint): string {
+  if (sent?.kind === "swap" && epochNow !== undefined && sent.epoch !== undefined && epochNow > sent.epoch)
+    return "The circuit refused your last swap, in an earlier epoch. Nothing moved. The pool has settled since, so the quote above is current.";
   if (sent?.kind === "swap") {
     const why = swapRefusalReason(sent.swap);
     if (why === "min_out") return "The circuit refused your last swap: earlier orders on your side this epoch pushed the fill below your minimum. Nothing moved. Allow more slippage, or wait for the next epoch.";
+    if (why === "range")
+      return "The circuit refused your last swap: earlier orders on your side this epoch took the price to the edge of the pool's range, so the pool can't pay this fill. Nothing moved. Wait for the next epoch.";
+    if (why === "min_out_or_range")
+      return "The circuit refused your last swap: earlier orders on your side this epoch pushed the fill below your minimum, or took the price to the edge of the pool's range. Nothing moved. Wait for the next epoch: more slippage helps only in the first case.";
     if (why === "flow_cap") return "The circuit refused your last swap: with earlier orders on your side, this epoch went over its flow cap. Nothing moved. Try a smaller order, or wait for the next epoch.";
     return "The circuit refused your last swap: below your minimum fill, over this epoch's flow cap, past the pool's price range, or more than your balance. Nothing moved.";
   }
@@ -147,7 +156,7 @@ export function CurveBalanceCard({ pool, pair }: { pool: CurvePool; pair: Pair }
           </div>
           {notReady(pool) && <p className="text-xs text-warn">{notReady(pool)}</p>}
           {t.unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
-          {!t.lastOk && t.sent?.kind === "move" && <p className="text-xs text-warn">{refusalText(t.sent)}</p>}
+          {!t.lastOk && !t.pending && !action.busy && t.sent?.kind === "move" && <p className="text-xs text-warn">{refusalText(t.sent)}</p>}
         </div>
       )}
       <ErrorNote error={action.error ?? unlockError} />
@@ -390,7 +399,17 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
     const mxe = pool.mxeKey;
     t.willSend({
       kind: "swap",
-      swap: { buyBase, amount, minOut, priceBase: pool.pricing!.priceBase, priceQuote: pool.pricing!.priceQuote, feeBps: BigInt(s.feeBps), maxFlowBps, ordersBefore: s.ordersInEpoch },
+      swap: {
+        buyBase,
+        amount,
+        minOut,
+        priceBase: pool.pricing!.priceBase,
+        priceQuote: pool.pricing!.priceQuote,
+        reserveOut: buyBase ? pool.reserves.base : pool.reserves.quote,
+        feeBps: BigInt(s.feeBps),
+        maxFlowBps,
+        ordersBefore: s.ordersInEpoch,
+      },
     });
     const ok = await step(
       "swap",
@@ -467,7 +486,8 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
       <Button className="mt-4 w-full" loading={busy === "swap"} disabled={disabled} onClick={() => void swap()}>
         {label}
       </Button>
-      {!t.lastOk && (!t.sent || t.sent.kind === "swap") && <p className="mt-2 text-xs text-warn">{refusalText(t.sent)}</p>}
+      {/* Hidden while the next request is in flight: it would be read against the order just sent. */}
+      {!t.lastOk && !t.pending && !busy && (!t.sent || t.sent.kind === "swap") && <p className="mt-2 text-xs text-warn">{refusalText(t.sent, s.epoch)}</p>}
       <p className="mt-2 text-xs text-faint">
         {s.ordersInEpoch > 0
           ? `${s.ordersInEpoch} order${s.ordersInEpoch === 1 ? " is" : "s are"} already in this epoch. If any are on your side, your fill is lower than this quote; the minimum protects you.`
@@ -505,6 +525,8 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
   const mine = t.shares;
   const value = mine ? lpRemove(mine, r) : null;
   const blocked = notReady(pool);
+  // A ranged pool at its bound holds none of one token: the program takes no add or remove (NoReserve) until a swap brings it back.
+  const emptySide = r.reserveBase === 0n ? pair.base : r.reserveQuote === 0n ? pair.quote : null;
 
   let label = add ? "Add liquidity" : "Remove liquidity";
   let disabled = false;
@@ -515,6 +537,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
   else if (busy) [label, disabled] = [add ? "Adding…" : "Removing…", true];
   else if (t.pending) [label, disabled] = ["Waiting for your last request…", true];
   else if (s.settleSince !== 0n || s.closing) [label, disabled] = ["Epoch settling…", true];
+  else if (emptySide) [label, disabled] = [`The pool holds no ${emptySide}`, true];
   else if (add) {
     if (!offer) [label, disabled] = ["Enter an amount", true];
     else if (!minted?.ok) [label, disabled] = ["Too small to mint a share", true];
@@ -638,10 +661,16 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
           )}
         </div>
       )}
+      {emptySide && (
+        <p className="mt-3 text-xs text-warn">
+          The pool holds no {emptySide} right now: its price is at the edge of its range. Adding and removing need both tokens in the pool, so they open again once a swap
+          brings {emptySide} back in.
+        </p>
+      )}
       <Button variant="ghost" className="mt-3 w-full" loading={busy === "add" || busy === "remove"} disabled={disabled} onClick={() => void submit()}>
         {label}
       </Button>
-      {!t.lastOk && t.sent?.kind === "lp" && <p className="mt-2 text-xs text-warn">{refusalText(t.sent)}</p>}
+      {!t.lastOk && !t.pending && !busy && t.sent?.kind === "lp" && <p className="mt-2 text-xs text-warn">{refusalText(t.sent)}</p>}
       <p className="mt-2 text-xs text-faint">
         Sealed: nobody sees whether you added or removed, or how much. Priced against the reserves at this epoch&apos;s start; the reserves move when the epoch settles, and an
         unshield waits for that. Shares are worth a pro-rata part of both reserves, so their mix shifts as people trade.

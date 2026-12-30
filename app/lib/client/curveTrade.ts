@@ -140,36 +140,52 @@ export interface SentSwap {
   /** The pool's pricing reserves when it was sent (amm.ts `pricingReserves`, or the real ones at full range). */
   priceBase: bigint;
   priceQuote: bigint;
+  /** The real reserve of the side it's paid from, which the circuit won't pay past (a ranged pool's bound). */
+  reserveOut: bigint;
   feeBps: bigint;
   maxFlowBps: bigint;
   /** Orders already in the epoch when it was sent (either side). */
   ordersBefore: number;
 }
 
+/** Why a quoted swap was refused; `min_out_or_range` when either could be, the minimum needing less earlier flow. */
+export type SwapRefusalReason = "flow_cap" | "min_out" | "range" | "min_out_or_range";
+
 /**
  * Why the circuit most likely refused a swap the app had quoted as fine. The circuit says only
  * that it refused, and the app quotes as if no earlier order this epoch were on your side. So a
  * refusal means some earlier flow on your side: at least `capAt` of it puts the epoch over its
- * flow cap, at least `minAt` pushes the fill below the minimum. The circuit checks the cap first,
- * so whichever needs less earlier flow is the reason, except that past both it reads as the cap.
- * Null when nothing was in the epoch before it (the quote was exact, so the reason is unknown).
+ * flow cap, at least `minAt` pushes the fill below the minimum, and at least `rangeAt` takes more
+ * than the real reserve holds (only a ranged pool can run out: past its bound). Whichever needs
+ * the least earlier flow is the reason; past the cap it reads as the cap. Earlier orders the other
+ * way would add to the reserve, so `rangeAt` is a lower bound. Null when nothing was in the epoch
+ * before it (the quote was exact, so the reason is unknown).
  */
-export function swapRefusalReason(o: SentSwap): "flow_cap" | "min_out" | null {
+export function swapRefusalReason(o: SentSwap): SwapRefusalReason | null {
   if (o.ordersBefore === 0) return null;
   const BPS = 10_000n;
   const rIn = o.buyBase ? o.priceQuote : o.priceBase;
   const capRoom = (rIn * o.maxFlowBps) / BPS;
   const capAt = capRoom > o.amount ? capRoom - o.amount + 1n : 0n;
-  const fill = (prevIn: bigint) =>
-    quoteSwap({ buyBase: o.buyBase, amount: o.amount, minOut: 0n, priceBase: o.priceBase, priceQuote: o.priceQuote, prevIn, feeBps: o.feeBps, maxFlowBps: BPS }).out;
-  // The least earlier flow that leaves the fill under the minimum: the fill only falls as it grows.
-  let lo = 0n;
-  let hi = capAt;
-  if (fill(hi) >= o.minOut) return "flow_cap";
-  while (lo < hi) {
-    const mid = (lo + hi) / 2n;
-    if (fill(mid) < o.minOut) hi = mid;
-    else lo = mid + 1n;
-  }
-  return lo < capAt ? "min_out" : "flow_cap";
+  // The cap is checked apart, so the curve is read with none.
+  const out = (amount: bigint, prevIn: bigint) =>
+    quoteSwap({ buyBase: o.buyBase, amount, minOut: 0n, priceBase: o.priceBase, priceQuote: o.priceQuote, prevIn, feeBps: o.feeBps, maxFlowBps: 1_000_000n }).out;
+  // The least earlier flow in [0, capAt) for which `past` holds (it holds from there on), or capAt.
+  const least = (past: (prev: bigint) => boolean) => {
+    if (!past(capAt)) return capAt;
+    let lo = 0n;
+    let hi = capAt;
+    while (lo < hi) {
+      const mid = (lo + hi) / 2n;
+      if (past(mid)) hi = mid;
+      else lo = mid + 1n;
+    }
+    return lo;
+  };
+  // The fill only falls as earlier flow grows; what the epoch pays out in all only rises.
+  const minAt = least((prev) => out(o.amount, prev) < o.minOut);
+  const rangeAt = least((prev) => out(prev + o.amount, 0n) > o.reserveOut);
+  if (rangeAt < capAt && rangeAt <= minAt) return "range";
+  if (minAt < capAt) return rangeAt < capAt ? "min_out_or_range" : "min_out";
+  return "flow_cap";
 }
