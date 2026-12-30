@@ -32,6 +32,42 @@
       "args": []
     },
     {
+      "name": "apply_perp_params",
+      "docs": [
+        "Permissionless, once the wait is over. Inside an epoch the limits stay as its settle set them: the",
+        "revealed book isn't the live one then. Not in exit mode, where what a position pays is frozen."
+      ],
+      "discriminator": [
+        57,
+        238,
+        118,
+        40,
+        135,
+        159,
+        126,
+        177
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "deposit",
       "docs": [
         "The owner moves tokens into custody now; the encrypted credit lands at the callback. Until",
@@ -3101,6 +3137,52 @@
       ]
     },
     {
+      "name": "set_perp_params",
+      "docs": [
+        "Announce new parameters: public at once, in force when `PARAMS_DELAY_SECS` have passed and anyone",
+        "calls `apply_perp_params`. Another call replaces the change waiting and restarts the clock."
+      ],
+      "discriminator": [
+        171,
+        201,
+        76,
+        214,
+        22,
+        136,
+        121,
+        88
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "PerpParams"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "set_perp_price",
       "docs": [
         "Localnet-only stand-in for the oracle, as `set_price`."
@@ -3146,6 +3228,48 @@
         {
           "name": "conf_bps",
           "type": "u16"
+        }
+      ]
+    },
+    {
+      "name": "set_perps_paused",
+      "docs": [
+        "Stop or resume new positions, at once. Everything that lets a trader out goes on, so this can't trap",
+        "anyone. For an oracle gone wrong, a cluster falling behind, or a bug."
+      ],
+      "discriminator": [
+        106,
+        171,
+        32,
+        90,
+        125,
+        51,
+        145,
+        222
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_book"
+          ]
+        },
+        {
+          "name": "perp_book",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
         }
       ]
     },
@@ -4798,6 +4922,16 @@
       "code": 6049,
       "name": "PerpsNotStarted",
       "msg": "Perps haven't started on this pool yet: its LPs have until then to leave"
+    },
+    {
+      "code": 6050,
+      "name": "ParamsNotReady",
+      "msg": "No parameter change is ready to apply"
+    },
+    {
+      "code": 6051,
+      "name": "FixedParam",
+      "msg": "Price feeds and the profit cap can't change: open positions rely on them"
     }
   ],
   "types": [
@@ -6672,6 +6806,28 @@
             }
           },
           {
+            "name": "paused",
+            "docs": [
+              "No new positions. Closing, adding collateral, liquidating and settling go on."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "next_params",
+            "type": {
+              "defined": {
+                "name": "PerpParams"
+              }
+            }
+          },
+          {
+            "name": "next_params_at",
+            "docs": [
+              "Unix seconds from which `apply_perp_params` works; 0 when no change is waiting."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "bump",
             "type": "u8"
           }
@@ -6893,7 +7049,7 @@
           {
             "name": "max_side_value",
             "docs": [
-              "Ceiling on each side's total entry value, in quote base units."
+              "Ceiling on each side's total entry value, in quote base units. 0 takes no new positions."
             ],
             "type": "u64"
           }
@@ -6903,7 +7059,7 @@
     {
       "name": "PerpParams",
       "docs": [
-        "Mirrors perps.ts `PerpParams`. Fixed for the life of the pool."
+        "Mirrors perps.ts `PerpParams`. Changed by `set_perp_params`, after `PARAMS_DELAY_SECS`."
       ],
       "type": {
         "kind": "struct",
@@ -6951,6 +7107,13 @@
             "name": "liq_cooldown_slots",
             "docs": [
               "Anyone but the keeper may check a position for liquidation at most once per this many slots."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "min_value",
+            "docs": [
+              "The smallest entry value a position may open with. With the caps, it limits how many can exist."
             ],
             "type": "u64"
           },

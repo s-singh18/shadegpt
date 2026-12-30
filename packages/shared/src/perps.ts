@@ -45,7 +45,7 @@ export interface MarketParams {
   maxLeverageX100: bigint;
   /** Liquidatable when equity < this share of the position's value at the mark. */
   maintMarginBps: bigint;
-  /** Ceiling on each side's total entry value, so one market can't use the whole pool. */
+  /** Ceiling on each side's total entry value, so one market can't use the whole pool. 0 takes no new positions. */
   maxSideValueQuote: bigint;
   /** Charged each side of the oracle mid, plus `kConfBps` of the oracle's own confidence. */
   spreadBps: bigint;
@@ -69,8 +69,16 @@ export interface PerpParams {
   maxProfitX100: bigint;
   /** How much of the oracle's confidence is charged as spread, in bps. */
   kConfBps: bigint;
+  /** The smallest entry value a position may open with. With the caps, it limits how many can exist. */
+  minValueQuote: bigint;
   markets: MarketParams[];
 }
+
+/**
+ * The most positions of the minimum size that the caps may allow on one side of all markets together.
+ * Liquidations run one at a time, and one price move can put a whole side under water (perps-sim.ts).
+ */
+export const MAX_SIDE_POSITIONS = 100n;
 
 /**
  * For devnet. The maintenance margin is all the time a liquidation has: once the price has moved that far
@@ -86,10 +94,11 @@ export const DEVNET_PERP_PARAMS: PerpParams = {
   borrowSlopeBpsPerHour: 1n, // 0.01%/h at 100% utilization ≈ 88% a year
   maxProfitX100: 100n,
   kConfBps: 10_000n,
+  minValueQuote: 30_000_000n,
   markets: [
-    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
-    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 750n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
-    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 750n, maxSideValueQuote: 1_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
   ],
 };
 
@@ -109,10 +118,24 @@ export function checkPerpParams(p: PerpParams): string | null {
     if (m.spreadBps < 0n || m.maxConfBps < 0n || p.kConfBps < 0n || widenBps(m.maxConfBps, m, p) >= BPS / 10n) return `${m.symbol}: the widest spread must be under 10%`;
     const equityAtOpenBps = (BPS * LEVERAGE_SCALE) / m.maxLeverageX100 - p.openCloseFeeBps - widenBps(m.maxConfBps, m, p);
     if (m.maintMarginBps <= 0n || m.maintMarginBps >= equityAtOpenBps) return `${m.symbol}: maintenance margin must be positive and below the equity of a max-leverage position`;
-    if (m.maxSideValueQuote <= 0n || m.maxSideValueQuote > U64_MAX) return `${m.symbol}: the open interest cap must be a positive u64`;
+    if (m.maxSideValueQuote < 0n || m.maxSideValueQuote > U64_MAX) return `${m.symbol}: the open interest cap must be a u64`;
   }
+  if (p.minValueQuote <= 0n || p.minValueQuote > U64_MAX) return "the smallest position must be a positive u64";
+  if (p.markets.reduce((sum, m) => sum + m.maxSideValueQuote, 0n) / p.minValueQuote > MAX_SIDE_POSITIONS) return `the caps leave room for more than ${MAX_SIDE_POSITIONS} of the smallest positions on one side`;
   return null;
 }
+
+/**
+ * Whether a pool with positions open may move from `now` to `next` (perps.rs `check_change`). The feeds,
+ * which aren't in these parameters, can't change either.
+ */
+export function checkPerpParamsChange(now: PerpParams, next: PerpParams): string | null {
+  if (now.maxProfitX100 !== next.maxProfitX100) return "the profit cap can't change: open positions locked their profit under it";
+  return checkPerpParams(next);
+}
+
+/** The parameters an order meets while the pool is paused: every cap is 0, so only opens are refused. */
+export const pausedParams = (p: PerpParams): PerpParams => ({ ...p, markets: p.markets.map((m) => ({ ...m, maxSideValueQuote: 0n })) });
 
 export interface Position {
   /** Index into PerpParams.markets. */
@@ -312,7 +335,7 @@ export interface OpenInput {
   isDelegate: boolean;
 }
 
-export type OpenRefusal = "delegate" | "market" | "has-position" | "empty" | "leverage" | "balance" | "market-cap" | "utilization" | "overflow";
+export type OpenRefusal = "delegate" | "market" | "has-position" | "empty" | "min-size" | "leverage" | "balance" | "market-cap" | "utilization" | "overflow";
 
 export interface OpenResult {
   ok: boolean;
@@ -340,6 +363,7 @@ export function openPosition(current: Position, side: PoolSide, input: OpenInput
   const price = openFillPrice(input.isLong, q);
   const value = valueDown(input.size, price);
   if (value === 0n) return refuse("empty");
+  if (value < p.minValueQuote) return refuse("min-size");
   if (value * LEVERAGE_SCALE > input.collateral * m.maxLeverageX100) return refuse("leverage");
   const fee = feeOn(value, p.openCloseFeeBps);
   const debit = input.collateral + fee;

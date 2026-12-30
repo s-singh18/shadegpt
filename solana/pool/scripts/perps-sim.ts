@@ -184,7 +184,8 @@ type Crowd = "always long" | "follows the week's trend" | "against the week's tr
  * functions, settling hourly. A position is closed at the worst price of the minute it goes under water.
  */
 function replayPool(bars: Bars[], crowd: Crowd, first: number, n: number) {
-  const p = P.DEVNET_PERP_PARAMS;
+  // Caps far above what fits, so the reserve is the limit, as the worst case for LPs needs.
+  const p: P.PerpParams = { ...P.DEVNET_PERP_PARAMS, markets: P.DEVNET_PERP_PARAMS.markets.map((m) => ({ ...m, maxSideValueQuote: 1_000_000_000_000n })) };
   const conf = 5n;
   const start: P.Reserves = { base: 100_000n * E9, quote: 0n };
   start.quote = (start.base * px(bars[0]!.close[first]!)) / E9;

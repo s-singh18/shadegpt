@@ -34,6 +34,23 @@ pub const START_NOTICE_SECS: i64 = 86_400;
 #[cfg(feature = "localnet")]
 pub const START_NOTICE_SECS: i64 = 3;
 
+/// How long a change to the parameters is public before it applies, so traders can close and LPs can leave.
+#[cfg(not(feature = "localnet"))]
+pub const PARAMS_DELAY_SECS: i64 = 86_400;
+#[cfg(feature = "localnet")]
+pub const PARAMS_DELAY_SECS: i64 = 3;
+
+/// The feeds markets 1 and 2 must price from on a Pyth pool: BTC/USD and ETH/USD.
+pub const PINNED_FEEDS: [[u8; 32]; MARKETS - 1] = [
+    [0xe6, 0x2d, 0xf6, 0xc8, 0xb4, 0xa8, 0x5f, 0xe1, 0xa6, 0x7d, 0xb4, 0x4d, 0xc1, 0x2d, 0xe5, 0xdb, 0x33, 0x0f, 0x7a, 0xc6, 0x6b, 0x72, 0xdc, 0x65, 0x8a, 0xfe, 0xdf, 0x0f, 0x4a, 0x41, 0x5b, 0x43],
+    [0xff, 0x61, 0x49, 0x1a, 0x93, 0x11, 0x12, 0xdd, 0xf1, 0xbd, 0x81, 0x47, 0xcd, 0x1b, 0x64, 0x13, 0x75, 0xf7, 0x9f, 0x58, 0x25, 0x12, 0x6d, 0x66, 0x54, 0x80, 0x87, 0x46, 0x34, 0xfd, 0x0a, 0xce],
+];
+
+/// The most positions of the minimum size that the caps may allow on one side of all markets together.
+/// Liquidations run one at a time, about 3 s each, and one price move can put a whole side under water: with
+/// 100, the worst moment since 2020 left up to 3.5% of their value uncovered; with 500, up to 11% (perps-sim.ts).
+pub const MAX_SIDE_POSITIONS: u128 = 100;
+
 /// Ceiling on `PerpParams::max_price_age_secs`. An old price is a free option for whoever trades on it.
 #[cfg(not(feature = "localnet"))]
 const MAX_PRICE_AGE_SECS: u64 = 300;
@@ -65,11 +82,11 @@ pub struct PerpMarketParams {
     pub spread_bps: u16,
     pub max_leverage_x100: u16,
     pub maint_margin_bps: u16,
-    /// Ceiling on each side's total entry value, in quote base units.
+    /// Ceiling on each side's total entry value, in quote base units. 0 takes no new positions.
     pub max_side_value: u64,
 }
 
-/// Mirrors perps.ts `PerpParams`. Fixed for the life of the pool.
+/// Mirrors perps.ts `PerpParams`. Changed by `set_perp_params`, after `PARAMS_DELAY_SECS`.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, InitSpace)]
 pub struct PerpParams {
     pub open_close_fee_bps: u16,
@@ -84,6 +101,8 @@ pub struct PerpParams {
     pub max_price_age_secs: u64,
     /// Anyone but the keeper may check a position for liquidation at most once per this many slots.
     pub liq_cooldown_slots: u64,
+    /// The smallest entry value a position may open with. With the caps, it limits how many can exist.
+    pub min_value: u64,
     pub markets: [PerpMarketParams; MARKETS],
 }
 
@@ -95,14 +114,25 @@ impl PerpParams {
         require!(self.max_profit_x100 > 0, PoolError::BadParams);
         require!((self.borrow_base_bps_per_hour as u64 + self.borrow_slope_bps_per_hour as u64) < BPS, PoolError::BadParams);
         require!(self.max_price_age_secs > 0 && self.max_price_age_secs <= MAX_PRICE_AGE_SECS && self.liq_cooldown_slots > 0, PoolError::BadParams);
+        let caps: u128 = self.markets.iter().map(|m| m.max_side_value as u128).sum();
+        require!(self.min_value > 0 && caps / self.min_value as u128 <= MAX_SIDE_POSITIONS, PoolError::BadParams);
         for m in &self.markets {
-            require!(m.max_leverage_x100 >= 100 && m.max_leverage_x100 <= 1_000 && m.max_side_value > 0, PoolError::BadParams);
+            require!(m.max_leverage_x100 >= 100 && m.max_leverage_x100 <= 1_000, PoolError::BadParams);
             let widest = self.widen_bps(m, m.max_conf_bps);
             require!(widest < BPS / 10, PoolError::BadParams);
             // A position opened at max leverage must not be liquidatable on the spot.
             let equity = (BPS * 100 / m.max_leverage_x100 as u64) as i64 - self.open_close_fee_bps as i64 - widest as i64;
             require!(m.maint_margin_bps > 0 && (m.maint_margin_bps as i64) < equity, PoolError::BadParams);
         }
+        Ok(())
+    }
+
+    /// Whether a pool with positions open may move to `next`. Not when a feed differs: a position would be
+    /// closed at another coin's price. Nor the profit cap: each position's maximum profit was locked under it.
+    pub fn check_change(&self, next: &PerpParams) -> Result<()> {
+        next.check()?;
+        let feeds = |p: &PerpParams| p.markets.map(|m| m.feed_id);
+        require!(feeds(self) == feeds(next) && self.max_profit_x100 == next.max_profit_x100, PoolError::FixedParam);
         Ok(())
     }
 
@@ -193,6 +223,11 @@ pub struct PerpBook {
     pub hold_quote: u64,
     pub hold_base: u64,
     pub revealed: [OpenInterest; MARKETS],
+    /// No new positions. Closing, adding collateral, liquidating and settling go on.
+    pub paused: bool,
+    pub next_params: PerpParams,
+    /// Unix seconds from which `apply_perp_params` works; 0 when no change is waiting.
+    pub next_params_at: i64,
     pub bump: u8,
 }
 
@@ -303,6 +338,22 @@ impl PerpBook {
         self.hold_base = t.locked_base.max(rb * util / BPS128).min(rb) as u64;
         self.util_quote_bps = utilization_bps(t.locked_quote, free);
         self.util_base_bps = utilization_bps(t.locked_base, rb);
+    }
+
+    /// The open interest caps the circuit gets. An order's kind is hidden, so the program can't refuse opens
+    /// itself while paused: a cap of 0 makes the circuit do it, and closes and collateral don't read the caps.
+    pub fn open_caps(&self) -> [u64; MARKETS] {
+        self.params.markets.map(|m| if self.paused { 0 } else { m.max_side_value })
+    }
+
+    /// Switch to the waiting parameters. Borrow so far is charged at the old rate.
+    pub fn apply_params(&mut self, now_ts: i64) -> Result<()> {
+        require!(self.next_params_at != 0 && now_ts >= self.next_params_at, PoolError::ParamsNotReady);
+        self.accrue(now_ts);
+        self.params = self.next_params;
+        self.next_params = PerpParams::default();
+        self.next_params_at = 0;
+        Ok(())
     }
 
     /// Store what a settle revealed and start the next epoch from it. Returns what the reserve now owes
@@ -665,7 +716,7 @@ pub fn start_perp(a: &mut Perp, order_pubkey: [u8; 32], order_nonce: u128, order
         .plaintext_bool(!b.seeded)
         .plaintext_bool(false);
     let m = &b.params.markets;
-    for v in ask.into_iter().chain(bid).chain(m.iter().map(|m| m.max_leverage_x100 as u64)).chain(m.iter().map(|m| m.max_side_value)) {
+    for v in ask.into_iter().chain(bid).chain(m.iter().map(|m| m.max_leverage_x100 as u64)).chain(b.open_caps()) {
         args = args.plaintext_u64(v);
     }
     for v in [
@@ -678,6 +729,7 @@ pub fn start_perp(a: &mut Perp, order_pubkey: [u8; 32], order_nonce: u128, order
         b.hold_base,
         b.params.open_close_fee_bps as u64,
         b.params.max_profit_x100 as u64,
+        b.params.min_value,
     ] {
         args = args.plaintext_u64(v);
     }
@@ -823,8 +875,9 @@ pub struct SetPerpPrice<'info> {
     pub perp_book: Box<Account<'info, PerpBook>>,
 }
 
+/// `set_keeper`, `set_perps_paused` and `set_perp_params`.
 #[derive(Accounts)]
-pub struct SetKeeper<'info> {
+pub struct ManagePerps<'info> {
     pub lp_authority: Signer<'info>,
     #[account(has_one = lp_authority @ PoolError::NotAuthorized)]
     pub pool: Box<Account<'info, Pool>>,
@@ -836,6 +889,17 @@ pub struct SetKeeper<'info> {
 pub struct ApplyKeeper<'info> {
     #[account(mut)]
     pub perp_book: Box<Account<'info, PerpBook>>,
+}
+
+#[derive(Accounts)]
+pub struct ApplyPerpParams<'info> {
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, has_one = pool @ PoolError::WrongAccount)]
+    pub perp_book: Box<Account<'info, PerpBook>>,
+    #[account(address = pool.reserve_base @ PoolError::WrongAccount)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(address = pool.reserve_quote @ PoolError::WrongAccount)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
 }
 
 #[derive(Accounts)]
@@ -1005,7 +1069,7 @@ mod tests {
 
     /// perps.ts `DEVNET_PERP_PARAMS`.
     fn params() -> PerpParams {
-        let m = PerpMarketParams { feed_id: [1; 32], max_conf_bps: 50, spread_bps: 2, max_leverage_x100: 300, maint_margin_bps: 500, max_side_value: 1_000_000_000_000 };
+        let m = PerpMarketParams { feed_id: [1; 32], max_conf_bps: 50, spread_bps: 2, max_leverage_x100: 300, maint_margin_bps: 500, max_side_value: 1_000_000_000 };
         PerpParams {
             open_close_fee_bps: 6,
             liq_fee_bps: 50,
@@ -1017,6 +1081,7 @@ mod tests {
             k_conf_bps: 10_000,
             max_price_age_secs: 15,
             liq_cooldown_slots: 150,
+            min_value: 30_000_000,
             markets: [m; MARKETS],
         }
     }
@@ -1094,10 +1159,43 @@ mod tests {
         assert!(with(|p| p.markets[1].max_leverage_x100 = 1_100).is_err(), "over 10x");
         assert!(with(|p| p.markets[1].max_leverage_x100 = 99).is_err());
         assert!(with(|p| p.markets[2].maint_margin_bps = 3_300).is_err(), "liquidatable as soon as it opens");
-        assert!(with(|p| p.markets[0].max_side_value = 0).is_err());
+        assert!(with(|p| p.markets[0].max_side_value = 0).is_ok(), "a market can be closed to new positions");
+        assert!(with(|p| p.min_value = 0).is_err());
+        assert!(with(|p| p.markets[0].max_side_value = 1_030_000_000).is_err(), "room for 101 of the smallest positions");
         assert!(with(|p| p.max_price_age_secs = 0).is_err());
         assert!(with(|p| p.k_conf_bps = u16::MAX).is_ok(), "50 bps of confidence charged 6.5 times is still under 10%");
         assert!(with(|p| p.markets[0].spread_bps = 1_000).is_err());
+    }
+
+    #[test]
+    fn a_pause_refuses_opens_through_the_caps() {
+        let mut b = book();
+        assert_eq!(b.open_caps(), [1_000_000_000; MARKETS]);
+        b.paused = true;
+        assert_eq!(b.open_caps(), [0; MARKETS]);
+    }
+
+    #[test]
+    fn a_change_waits_charges_the_old_rate_until_then_and_keeps_what_positions_rely_on() {
+        let p = params();
+        let with = |f: fn(&mut PerpParams)| {
+            let mut n = params();
+            f(&mut n);
+            p.check_change(&n)
+        };
+        assert!(with(|n| n.markets[1].max_side_value = 0).is_ok());
+        assert!(with(|n| n.markets[1].maint_margin_bps = 900).is_ok());
+        assert!(with(|n| n.max_profit_x100 = 200).is_err(), "more than was locked");
+        assert!(with(|n| n.markets[1].feed_id = [2; 32]).is_err());
+        assert!(with(|n| n.min_value = 1).is_err(), "still checked as a whole");
+
+        let next = PerpParams { borrow_slope_bps_per_hour: 100, ..p };
+        let mut b = PerpBook { util_quote_bps: 10_000, accrued_at: 1_000, next_params: next, next_params_at: 4_600, ..book() };
+        assert!(b.apply_params(4_599).is_err());
+        b.apply_params(4_600).unwrap();
+        assert_eq!((b.index_quote, b.accrued_at, b.params.borrow_slope_bps_per_hour, b.next_params_at), (100_000, 4_600, 100, 0), "an hour at 1 bp");
+        assert_eq!(b.indexes(8_200).0, 100_000 + 10_000_000);
+        assert!(b.apply_params(9_000).is_err(), "nothing waits any more");
     }
 
     #[test]

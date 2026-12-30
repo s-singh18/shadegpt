@@ -17,6 +17,7 @@ import {
   bookTotals,
   borrowFee,
   checkPerpParams,
+  checkPerpParamsChange,
   closePosition,
   emptyBook,
   epochLimits,
@@ -25,6 +26,7 @@ import {
   liquidationPrice,
   lpNav,
   openPosition,
+  pausedParams,
   pnlAt,
   previewOpen,
   swappableReserves,
@@ -78,6 +80,16 @@ describe("perp params", () => {
   it("refuses a utilization and buffer that together pass the whole reserve", () => {
     expect(checkPerpParams({ ...P, maxUtilizationBps: 9_800n })).toMatch(/buffer/);
   });
+  it("keeps the caps and the smallest position from allowing more positions than can be liquidated in time", () => {
+    expect(checkPerpParams({ ...P, minValueQuote: 0n })).toMatch(/smallest/);
+    expect(checkPerpParams({ ...P, minValueQuote: 29n * USDC })).toMatch(/more than 100/); // $3,000 of caps ÷ $29 = 103
+    expect(checkPerpParams(market({ maxSideValueQuote: 0n }))).toBeNull();
+  });
+  it("lets a live pool change its settings, but not the profit cap positions were opened under", () => {
+    expect(checkPerpParamsChange(P, market({ maxSideValueQuote: 0n }))).toBeNull();
+    expect(checkPerpParamsChange(P, { ...P, maxProfitX100: 200n })).toMatch(/profit cap/);
+    expect(checkPerpParamsChange(P, { ...P, minValueQuote: 1n })).toMatch(/more than 100/);
+  });
 });
 
 describe("open", () => {
@@ -129,7 +141,20 @@ describe("open", () => {
     const a = open({ market: BTC, size: 6_000_000n }, small);
     const b = open({ market: ETH, size: 150_000_000n }, a.side);
     expect([a.ok, b.ok]).toEqual([true, true]);
-    expect(open({ isLong: false, size: 10_000_000n, collateral: 1n * USDC }, b.side).refusal).toBe("utilization");
+    expect(open({ isLong: false, size: 300_000_000n, collateral: 10n * USDC }, b.side).refusal).toBe("utilization");
+  });
+
+  it("refuses a position under the minimum, and takes one at it", () => {
+    expect(open({ size: 299_999_999n }).refusal).toBe("min-size"); // a unit under $30
+    expect(open({ size: 300_000_000n }).ok).toBe(true);
+  });
+
+  it("refuses only opens while paused", () => {
+    const paused = pausedParams(P);
+    const held = open();
+    expect(openPosition(NO_POSITION, pool(), input(), paused).refusal).toBe("market-cap");
+    expect(addCollateral(held.position, held.side, 1n * USDC, 10n * USDC, paused).ok).toBe(true);
+    expect(closePosition(held.position, held.side, Q100, IDX0, paused).ok).toBe(true);
   });
 
   it("refuses a SOL long the reserve can't back with SOL", () => {
@@ -228,7 +253,7 @@ describe("add collateral", () => {
     const small = pool({ quote: 1_000n * USDC, base: 0n });
     const a = open({ market: BTC, size: 6_000_000n }, small);
     const b = open({ market: ETH, size: 150_000_000n }, a.side);
-    expect(open({ market: BTC, size: 60_000n, collateral: 1n * USDC }, b.side).refusal).toBe("utilization");
+    expect(open({ market: BTC, size: 600_000n, collateral: 10n * USDC }, b.side).refusal).toBe("utilization");
     expect(addCollateral(b.position, b.side, 40n * USDC, 100n * USDC, P).ok).toBe(true);
     expect(addCollateral(b.position, b.side, 60n * USDC, 100n * USDC, P).ok).toBe(false); // past the 5% buffer
   });

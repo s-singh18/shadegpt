@@ -477,6 +477,7 @@ mod circuits {
         pub hold_base: u64,
         pub fee_bps: u64,
         pub max_profit_x100: u64,
+        pub min_value: u64,
     }
 
     fn no_position() -> Position {
@@ -686,6 +687,7 @@ mod circuits {
             && size > 0
             && coll > 0
             && value > 0
+            && value >= (pp.min_value as u128)
             && value * LEVERAGE_SCALE <= coll * pick(&mp.max_leverage_x100, market)
             && debit <= (b.quote as u128)
             && s_value + value <= pick(&mp.max_side_value, market)

@@ -52,6 +52,9 @@ import {
   sharesToBurn,
   shieldFromVaultIxs,
   valueOfShares,
+  PYTH_SOL_USD_FEED_ID,
+  PYTH_SOL_USD_PUSH_ACCOUNT,
+  pythPushAccount,
   refreshPriceIx,
   revokeLedgerDelegateIx,
   sellOut,
@@ -101,6 +104,12 @@ function expectMatchesIdl(name: string, ix: { data?: ArrayLike<number> & { slice
     if (a.address) expect(ix.accounts![i]!.address).toBe(a.address);
   });
 }
+
+describe("Pyth's push accounts", () => {
+  it("are derived as the receiver SDK does", async () => {
+    expect(await pythPushAccount(PYTH_SOL_USD_FEED_ID)).toBe(PYTH_SOL_USD_PUSH_ACCOUNT);
+  });
+});
 
 describe("shade_pool instructions", () => {
   it("uses Anchor's discriminators", () => {

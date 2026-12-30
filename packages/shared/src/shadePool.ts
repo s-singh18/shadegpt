@@ -67,6 +67,19 @@ export const DEVNET_PYTH_SOL_USD_ACCOUNTS = ["7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwa
  * it is the account a swap refreshes from once a fresh price has been posted.
  */
 export const PYTH_SOL_USD_PUSH_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
+/** The feeds a pool's perps price from, by market: SOL, BTC, ETH. The program pins the last two (perps.rs `PINNED_FEEDS`). */
+export const PERP_FEED_IDS: readonly string[] = [
+  PYTH_SOL_USD_FEED_ID,
+  "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+  "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+];
+/** Pyth's push oracle program, which owns the address (not the data) of each feed's push account. */
+export const PYTH_PUSH_PROGRAM = "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT";
+/** A feed's shard-0 push account: where a posted price is written, and refreshed from. */
+export async function pythPushAccount(feedId: string): Promise<Address> {
+  const id = Uint8Array.from(feedId.match(/../g)!, (h) => parseInt(h, 16));
+  return (await getProgramDerivedAddress({ programAddress: address(PYTH_PUSH_PROGRAM), seeds: [new Uint8Array(2), id] }))[0];
+}
 
 /**
  * The pool's circuits. v2 (2026-12-25) added reserve shares to every balance, so each circuit was
