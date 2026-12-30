@@ -120,6 +120,8 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - **A limit on positions.** Every position is worth at least `min_value` when it opens (checked in the circuit), and the caps of all markets together may be at most 100 times that (`MAX_SIDE_POSITIONS`). So at most 100 positions can face the same way. On devnet settings: $30 at least, $1,000 a side in each market.
 - **Pinned feeds.** On a pool priced by Pyth, `init_perps` accepts only Pyth's BTC/USD and ETH/USD feeds (`PINNED_FEEDS`).
 
+**Turning perps on.** `/pool/sol-usdc` → **Admin** tab → **Pool admin** → **Set up perps**, for the pool's LP wallet only (`app/components/pool/PerpsSetup.tsx`, checks in `app/lib/perps/setup.ts`). It asks for the keeper's two public keys, which the agent prints at boot with `PERP_KEEPER=1`, the smallest position and each market's cap. It can't be undone, and afterwards the pool settles only with the perps circuits, so the form refuses until those are registered and an epoch has just settled. It warns when the pool is too small for one position, when other LPs get their day's notice, and when the pool's stall limit is short.
+
 **Compute units.** Queuing an order or a liquidation takes about 160,000 to 185,000, close to the 200,000 an instruction gets by default, and the exact figure varies with the accounts' addresses. One order on localnet went over. Send `perpComputeLimitIx()` first in any transaction that queues a perps computation, as the app and the agent do.
 
 **What keeps the pool able to pay.** Orders in one epoch can't see each other, so each settle fixes, from the revealed totals, the most opens may lock (`open_cap_quote`) and what swaps and withdrawals must leave (`hold_quote`, `hold_base`). The swap and provide circuits are unchanged: they are told only the part of the reserve they may use. `settle_epoch` is refused on a pool with perps; `settle_perp_epoch` replaces it.
@@ -153,7 +155,7 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - Those totals miss the epoch that never settled, so they can keep too much: a position closed or paid in it is still listed. After a second `lp_exit_delay_slots`, everything left belongs to the shares. **Owners must claim positions before then.**
 - **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window. It is paid from the reserve although its collateral is still in custody, which costs LPs that amount.
 
-**Before mainnet:** liquidations still run one at a time. The limit of 100 positions a side keeps the queue to the table's 100 column, but it also ties the pool's size to its smallest position ($1M of caps means $10,000 at least), so a large pool needs several checks in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; settings can only be changed by script (the app has a pause button, but no form for the rest); a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
+**Before mainnet:** liquidations still run one at a time. The limit of 100 positions a side keeps the queue to the table's 100 column, but it also ties the pool's size to its smallest position ($1M of caps means $10,000 at least), so a large pool needs several checks in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; settings can only be changed by script once perps are on (the app has a pause button, but no form for the rest); a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
 
 ### Oracle landscape on Solana devnet, measured 2026-12-23
 
@@ -285,6 +287,8 @@ scripts/perps-localnet.sh pause            # no new positions, until `resume`
 scripts/perps-localnet.sh cap BTC 0        # announce a new cap a side, in USD; the keeper applies it
 ```
 
+**To try the setup form:** `SETUP=1 scripts/perps-localnet.sh` leaves perps off and gives the pool to a throwaway LP wallet. It prints how to use that wallet in the browser, and the keeper's keys to type in.
+
 **With real price posting:** `PYTH=1 scripts/perps-localnet.sh` copies Pyth's receiver, Wormhole and push-oracle programs from devnet (reads only, `scripts/pyth-localnet.ts`) and starts a pool that takes prices from Pyth alone. The app then posts them before each order, as it would on devnet. It needs `PYTH_API_KEY` in the environment; the poster key is a throwaway. `price` does nothing useful there.
 
 - **To see a refusal from the chain,** open two $300 ETH longs in one epoch (about a minute). ETH is capped at $500 a side, and the app sees only the last epoch's totals, so the second passes the preview and the circuit refuses it. An idle epoch settles right after its first order, so place both just after a settle.
@@ -305,7 +309,8 @@ Build order matters: `circuit_hash!` reads `build/<name>.hash` at compile time, 
 
 ```sh
 arcium build --skip-program --skip-keys-sync       # circuits
-anchor build --ignore-keys                         # devnet program: check e_flags (ELF offset 48) is 0x3
+anchor build --ignore-keys 2>&1 | tee build.log    # devnet program: check e_flags (ELF offset 48) is 0x3
+scripts/check-stack.sh build.log                   # refuse a build whose functions overflow the stack
 mkdir -p target/devnet && cp target/deploy/shade_pool.so target/idl/shade_pool.json target/devnet/
 anchor build --ignore-keys -- --features localnet  # back to the localnet build for the local suite
 ```
@@ -321,6 +326,31 @@ solana program deploy target/devnet/shade_pool.so \
 ```
 
 Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README for the flags) to initialise the MXE. Keygen on the devnet cluster can take minutes; the test waits up to 5.
+
+### Perps on devnet: cost and order (worked out 2026-12-29, nothing deployed)
+
+Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with perps is 1,481,712.
+
+| What | SOL | Paid by |
+|---|---|---|
+| Program growth, 364,152 bytes | 0.9377, locked | deployer `4SQP…DvPQ` |
+| Upload fees, about 1,470 transactions | about 0.007 | deployer |
+| Three perps circuits (`perp_v3`, `liquidate_v3`, `settle_epoch_v3`) | about 0.003, locked | deployer |
+| `init_perps` | 0.003, locked | the pool's LP wallet |
+| **Total spent** | **about 0.95** | |
+| Upload buffer | 3.8158, returned when the upgrade lands | deployer |
+| Keeper's fee balance | about 0.05, a float | |
+
+- **The deployer needs about 4.8 SOL at the peak** and held 0.2423, so it has to be sent about 4.6 first; about 3.8 comes back.
+- **A trader pays** 0.002 SOL of rent the first time they use each of their three slots, then about 0.00002 an order. BTC's and ETH's Pyth push accounts already exist.
+- **A smaller build doesn't work.** Optimising for size (`opt-level = "s"`) would save 0.6 SOL, but `perp_v3_callback` and `liquidate_v3_callback` then need 4,288 bytes of stack against a limit of 4,096. On localnet the first order's callback reported success and saved nothing, which left the pool stuck. `scripts/check-stack.sh` catches this.
+
+**Order:** publish `perp_v3`, `liquidate_v3` and `settle_epoch_v3` under the tag `shade-pool-circuits-v3`; upgrade the program; `scripts/devnet-comp-defs.ts` with the new IDL; start the agent with `PERP_KEEPER=1 POOL_KEEPER=1 EXECUTION_ENABLED=1` and fund the keeper; add liquidity; **Set up perps** in the app.
+
+**The app's pool (`7Fow…3fa6`) isn't ready for perps as it stands:**
+- It holds 0.648 SOL and 21.5 USDC, about $60. That fits one $30 SOL long and no $30 short. Add liquidity or lower the smallest position in the form.
+- Its `stall_slots` is 40. If the cluster answers nothing for about 16 s while a request waits, anyone can put the pool in exit mode, for good. The program can't change it, and there is one oracle pool per pair of tokens. The curve pools use 216,000 (a day).
+- Other accounts hold 0.5% of its shares, so trading opens a day after `init_perps`.
 
 ### Test on devnet
 
