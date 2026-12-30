@@ -1,5 +1,5 @@
 // Spike program for docs/arcium-spike.md: an encrypted per-user ledger, batched swaps against a
-// pool, and the commitment escape hatch (docs/solana-arcium-handoff.md, "Phase 1 decisions").
+// pool, and the commitment escape hatch (phase 1 decision 4 of the move to Solana, in ROADMAP.md).
 //
 // Simplifications, on purpose (this is not the production program):
 //   - Custody is two public counters on the pool, not SPL token accounts. Token transfers are

@@ -1,4 +1,4 @@
-// ShadeGPT.AI per-user trading vault (phase 4 of docs/solana-arcium-handoff.md).
+// ShadeGPT.AI per-user trading vault (phase 4 of the move to Solana; see solana/README.md).
 //
 // One vault per wallet, a PDA at ["vault", owner]. Its tokens sit in the vault PDA's own associated
 // token accounts, so wallets, explorers and Jupiter's `destinationTokenAccount` all see them.

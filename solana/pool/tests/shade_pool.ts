@@ -1,6 +1,6 @@
 // shade_pool on Arcium (M1: SPL custody, settle moves real tokens, protocol liquidity, delegate
 // caps, escape hatch; M2: Pyth pricing; v2: users' shares of the reserve, moved in and out of custody
-// by encrypted `provide` orders netted with the swaps). Plan: docs/handoff-confidential-swap-pool.md.
+// by encrypted `provide` orders netted with the swaps). Design: solana/pool/README.md.
 //
 // Localnet (ARCIUM_CLUSTER_OFFSET=0, the `localnet` feature build): the main pool is priced by the
 // set_price stub and the escape-hatch test stops the cluster's Docker nodes.

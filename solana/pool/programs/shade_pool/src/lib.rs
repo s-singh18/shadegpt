@@ -15,7 +15,7 @@
 //                         (encrypted in their ledgers). Protocol liquidity actions touch only these,
 //                         so they can never reach custody.
 //
-// Promoted from spikes/arcium_ledger (docs/arcium-spike.md). Plan: docs/handoff-confidential-swap-pool.md.
+// Promoted from spikes/arcium_ledger (docs/arcium-spike.md). Design: solana/pool/README.md.
 //
 // Custody rules (memory: solana-vault-decisions, arcium-cluster-exit-decision):
 //   - Only the owner withdraws, and only to a token account the owner controls.

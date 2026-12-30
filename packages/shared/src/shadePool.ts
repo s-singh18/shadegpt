@@ -43,7 +43,7 @@ export { RescueCipher };
 
 // ---- constants ----------------------------------------------------------------------------------
 
-/** Deployed 2026-12-24 (docs/handoff-shade-pool-devnet.md). The localnet build uses 9jq8…fLcan. */
+/** Deployed 2026-12-24. The localnet build uses 9jq8…fLcan. */
 export const DEVNET_SHADE_POOL_PROGRAM_ID = "FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo";
 export const LOCALNET_SHADE_POOL_PROGRAM_ID = "9jq8yjLzeEJVsPUJZ3PQNoA9Ncz16F5JCu8w7K5fLcan";
 /** Arcium's devnet cluster (solana/pool/Arcium.toml). Localnet is 0. */

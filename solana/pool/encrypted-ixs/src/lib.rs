@@ -1,7 +1,7 @@
 // shade_pool circuits (v2): an encrypted per-user ledger that swaps against our own pool at an
 // oracle price, and lets users move shielded funds into the pool's reserve for shares of it, batched
 // so only each epoch's net flow is revealed. Promoted from spikes/arcium_ledger (docs/arcium-spike.md);
-// the plan is docs/handoff-confidential-swap-pool.md.
+// the design is solana/pool/README.md.
 //
 // State, all ciphertext on chain:
 //   - per user: Enc<Mxe, Balances> = custody (quote, base: tradable) and reserve shares (earning
