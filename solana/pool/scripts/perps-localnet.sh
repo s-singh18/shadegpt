@@ -5,6 +5,11 @@
 #   scripts/perps-localnet.sh fund <address>   10 SOL and 5,000 test USDC
 #   scripts/perps-localnet.sh price SOL -30%   hold a market at a price moved by that much
 #   scripts/perps-localnet.sh price live       follow the live prices again
+#   scripts/perps-localnet.sh pause | resume   stop or resume new positions
+#   scripts/perps-localnet.sh cap BTC 0        announce a new limit per side, in USD; the keeper applies it
+#
+# PYTH=1 loads Pyth's own programs (copied from devnet) instead, and prices come only from the app posting
+# them, as on devnet. It needs PYTH_API_KEY in the environment.
 #
 # Needs a localnet build (README.md "Build and test (localnet)").
 set -u
@@ -25,6 +30,11 @@ if echo "$RUNNING" | grep -q arx; then echo "Arcium nodes are already running, s
 RUN=target/perps-localnet; mkdir -p $RUN; rm -f $RUN/state.json $RUN/stdin
 cp Anchor.toml $RUN/Anchor.toml # `arcium localnet` rewrites it
 mkfifo $RUN/stdin; sleep 1000000 > $RUN/stdin & HOLD=$!
+if [ "${PYTH:-}" = 1 ]; then
+  [ -n "${PYTH_API_KEY:-}" ] || { echo "PYTH=1 needs PYTH_API_KEY"; kill $HOLD; exit 1; }
+  $TSX scripts/pyth-localnet.ts > $RUN/pyth.toml || { kill $HOLD; exit 1; }
+  { echo; cat $RUN/pyth.toml; } >> Anchor.toml
+fi
 arcium localnet --skip-build < $RUN/stdin > $RUN/localnet.log 2>&1 & NET=$!
 stop() {
   trap - EXIT INT TERM
