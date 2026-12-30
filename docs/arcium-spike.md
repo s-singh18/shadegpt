@@ -2,7 +2,7 @@
 
 _Run 2026-12-21 on the Arcium localnet; circuits moved off-chain 2026-12-23; ported to Arcium 0.20.0-rc.4 and run on **devnet** 2026-12-23 ([below](#devnet-run-2026-12-23-arcium-0200-rc4))._
 
-Phase 2 of the [Solana + Arcium handoff](solana-arcium-handoff.md) asks two things. Can we build swap option C, our own MXE ledger of encrypted per-user balances that reveals only each epoch's net flow? And does the commitment escape hatch from phase 1 decision 4 work when the Arcium cluster stalls? The code is in [`spikes/arcium_ledger/`](../spikes/arcium_ledger/README.md), which sits outside the pnpm workspace.
+Phase 2 of the move to Solana with Arcium ([ROADMAP.md](../ROADMAP.md)) asks two things. Can we build swap option C, our own MXE ledger of encrypted per-user balances that reveals only each epoch's net flow? And does the commitment escape hatch from phase 1 decision 4 work when the Arcium cluster stalls? The code is in [`spikes/arcium_ledger/`](../spikes/arcium_ledger/README.md), which sits outside the pnpm workspace.
 
 ## Verdict: go, on localnet and devnet
 

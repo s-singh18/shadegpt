@@ -1,5 +1,6 @@
 "use client";
 import { encodeOpening } from "@shade/shared";
+import { sharesProof } from "@shade/shared/privateAccount";
 import { useCallback, useSyncExternalStore } from "react";
 import { askCredits, pollCredits, setSharesDeposit, sharesDeposit, subscribeShares } from "@/lib/client/aiCredits";
 import { pollKeys, useLedger, useLedgerKey, usePolling, useShadePool } from "@/lib/client/hooks";
@@ -22,7 +23,7 @@ export function useAiCredits() {
   const key = useLedgerKey();
 
   const opened = sharing && key && mxe && ledger?.funded && !ledger.exited ? openLedger(ledger, key, mxe) : null;
-  const opening = opened?.verified ? encodeOpening(opened) : null;
+  const opening = ledger?.commitment && opened?.verified ? encodeOpening(sharesProof(ledger, opened)) : null;
 
   const load = useCallback(() => pollCredits({ accountId: accountId!, enclavePubKey: enclavePubKey!, receiptKey: receiptKey! }, opening), [accountId, enclavePubKey, receiptKey, opening]);
   const on = !!accountId && !!enclavePubKey && !!receiptKey;

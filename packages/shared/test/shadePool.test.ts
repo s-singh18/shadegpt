@@ -120,7 +120,7 @@ describe("shade_pool instructions", () => {
 
   it("encodes every instruction's accounts as the IDL lists them", async () => {
     const [a, b, c, d, e] = [keyOf(3), keyOf(4), keyOf(5), keyOf(6), keyOf(7)];
-    expectMatchesIdl("init_pool", await initPoolIx({ programId: cfg.programId, payer: a, baseMint: cfg.baseMint, quoteMint: cfg.quoteMint, params: DEVNET_APP_POOL_PARAMS }));
+    expectMatchesIdl("init_pool", await initPoolIx({ programId: cfg.programId, payer: a, baseMint: cfg.baseMint, quoteMint: cfg.quoteMint, params: DEVNET_APP_POOL_PARAMS, hub: true }));
     expectMatchesIdl("init_ledger", initLedgerIx({ programId: cfg.programId, owner: a, pool: b, ledger: c, x25519: new Uint8Array(32) }));
     expectMatchesIdl("deposit", await depositIx({ cfg, payer: a, pool: b, ledger: c, source: d, custody: e, offset: 1n, isBase: true, amount: 5n }));
     const order = encryptOrder(new Uint8Array(32).fill(1), hex(vectors.x25519.mxePk), true, 10n);

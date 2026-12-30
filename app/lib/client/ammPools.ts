@@ -5,9 +5,9 @@
 import {
   type AmmConfigState,
   type AmmSlotState,
-  type LedgerState,
   POOL_PRICE_SOURCE_OFFSET,
   type PoolState,
+  HUB_FLAG,
   SHADE_POOL_AMM_CIRCUITS,
   type ShadePoolConfig,
   ammConfigAddress,
@@ -17,11 +17,9 @@ import {
   curvePoolRange,
   decodeAmmConfig,
   decodeAmmSlot,
-  decodeLedger,
   decodeMxeX25519,
   decodePool,
   isCurvePool,
-  ledgerAddress,
   mxeAddress,
 } from "@shade/shared/shadePool";
 import { WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
@@ -29,7 +27,8 @@ import { MIN_LOCKED_SHARES, type PricingReserves, pricingReserves } from "@shade
 import { address, getBase58Decoder } from "@solana/kit";
 import { rpc } from "./solana";
 import { CREATE_ACCOUNT_BYTES, type CreateRent } from "./curveTrade";
-import { SHADE_POOL } from "./shadePool";
+import { hubAddress, hubCustodyAddress } from "@shade/shared/shadeHub";
+import { SHADE_POOL, readAccountIn } from "./shadePool";
 
 export interface CurvePool {
   address: string;
@@ -52,7 +51,9 @@ export interface CurvePool {
 }
 
 /** The circuits a curve pool needs: shield, unshield and settle are shared with the oracle pool. */
-const CURVE_POOL_CIRCUITS = ["deposit_v2", "withdraw_v2", "settle_epoch_v2", ...SHADE_POOL_AMM_CIRCUITS] as const;
+const CURVE_POOL_CIRCUITS = ["settle_epoch_v2", "deposit_v2", "withdraw_v2", ...SHADE_POOL_AMM_CIRCUITS] as const;
+/** The same once a pool is on the hub. */
+const HUB_CURVE_POOL_CIRCUITS = ["settle_epoch_v2", "deposit_v5", "withdraw_v5", "swap_amm_v5", "provide_amm_v5"] as const;
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const tokenAmount = (data: Uint8Array | null) => (data ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
@@ -78,16 +79,19 @@ async function accounts(addrs: string[]): Promise<(Uint8Array | null)[]> {
 export async function readCurvePools(): Promise<CurvePool[]> {
   const cfg = SHADE_POOL;
   if (!cfg) return [];
-  const found = await rpc
-    .getProgramAccounts(address(cfg.programId), {
-      encoding: "base64",
-      commitment: "confirmed",
-      filters: [
-        { memcmp: { offset: 0n, bytes: bs58(accountDiscriminator("Pool")) as never, encoding: "base58" } },
-        { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: bs58(Uint8Array.of(2)) as never, encoding: "base58" } },
-      ],
-    })
-    .send();
+  // On the hub or not, a curve pool's price source differs by a flag.
+  const read = (source: number) =>
+    rpc
+      .getProgramAccounts(address(cfg.programId), {
+        encoding: "base64",
+        commitment: "confirmed",
+        filters: [
+          { memcmp: { offset: 0n, bytes: bs58(accountDiscriminator("Pool")) as never, encoding: "base58" } },
+          { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: bs58(Uint8Array.of(source)) as never, encoding: "base58" } },
+        ],
+      })
+      .send();
+  const found = (await Promise.all([read(2), read(2 | HUB_FLAG)])).flat();
   const pools = found.map((a) => ({ address: String(a.pubkey), state: decodePool(b64(a.account.data[0])) })).filter((p) => isCurvePool(p.state));
   return withDetails(pools);
 }
@@ -128,11 +132,12 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
   const configs = await Promise.all(pools.map((p) => ammConfigAddress(cfg.programId, p.address)));
   const slots = await Promise.all(pools.map((p) => ammSlotAddress(cfg.programId, p.state.baseMint, p.state.quoteMint, BigInt(p.state.feeBps))));
   const tokens = pools.flatMap((p) => [p.state.reserveBase, p.state.reserveQuote, p.state.custodyBase, p.state.custodyQuote]);
-  const shared = [await mxeAddress(cfg.programId), ...(await Promise.all(CURVE_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c))))];
+  const shared = [await mxeAddress(cfg.programId), ...(await Promise.all([...CURVE_POOL_CIRCUITS, ...HUB_CURVE_POOL_CIRCUITS].map((c) => compDefAddress(cfg.programId, c))))];
   const data = await accounts([...configs, ...slots, ...tokens, ...shared]);
   const [mxe, ...defs] = data.slice(data.length - shared.length);
   const mxeKey = mxe ? decodeMxeX25519(mxe) : null;
-  const compDefsReady = defs.every((d) => d !== null);
+  const have = (from: number, n: number) => defs.slice(from, from + n).every((d) => d !== null);
+  const [ownReady, hubReady] = [have(0, CURVE_POOL_CIRCUITS.length), have(CURVE_POOL_CIRCUITS.length, HUB_CURVE_POOL_CIRCUITS.length)];
   const slot = BigInt(await rpc.getSlot({ commitment: "confirmed" }).send());
   const n = pools.length;
   return pools
@@ -152,7 +157,7 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
         custody: { base: t(2), quote: t(3) },
         slot,
         mxeKey,
-        compDefsReady,
+        compDefsReady: p.state.onHub ? hubReady : ownReady,
         range,
         pricing: pricingReserves(t(0), t(1), range.priceMin, range.priceMax, p.state.baseScale),
       };
@@ -215,10 +220,14 @@ export { ammConfigAddress };
 /** The config the shared instruction builders take, for this pool's own pair. */
 export const curvePoolConfig = (state: Pick<PoolState, "baseMint" | "quoteMint">): ShadePoolConfig => ({ ...SHADE_POOL!, baseMint: state.baseMint, quoteMint: state.quoteMint });
 
-/** Your ledger on one curve pool (ledgers are per pool), still encrypted. Null before your first shield. */
-export async function readCurveLedger(pool: string, owner: string): Promise<LedgerState | null> {
-  const [data] = await accounts([await ledgerAddress(SHADE_POOL!.programId, pool, owner)]);
-  return data ? decodeLedger(data) : null;
+/** Your private account in one curve pool, still encrypted. Null before your first shield. */
+export const readCurveLedger = readAccountIn;
+
+/** Whether the deployed program has the hub, and if so which of these mints still need a custody account there. */
+export async function readHubFor(mints: string[]): Promise<{ newCustody: string[] } | undefined> {
+  const id = SHADE_POOL!.programId;
+  const [hub, ...custody] = await accounts([await hubAddress(id), ...(await Promise.all(mints.map((m) => hubCustodyAddress(id, m))))]);
+  return hub ? { newCustody: mints.filter((_, i) => !custody[i]) } : undefined;
 }
 
 /**

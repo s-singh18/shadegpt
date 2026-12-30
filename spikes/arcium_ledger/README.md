@@ -1,7 +1,7 @@
 # Arcium ledger spike (phase 2)
 
-A throwaway program that answers the phase 2 go/no-go questions in
-[docs/solana-arcium-handoff.md](../../docs/solana-arcium-handoff.md). It covers:
+A throwaway program that answers the phase 2 go/no-go questions of the
+move to Solana with Arcium ([ROADMAP.md](../../ROADMAP.md)). It covers:
 
 - an encrypted per-user ledger;
 - swaps batched against a pool, with only each epoch's net flow revealed;

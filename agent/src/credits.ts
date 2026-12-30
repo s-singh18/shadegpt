@@ -18,7 +18,8 @@ import {
   tierFor,
   usageCostMicros,
 } from "@shade/shared";
-import { type Opening, openingMatches, valueOfShares } from "@shade/shared/shadePool";
+import { type PrivateAccount, sharesProofMatches } from "@shade/shared/privateAccount";
+import { type Opening, valueOfShares } from "@shade/shared/shadePool";
 import { z } from "zod";
 
 export interface TokenUsage {
@@ -57,6 +58,8 @@ interface Deposit {
   /** Reply keys that came with a valid opening, which only the owner has: they may read the account's usage. */
   replyKeys: string[];
 }
+/** The account a proof is about, as read from chain. */
+type Proved = Pick<PrivateAccount, "owner" | "commitment"> & Partial<Pick<PrivateAccount, "hub">>;
 const MAX_REPLY_KEYS = 5;
 const REVALUE_MS = 3_600_000;
 
@@ -142,16 +145,25 @@ export class CreditMeter {
    * account's own ledger. The caller reads `ledger` and `pool` from chain, never from the request.
    * `replyKey` is the key that came with an opening from the browser.
    */
-  prove(accountId: string, opening: Opening, ledger: { owner: string; commitment: Uint8Array }, pool: { totalShares: bigint; reserveValue: bigint }, replyKey?: string): boolean {
-    if (ledger.owner !== accountId || !openingMatches(opening, ledger.commitment)) return false;
+  prove(accountId: string, opening: Opening, ledger: Proved, pool: { totalShares: bigint; reserveValue: bigint }, replyKey?: string): boolean {
+    return sharesProofMatches(ledger, opening) && this.count(accountId, opening.shares, ledger, pool, replyKey);
+  }
+
+  /** The same from the enclave's own copy, which only the cluster could have sealed for it. */
+  proveCopy(accountId: string, shares: bigint, ledger: Proved, pool: { totalShares: bigint; reserveValue: bigint }): boolean {
+    return this.count(accountId, shares, ledger, pool);
+  }
+
+  private count(accountId: string, shares: bigint, ledger: Proved, pool: { totalShares: bigint; reserveValue: bigint }, replyKey?: string): boolean {
+    if (ledger.owner !== accountId || !ledger.commitment) return false;
     const d = this.deposits.get(accountId);
     const commitment = toHex(ledger.commitment);
     const known = d?.replyKeys ?? [];
     const replyKeys = replyKey && !known.includes(replyKey) ? [...known, replyKey].slice(-MAX_REPLY_KEYS) : known;
-    this.deposits.set(accountId, { record: d?.record ?? NO_DEPOSIT, commitment, shares: opening.shares, replyKeys });
+    this.deposits.set(accountId, { record: d?.record ?? NO_DEPOSIT, commitment, shares, replyKeys });
     // The same ledger again adds nothing: revalue() already follows its value.
     const unchanged = d && d.commitment === commitment && d.record.changedAt === null;
-    if (!unchanged) this.deposits.get(accountId)!.record = recordProof(d?.record ?? NO_DEPOSIT, valueOfShares(opening.shares, pool.totalShares, pool.reserveValue), this.now());
+    if (!unchanged) this.deposits.get(accountId)!.record = recordProof(d?.record ?? NO_DEPOSIT, valueOfShares(shares, pool.totalShares, pool.reserveValue), this.now());
     this.version++;
     return true;
   }

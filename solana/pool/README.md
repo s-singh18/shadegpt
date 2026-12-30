@@ -2,7 +2,7 @@
 
 Users, and their agents acting as capped delegates, keep **encrypted balances** in a ledger account, one per owner per pool. A swap debits one encrypted balance and credits the other at the pool's price, and no token moves. Once per epoch, `settle_epoch` reveals one net amount per asset. Only that net crosses between the pool's token accounts.
 
-This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)). The plan and milestones are in [docs/handoff-confidential-swap-pool.md](../../docs/handoff-confidential-swap-pool.md).
+This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)).
 
 **Status (2026-12-28):**
 - M2 is built, the pre-devnet audit fixes are in, and **M3 is done**: the round trip ran on devnet.
@@ -10,7 +10,7 @@ This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs
 - **Deployed to devnet 2026-12-24** as `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, MXE on cluster offset 456, circuits pinned to the `shade-pool-circuits-v1` prerelease (§ Real clusters). The suite passes there: **12 passing, 2 pending, 0 failing**, about 4 minutes.
 - **Devnet runs v2 since 2026-12-25** (upgraded in place, circuits in the `shade-pool-circuits-v2` prerelease). The v2 suite passes there: **13 passing, 2 pending** (2026-12-26). The bullet above is the v1 record.
 - **Devnet also runs the curve pools since 2026-12-29** (upgraded in place to 1,102,504 bytes, 0.571 SOL more rent; circuits in the `shade-pool-circuits-v4` prerelease; comp defs `swap_amm_v4` and `provide_amm_v4` registered with `scripts/devnet-comp-defs.ts`, which skips any already registered). The oracle pool's layout is unchanged and it still loads. A SOL/USDC test pool at 0.3% is `6gKWfsNpkgE6XcszCL512J3qy1jYxDrU1p9tADLZwMXM`, created by `scripts/devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps] [lockSecs]`, which wraps SOL, creates the pool and runs its first settle.
-- **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left: [docs/handoff-shade-pool-v2-devnet.md](../../docs/handoff-shade-pool-v2-devnet.md) § Still to test.
+- **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left is in [ROADMAP.md](../../ROADMAP.md) under Next up.
 - **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. Now on devnet (above). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
 
 The price now comes from Pyth on chain. `set_price` survives only under the `localnet` feature, so no deployed build can be priced by a trusted human.
@@ -89,6 +89,45 @@ All of it is in pure functions (`price_is_fresh`, `Pool::accept_oracle`, `Pool::
 **The agent's side of the seam** (CLAUDE.md rule 5): `packages/shared/src/pythPull.ts` decodes and checks a `PriceUpdateV2` with the same arithmetic as the program, and is golden-tested against the same bytes. `agent/src/adapters/priceSource.ts` has `PythPullPriceSource`, which picks the freshest update among known accounts that `refresh_price` would accept, and `MockPriceSource`. M4's keeper and executor will consume them.
 
 The `pyth-solana-receiver-sdk` is **not** used: it declares `anchor-lang` with default features, which re-enables the `solana-v3` cohort and collides with this workspace's `solana-v4`, and a transitive dependency cannot override that. The 134-byte `PriceUpdateV2` layout is therefore hand-decoded and golden-tested against bytes captured from a live devnet account, the same approach as `packages/shared/src/vault.ts`'s hand-written `Vault` decoder.
+
+## The hub: one balance for every pool (v5)
+
+Built and passing on localnet 2026-12-30; not on devnet yet. Before it, every pool kept its own custody and its own ledger per user, so money shielded for one pool couldn't trade in another. The hub holds everyone's shielded tokens once per mint. A pool keeps only its reserve. The code is `programs/shade_pool/src/hub.rs`; the client is `packages/shared/src/shadeHub.ts`, and `privateAccount.ts` gives the app and the agent one view of either kind.
+
+| Account | Seeds | Holds |
+|---|---|---|
+| `Hub` | `["hub"]` | A singleton, the authority of every hub custody account, and the record of whether the cluster is answering |
+| Hub custody | `["hub_custody", mint]` | Every owner's shielded tokens of one mint |
+| `Holder` | `["holder", owner]` | The owner's key, the delegate and its limits, and the one request in flight |
+| `Balance` | `["balance", mint, owner]` | The encrypted amount, two openings (owner, agent) and the commitment |
+| `LpPosition` | `["lp", pool, owner]` | The encrypted shares of one pool |
+
+- **What stays true.** Hub custody of a mint equals what the balances of that mint add up to, once every open epoch has settled. A pool's tokens cross between the hub and its reserve only at its settle, as one net.
+- **One unsettled pool at a time.** Until a pool settles, a balance records how much of it is still in that pool's reserve (`owed_in`) and how much it has spent that is still in the hub (`owed_out`). While it does, it can trade again in the same pool but not in another, and can't be withdrawn. This is what lets exit mode work out from one opening which account holds what, and keeps one pool's trouble away from the others. The wait is an epoch, about a minute.
+- **Newly public:** which pool an owner's order went to (it always was), and which pool each balance is waiting on.
+- **The delegate** has limits for the whole hub: at most 4 mints with a cap each (a mint not listed is zero) and at most 4 pools. Pools are listed because anyone can create a curve pool at any price, so an agent free to choose could be made to sell into a worthless one.
+- **Moving a pool.** `migrate_pool_to_hub` (the pool's `lp_authority`) needs the pool idle, without perps, and with no user's shares in the reserve. It sets a flag in `price_source` (`0x80`), so `Pool`'s layout is unchanged. The old ledgers can then only withdraw, from the old custody accounts, and the app shows them as an older balance. The app and the agent read the flag, so each pool switches by itself when it moves. New pools start on the hub.
+- **Undeliverable withdrawals.** If the destination account is gone when the result lands, the tokens become `claimable` and `claim` pays them out.
+
+**Circuits.** `deposit_v5`, `withdraw_v5`, `swap_v5`, `provide_v5`, `swap_amm_v5`, `provide_amm_v5`. Settle is unchanged (`settle_epoch_v2`). Values are packed (`Pack<T>`, 214 bits to a ciphertext), so an order over two balances still fits one callback transaction. The agent's view carries no salt, so it can read a balance but can't open the commitment.
+
+Weights: deposit 890 M ACU, withdraw 933 M, swap 1,725 M, provide 6,361 M, provide_amm 6,452 M, swap_amm 14,417 M (its `.arcis` is 32.4 MB). Each step takes 3 to 6 s on localnet, and callbacks about 410k–440k CU, most of it the signature check.
+
+**When a computation fails.** The cluster signs failures too, and the program now checks that signature (`hub::answer`, Falcon-512).
+- A request is released with nothing changed (`RequestFailed`). A failed deposit becomes `claimable`. The app tells this apart from success by whether the commitments moved.
+- A failed settle can be sent again (`SettleFailed`).
+- Only failed settles that span the whole stall window count toward exit mode, because no user chooses a settle's inputs. Failures of users' own requests never count, so nobody can push the hub into exit mode.
+
+**Exit modes.**
+
+| | Entered when | What owners do |
+|---|---|---|
+| One pool | That pool stalls (`enter_exit_mode`), or the hub has exited (`exit_pool`) | `clear_exited_request` for an order that will never land, `exit_settle_balance` for a balance waiting on it (after which it trades in every other pool), `exit_redeem_position` for shares |
+| The whole hub | Nothing has succeeded anywhere for `HUB_STALL_SLOTS` (about a day), shown by a waiting request or a run of failed settles (`exit_hub`) | `exit_withdraw_balance`: opens the commitment and pays all of it, plus a deposit that never landed |
+
+Both are one-way, and opening a balance makes it public. If other owners' inflow hasn't been opened yet, a pool's reserve can be short for the moment; `accept_shortfall` takes what is there instead of waiting.
+
+**Limits.** Perps still run on the older per-pool ledgers, so a pool with perps can't move yet. `HUB_STALL_SLOTS` is a constant because `init_hub` is open to anyone. The upgrade should happen while pools are idle, with `init_hub` sent right after.
 
 ## Perps (v3)
 
@@ -230,7 +269,7 @@ An independent read of the program and circuits, checked against the code and th
 ### Known limitations (M1)
 
 - **Not deployable:** the price comes from `set_price` (M2).
-- **An aborted computation leaves its request pending.** The ledger's `pending_since`, or the pool's `swaps_pending`/`settle_since`, then stays set until exit mode. As in the spike, a `Failure` output is refused rather than cleared, because the failure path carries no cluster signature to trust.
+- **On the older per-pool ledgers, an aborted computation leaves its request pending.** The ledger's `pending_since`, or the pool's `swaps_pending`, then stays set until exit mode. Requests on the hub, and every settle, are released instead (see The hub).
 - **Exit mode, shares (v2).** `exit_withdraw(quote, base, shares, salt)` pays the custody part at once (custody first, then the reserve) and records the shares. After `lp_exit_delay_slots`, `exit_redeem` pays them from the **reserve only**, at one value per share frozen at the first redemption (`exit_price` × the reserve then). Custody, which backs the custody claims, is never touched. Late redeemers can come up short if custody claims drew on the reserve first.
 - **In exit mode, base an unsettled epoch owed the reserve stays in custody.** The test leaves 2 base there, and nobody can claim it. The reverse case is handled: users are paid from the reserve. A fix needs a design decision (for example, letting the LP sweep custody's surplus once every ledger has exited, which needs a ledger count).
 - **Vault path: composed client-side.** There is no `shield` instruction in `shade_vault`: `shieldFromVaultIxs` (`packages/shared/src/shadePool.ts`) puts vault `withdraw` → the owner's token account → pool `deposit` in one owner-signed transaction (decided 2026-12-25; a CPI would have meant matching Anchor versions and `payer == ledger.owner` across programs).
@@ -407,11 +446,13 @@ Each MPC step's computation-account rent is claimed back: the browser keeps uncl
 
 | Path | Purpose |
 |---|---|
-| `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw` |
+| `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw`, and the hub's `_v5` set |
 | `programs/shade_pool/src/lib.rs` | Anchor program: pool and liquidity, ledger and delegate, queues, callbacks, escape hatch |
+| `programs/shade_pool/src/hub.rs` | The hub: balances shared by every pool, its rules, callbacks and exit modes |
 | `programs/shade_pool/src/perps.rs` | Perps: accounts, limits, share value, liquidation, exit |
-| `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts` | The localnet suites: oracle pool, curve pools, perps. Each stops the cluster's nodes, so run them one at a time |
+| `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts`, `tests/shade_pool_hub.ts` | The localnet suites: oracle pool, curve pools, perps, the hub. The first three put their pools back on per-pool ledgers (`tests/legacyPool.ts`, localnet builds only). Each stops the cluster's nodes, so run them one at a time |
 | `tests/fixtures/perp-vectors.txt` | Golden values from `perps.ts` that `cargo test` holds the program to |
+| `scripts/hub-vectors.cjs` | Makes the hub client's test vectors (`packages/shared/test/fixtures/hub-vectors.json`) |
 | `scripts/perps-sim.ts`, `perps-sim.json` | The liquidation and LP simulation, and its last results |
 | `scripts/perps-localnet.sh`, `perps-localnet.ts` | The app, a pool with perps and its keepers on localnet |
 | `keys/shade_pool-keypair.json` | **Localnet-only** program keypair. Never deploy it |

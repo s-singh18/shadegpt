@@ -8,10 +8,11 @@ import { removeCreatorLiquidityToWalletIxs, settleEpochIx } from "@shade/shared/
 import { address, createNoopSigner } from "@solana/kit";
 import Link from "next/link";
 import { useState } from "react";
-import { type CurvePool, readCurvePool } from "@/lib/client/ammPools";
+import { type CurvePool, curvePoolConfig, readCurvePool } from "@/lib/client/ammPools";
 import { useCurvePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL, explorerUrl } from "@/lib/client/solana";
+import { OldBalanceCard } from "./OldBalanceCard";
 import { CurveBalanceCard, CurveLiquidityCard, CurveSwapCard } from "./CurveTrade";
 import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
@@ -137,6 +138,7 @@ function Detail({ pool }: { pool: CurvePool }) {
         </div>
         <div className="grid content-start gap-5">
           <CurveBalanceCard pool={pool} pair={pair} />
+          <OldBalanceCard cfg={curvePoolConfig(pool.state)} pool={pool.address} state={pool.state} mxeKey={pool.mxeKey} base={{ symbol: pair.base, decimals: pair.bd }} quote={{ symbol: pair.quote, decimals: pair.qd }} />
           <EpochPanel pool={pool} />
           <CreatorPanel pool={pool} base={base} quote={quote} bd={bd} qd={qd} />
         </div>

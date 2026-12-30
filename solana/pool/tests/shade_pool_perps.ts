@@ -23,6 +23,7 @@ import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
 import * as P from "../../../packages/shared/src/perps";
+import { makePoolLegacy, prepareHub } from "./legacyPool";
 
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
 const CIRCUITS = {
@@ -320,6 +321,7 @@ interface User {
     [book] = PublicKey.findProgramAddressSync([Buffer.from("perp_book"), pool.toBuffer()], pid);
     const pda = (seed: string, m: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool.toBuffer(), m.toBuffer()], pid)[0];
     [custodyBase, custodyQuote, reserveBase, reserveQuote] = [pda("custody", baseMint), pda("custody", quoteMint), pda("reserve", baseMint), pda("reserve", quoteMint)];
+    await prepareHub(program, lp, [baseMint, quoteMint]);
     await send(
       methods.initPool({
         feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(SHORT_STALL_SLOTS), lpExitDelaySlots: bn(SHORT_STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
@@ -327,6 +329,7 @@ interface User {
       }).accounts({ payer: lp.publicKey, baseMint, quoteMint }),
       lp,
     );
+    await makePoolLegacy(program, lp, pool, baseMint, quoteMint);
     await send(methods.setPrice(bn(mids[0]!), Number(CONF_BPS)).accountsPartial({ priceAuthority: lp.publicKey, pool }), lp);
     await send(liquidityIx(true, true, 200n * E9), lp);
     await send(liquidityIx(true, false, 20_000n * U), lp);

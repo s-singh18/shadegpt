@@ -43,7 +43,7 @@ export { RescueCipher };
 
 // ---- constants ----------------------------------------------------------------------------------
 
-/** Deployed 2026-12-24 (docs/handoff-shade-pool-devnet.md). The localnet build uses 9jq8…fLcan. */
+/** Deployed 2026-12-24. The localnet build uses 9jq8…fLcan. */
 export const DEVNET_SHADE_POOL_PROGRAM_ID = "FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo";
 export const LOCALNET_SHADE_POOL_PROGRAM_ID = "9jq8yjLzeEJVsPUJZ3PQNoA9Ncz16F5JCu8w7K5fLcan";
 /** Arcium's devnet cluster (solana/pool/Arcium.toml). Localnet is 0. */
@@ -90,7 +90,9 @@ export const SHADE_POOL_CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "sett
 export const SHADE_POOL_AMM_CIRCUITS = ["swap_amm_v4", "provide_amm_v4"] as const;
 /** The perps circuits, on oracle pools only (shadePerps.ts). */
 export const SHADE_POOL_PERP_CIRCUITS = ["perp_v3", "liquidate_v3", "settle_epoch_v3"] as const;
-export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number];
+/** The hub's circuits (shadeHub.ts): one balance per mint for every pool. */
+export const SHADE_POOL_HUB_CIRCUITS = ["deposit_v5", "withdraw_v5", "swap_v5", "swap_amm_v5", "provide_v5", "provide_amm_v5"] as const;
+export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number] | (typeof SHADE_POOL_HUB_CIRCUITS)[number];
 
 /** Share values are quote base units per share × SHARE_SCALE (`Pool::share_value_e9`). */
 export const SHARE_SCALE = 1_000_000_000n;
@@ -123,19 +125,19 @@ function uint(n: bigint, bytes: number): Uint8Array {
   return serializeLE(n, bytes);
 }
 const u8 = (n: number) => uint(BigInt(n), 1);
-const u16 = (n: number) => uint(BigInt(n), 2);
+export const u16 = (n: number) => uint(BigInt(n), 2);
 const u32 = (n: number) => uint(BigInt(n), 4);
-const u64 = (n: bigint) => uint(n, 8);
+export const u64 = (n: bigint) => uint(n, 8);
 const i64 = (n: bigint) => uint(BigInt.asUintN(64, n), 8);
-const u128 = (n: bigint) => uint(n, 16);
-const bool = (b: boolean) => u8(b ? 1 : 0);
+export const u128 = (n: bigint) => uint(n, 16);
+export const bool = (b: boolean) => u8(b ? 1 : 0);
 
-function bytes32(b: Uint8Array, what: string): Uint8Array {
+export function bytes32(b: Uint8Array, what: string): Uint8Array {
   if (b.length !== 32) throw new Error(`${what} must be 32 bytes`);
   return b;
 }
 
-function concat(...parts: Uint8Array[]): Uint8Array {
+export function concat(...parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;
   for (const p of parts) {
@@ -145,16 +147,16 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-const pubkey = (a: string) => getAddressEncoder().encode(address(a)) as Uint8Array;
-const meta = (a: string, role: AccountRole) => ({ address: address(a), role });
-const R = AccountRole.READONLY;
-const W = AccountRole.WRITABLE;
-const WS = AccountRole.WRITABLE_SIGNER;
-const RS = AccountRole.READONLY_SIGNER;
+export const pubkey = (a: string) => getAddressEncoder().encode(address(a)) as Uint8Array;
+export const meta = (a: string, role: AccountRole) => ({ address: address(a), role });
+export const R = AccountRole.READONLY;
+export const W = AccountRole.WRITABLE;
+export const WS = AccountRole.WRITABLE_SIGNER;
+export const RS = AccountRole.READONLY_SIGNER;
 
 // ---- addresses ----------------------------------------------------------------------------------
 
-async function pda(programId: string, seeds: Uint8Array[]): Promise<Address> {
+export async function pda(programId: string, seeds: Uint8Array[]): Promise<Address> {
   const [a] = await getProgramDerivedAddress({ programAddress: address(programId), seeds });
   return a;
 }
@@ -194,6 +196,16 @@ export async function arciumAccounts(programId: string, clusterOffset: number, c
     arc([s("Cluster"), u32(clusterOffset)]),
   ]);
   return { signPda, mxe, mempool, executingPool, computation, compDef, cluster };
+}
+
+/** A hub custody account: every owner's shielded tokens of one mint. Hub pools name it as their custody. */
+export const hubCustodyAddress = (programId: string, mint: string) => pda(programId, [utf8ToBytes("hub_custody"), pubkey(mint)]);
+export const hubAddress = (programId: string) => pda(programId, [utf8ToBytes("hub")]);
+
+/** `init_pool` and `init_amm_pool`'s custody accounts: the hub's, which must exist already, or the pool's own. */
+async function custodyMetas(programId: string, hub: boolean | undefined, own: { custodyBase: string; custodyQuote: string }, baseMint: string, quoteMint: string) {
+  if (!hub) return [meta(own.custodyBase, W), meta(own.custodyQuote, W)];
+  return (await Promise.all([baseMint, quoteMint].map((m) => hubCustodyAddress(programId, m)))).map((a) => meta(a, R));
 }
 
 export const mxeAddress = (programId: string) => pda(ARCIUM_PROGRAM_ID, [utf8ToBytes("MXEAccount"), pubkey(programId)]);
@@ -282,7 +294,8 @@ export function worstSpreadBps(p: Pick<PoolParams, "feeBps" | "kConfBps" | "maxC
   return p.feeBps + Math.floor((p.kConfBps * p.maxConfBps) / 10_000) + Math.floor((p.kSkewBps * maxGap) / 10_000);
 }
 
-export async function initPoolIx(p: { programId: string; payer: string; baseMint: string; quoteMint: string; params: PoolParams }): Promise<Instruction> {
+/** `hub`: the deployed program has the hub, and creates every pool on it. */
+export async function initPoolIx(p: { programId: string; payer: string; baseMint: string; quoteMint: string; params: PoolParams; hub?: boolean }): Promise<Instruction> {
   const pool = await poolAddress(p.programId, p.baseMint, p.quoteMint);
   const v = await poolVaultAddresses(p.programId, pool, p.baseMint, p.quoteMint);
   const q = p.params;
@@ -294,8 +307,7 @@ export async function initPoolIx(p: { programId: string; payer: string; baseMint
       meta(p.baseMint, R),
       meta(p.quoteMint, R),
       meta(pool, W),
-      meta(v.custodyBase, W),
-      meta(v.custodyQuote, W),
+      ...(await custodyMetas(p.programId, p.hub, v, p.baseMint, p.quoteMint)),
       meta(v.reserveBase, W),
       meta(v.reserveQuote, W),
       meta(TOKEN_PROGRAM_ADDRESS, R),
@@ -489,6 +501,15 @@ export async function settleEpochIx(p: { cfg: ShadePoolConfig; payer: string; po
   };
 }
 
+/** Permissionless: creates the hub's custody account for a mint, once. */
+export async function initHubCustodyIx(p: { programId: string; payer: string; mint: string }): Promise<Instruction> {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.payer, WS), meta(await hubAddress(p.programId), R), meta(p.mint, R), meta(await hubCustodyAddress(p.programId, p.mint), W), meta(TOKEN_PROGRAM_ADDRESS, R), meta(SYSTEM_PROGRAM, R)],
+    data: ixDiscriminator("init_hub_custody"),
+  };
+}
+
 // ---- curve (AMM) pools ---------------------------------------------------------------------------
 // A curve pool is the same `Pool` account under other seeds, priced from its reserves (amm.ts) and
 // not from an oracle. Deposit, withdraw, settle, ledgers and exit mode use the builders above.
@@ -534,6 +555,8 @@ export async function initAmmPoolIx(p: {
   prevPool?: string;
   baseAmount: bigint;
   quoteAmount: bigint;
+  /** The deployed program has the hub, and creates every pool on it. */
+  hub?: boolean;
 }): Promise<{ ix: Instruction; pool: Address }> {
   const pool = await ammPoolAddress(p.programId, p.baseMint, p.quoteMint, p.params.feeBps, p.index);
   const [slot, config, v] = await Promise.all([
@@ -555,8 +578,7 @@ export async function initAmmPoolIx(p: {
         meta(p.prevPool ?? p.programId, R),
         meta(pool, W),
         meta(config, W),
-        meta(v.custodyBase, W),
-        meta(v.custodyQuote, W),
+        ...(await custodyMetas(p.programId, p.hub, v, p.baseMint, p.quoteMint)),
         meta(v.reserveBase, W),
         meta(v.reserveQuote, W),
         meta(p.creatorBase, W),
@@ -660,11 +682,13 @@ export async function createAmmPoolFromWalletIxs(p: {
   prevPool?: string;
   baseAmount: bigint;
   quoteAmount: bigint;
+  /** On the hub; `newCustody` lists the mints whose hub custody account doesn't exist yet. */
+  hub?: { newCustody: string[] };
 }): Promise<{ ixs: Instruction[]; pool: Address }> {
   const owner = p.creator.address;
   const [creatorBase, creatorQuote] = await Promise.all([ataAddress(owner, p.baseMint), ataAddress(owner, p.quoteMint)]);
-  const { ix, pool } = await initAmmPoolIx({ ...p, creator: owner, creatorBase, creatorQuote });
-  const pre: Instruction[] = [];
+  const { ix, pool } = await initAmmPoolIx({ ...p, hub: !!p.hub, creator: owner, creatorBase, creatorQuote });
+  const pre: Instruction[] = await Promise.all((p.hub?.newCustody ?? []).map((mint) => initHubCustodyIx({ programId: p.programId, payer: owner, mint })));
   const post: Instruction[] = [];
   for (const [mint, ata, amount] of [
     [p.baseMint, creatorBase, p.baseAmount],
@@ -953,6 +977,8 @@ export interface PoolState {
   quoteScale: bigint;
   quoteDecimals: number;
   priceSource: number;
+  /** It trades hub balances (shadeHub.ts). Otherwise, per-pool ledgers. */
+  onHub: boolean;
   expectedFeedId: string;
   maxConfBps: number;
   kConfBps: number;
@@ -988,6 +1014,9 @@ export interface NavPoint {
   shareValueE9: bigint;
 }
 
+/** Set in the stored `price_source` of a pool on the hub. */
+export const HUB_FLAG = 0x80;
+
 export function decodePool(data: Uint8Array): PoolState {
   expectDiscriminator(data, "Pool");
   const r = new Reader(data);
@@ -1013,7 +1042,9 @@ export function decodePool(data: Uint8Array): PoolState {
   const pricePublishTime = r.i64();
   const quoteScale = r.u64();
   const quoteDecimals = r.u8();
-  const priceSource = r.u8();
+  const source = r.u8();
+  const priceSource = source & ~HUB_FLAG;
+  const onHub = (source & HUB_FLAG) !== 0;
   const expectedFeedId = Array.from(r.bytes(32), (b) => b.toString(16).padStart(2, "0")).join("");
   const maxConfBps = r.u16();
   const kConfBps = r.u16();
@@ -1058,6 +1089,7 @@ export function decodePool(data: Uint8Array): PoolState {
     quoteScale,
     quoteDecimals,
     priceSource,
+    onHub,
     expectedFeedId,
     maxConfBps,
     kConfBps,

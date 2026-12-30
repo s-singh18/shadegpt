@@ -1,6 +1,6 @@
 // The private pools the app lists on /pool, one row each. Today a single SOL/USDC pool on devnet
-// (shade_pool, the program SHADE_POOL points at); another pair is another entry. Ledgers are per
-// pool, so a second pair needs a shared per-mint custody first (ROADMAP: multi-pool).
+// (shade_pool, the program SHADE_POOL points at); another pair is another entry, and
+// trades from the same private balance once its pool is on the hub (solana/pool/README.md).
 import type { ShadePoolConfig } from "@shade/shared/shadePool";
 import { SHADE_POOL } from "./shadePool";
 

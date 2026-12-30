@@ -2,7 +2,7 @@
 // Data hooks: fetch sealed blobs, open them in the browser with the receipt key, and poll.
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
-import { SHADE_POOL, ledgerKeyFor, readLedger, readPerpSlots, readPool, subscribeLedgerKey } from "./shadePool";
+import { SHADE_POOL, ledgerKeyFor, readLedger, readOldLedger, readPerpSlots, readPool, subscribeLedgerKey } from "./shadePool";
 import { loadCurvePool, readCurveLedger, readCurvePools, readWalletMints } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
@@ -41,6 +41,7 @@ export const pollKeys = {
   approvals: (accountId: string) => `approvals:${accountId}`,
   shadePool: () => "shade-pool",
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
+  oldLedger: (pool: string, accountId: string) => `old-ledger:${pool}:${accountId}`,
   perpSlots: (accountId: string) => `perp-slots:${accountId}`,
   aiCredits: (accountId: string) => `ai-credits:${accountId}`,
   curvePools: () => "curve-pools",
@@ -214,6 +215,14 @@ export function useCurveLedger(pool: string) {
   const load = useCallback(() => readCurveLedger(pool, accountId!), [pool, accountId]);
   const on = !!accountId && !!SHADE_POOL;
   return usePolling(on ? pollKeys.curveLedger(pool, accountId!) : null, on ? load : null, 6_000);
+}
+
+/** What the signed-in account left in a pool's own ledger from before the hub. A null pool polls nothing. */
+export function useOldLedger(pool: string | null) {
+  const { accountId } = useApp();
+  const load = useCallback(() => readOldLedger(pool!, accountId!), [pool, accountId]);
+  const on = !!pool && !!accountId && !!SHADE_POOL;
+  return usePolling(on ? pollKeys.oldLedger(pool, accountId!) : null, on ? load : null, 15_000);
 }
 
 /** What the connected wallet holds of a curve pool's two mints, in base units: [base, quote]. */

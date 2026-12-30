@@ -38,6 +38,7 @@ import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
 import { MIN_LOCKED_SHARES, curveSpotPrice, initShares, lpAdd, lpRemove, pricingReserves, quoteSwap, spotPrice } from "../../../packages/shared/src/amm";
+import { makePoolLegacy, prepareHub } from "./legacyPool";
 
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
 const CIRCUITS = ["deposit_v2", "settle_epoch_v2", "withdraw_v2", "swap_amm_v4", "provide_amm_v4"] as const;
@@ -163,8 +164,9 @@ interface CurvePool {
     };
   }
 
-  const createPool = (feeBps: bigint, index: bigint, base: bigint, quote: bigint, lockSecs: number, prevPool: PublicKey | null = null, range: [bigint, bigint] = [0n, 0n], pair: Pair = mainPair()) => {
+  const createPool = async (feeBps: bigint, index: bigint, base: bigint, quote: bigint, lockSecs: number, prevPool: PublicKey | null = null, range: [bigint, bigint] = [0n, 0n], pair: Pair = mainPair()) => {
     const p = addresses(feeBps, index, pair);
+    await prepareHub(program, lp, [pair.base, pair.quote]);
     return program.methods
       .initAmmPool(
         {
@@ -184,6 +186,7 @@ interface CurvePool {
       .accountsPartial({ creator: lp.publicKey, baseMint: pair.base, quoteMint: pair.quote, prevPool, creatorBase: pair.lpBase, creatorQuote: pair.lpQuote, slot: p.slot, pool: p.pool, ammConfig: p.config })
       .signers([lp])
       .rpc({ commitment: "confirmed" })
+      .then(() => makePoolLegacy(program, lp, p.pool, pair.base, pair.quote))
       .then(() => p);
   };
 

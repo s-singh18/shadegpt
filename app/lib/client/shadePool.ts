@@ -9,12 +9,12 @@ import {
   ARCIUM_DEVNET_CLUSTER_OFFSET,
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
   LEDGER_ACCOUNT_BYTES,
+  SHADE_POOL_HUB_CIRCUITS,
   LEDGER_KEY_MESSAGE,
   PYTH_SOL_USD_FEED_ID,
   PYTH_SOL_USD_PUSH_ACCOUNT,
   pythPushAccount,
   type LedgerState,
-  type Opening,
   type PoolState,
   SHADE_POOL_CIRCUITS,
   SHADE_POOL_PERP_CIRCUITS,
@@ -22,17 +22,13 @@ import {
   claimComputationRentIx,
   compDefAddress,
   computationAddress,
-  decodeLedger,
   decodeMxeX25519,
   decodePool,
-  decryptOpening,
   defaultShadePoolProgramId,
   fillPrice,
   ledgerAddress,
-  ledgerCipher,
   ledgerX25519FromSignature,
   mxeAddress,
-  openingMatches,
   type PerpHolds,
   perpBookAddress,
   poolAddress,
@@ -41,6 +37,8 @@ import {
   refreshPriceIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
+import { BALANCE_ACCOUNT_BYTES, HOLDER_ACCOUNT_BYTES, hubCustodyAddress } from "@shade/shared/shadeHub";
+import { type PoolRef, type PrivateAccount, readOldLedger as oldLedgerOf, readPrivateAccount } from "@shade/shared/privateAccount";
 import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, refreshPerpPriceIx, unpricedMarkets } from "@shade/shared/shadePerps";
 import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
@@ -86,7 +84,7 @@ export interface PoolSnapshot {
   state: PoolState | null;
   /** The pool's own inventory, public: what swaps fill against. */
   reserves: { base: bigint; quote: bigint };
-  /** Users' deposits, public in total. */
+  /** Users' deposits, public in total. On the hub, every pool's together. */
   custody: { base: bigint; quote: bigint };
   /** The MXE's x25519 key, null while keygen hasn't finished. */
   mxeKey: Uint8Array | null;
@@ -104,27 +102,34 @@ export interface PoolSnapshot {
   pyth: (OraclePrice & { account: string }) | null;
 }
 
+/** What an oracle pool on the hub runs. */
+const HUB_POOL_CIRCUITS = ["settle_epoch_v2", ...SHADE_POOL_HUB_CIRCUITS.filter((c) => !c.includes("amm"))] as const;
+
 export async function readPool(): Promise<PoolSnapshot> {
   const cfg = SHADE_POOL!;
   const addr = await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint);
   const v = await poolVaultAddresses(cfg.programId, addr, cfg.baseMint, cfg.quoteMint);
   const compDefs = await Promise.all(SHADE_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
   const perpDefs = await Promise.all(SHADE_POOL_PERP_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
+  const hubDefs = await Promise.all(HUB_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
+  const hubCustody = await Promise.all([cfg.baseMint, cfg.quoteMint].map((m) => hubCustodyAddress(cfg.programId, m)));
   // One request, so the reserves and the perps limits are from the same slot.
   const [pool, rb, rq, cb, cq, mxe, book, ...defs] = await accounts([
-    addr, v.reserveBase, v.reserveQuote, v.custodyBase, v.custodyQuote, await mxeAddress(cfg.programId), await perpBookAddress(cfg.programId, addr), ...compDefs, ...perpDefs,
+    addr, v.reserveBase, v.reserveQuote, v.custodyBase, v.custodyQuote, await mxeAddress(cfg.programId), await perpBookAddress(cfg.programId, addr), ...compDefs, ...perpDefs, ...hubDefs, ...hubCustody,
   ]);
   const slot = await rpc.getSlot({ commitment: "confirmed" }).send();
   const state = pool ? decodePool(pool) : null;
+  const [own, perp, hub] = [defs.slice(0, 5), defs.slice(5, 8), defs.slice(8, 8 + hubDefs.length)];
+  const [hb, hq] = defs.slice(8 + hubDefs.length);
   return {
     address: addr,
     state,
     reserves: { base: tokenAmount(rb!), quote: tokenAmount(rq!) },
-    custody: { base: tokenAmount(cb!), quote: tokenAmount(cq!) },
+    custody: state?.onHub ? { base: tokenAmount(hb!), quote: tokenAmount(hq!) } : { base: tokenAmount(cb!), quote: tokenAmount(cq!) },
     mxeKey: mxe ? decodeMxeX25519(mxe) : null,
     perps: book ? await withPosted(decodePerpBook(book), state) : null,
-    compDefsReady: (book ? defs : defs.slice(0, compDefs.length)).every((d) => d !== null),
-    perpDefsReady: defs.slice(compDefs.length).every((d) => d !== null),
+    compDefsReady: [...(state?.onHub ? hub : own), ...(book ? perp : [])].every((d) => d !== null),
+    perpDefsReady: perp.every((d) => d !== null),
     slot: BigInt(slot),
     pyth: await readPyth(state?.expectedFeedId ?? PYTH_SOL_USD_FEED_ID),
   };
@@ -205,10 +210,24 @@ export function liquidityBlock(pool: PoolSnapshot, nowSecs: number): string | nu
   return stale.length ? `Waiting for a recent ${stale.join(" and ")} price: open trades there decide what a share is worth.` : null;
 }
 
-export async function readLedger(owner: string): Promise<LedgerState | null> {
-  const cfg = SHADE_POOL!;
-  const [data] = await accounts([await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner)]);
-  return data ? decodeLedger(data) : null;
+async function poolRef(pool: string): Promise<PoolRef | null> {
+  const [data] = await accounts([pool]);
+  return data ? { address: pool, state: decodePool(data) } : null;
+}
+const oraclePool = () => poolAddress(SHADE_POOL!.programId, SHADE_POOL!.baseMint, SHADE_POOL!.quoteMint);
+
+/** The owner's private account in a pool, still encrypted: its ledger there, or the hub once the pool is on it. */
+export async function readAccountIn(pool: string, owner: string): Promise<PrivateAccount | null> {
+  const ref = await poolRef(pool);
+  return ref && readPrivateAccount(SHADE_POOL!.programId, ref, owner, accounts);
+}
+/** The same in the oracle pool. */
+export const readLedger = async (owner: string) => readAccountIn(await oraclePool(), owner);
+
+/** What the owner still has in this pool's own ledger from before the pool moved to the hub, or null. */
+export async function readOldLedger(pool: string, owner: string): Promise<LedgerState | null> {
+  const ref = await poolRef(pool);
+  return ref && oldLedgerOf(SHADE_POOL!.programId, ref, owner, accounts);
 }
 
 export interface PerpSlot {
@@ -226,41 +245,19 @@ export async function readPerpSlots(owner: string): Promise<PerpSlot[]> {
   return (await accounts(addrs)).map((data, slot) => ({ slot, address: addrs[slot]!, state: data ? decodePerpLedger(data) : null }));
 }
 
-let rent: Promise<number> | null = null;
-/** SOL of rent a new ledger account pays. Asked of the chain, once per tab, because the network's rate changes. */
-export function ledgerRentSol(): Promise<number> {
-  rent ??= rpc
-    .getMinimumBalanceForRentExemption(BigInt(LEDGER_ACCOUNT_BYTES))
-    .send()
-    .then((lamports) => Number(lamports) / 1e9);
-  rent.catch(() => (rent = null)); // ask again next time
+const rents = new Map<boolean, Promise<number>>();
+/** SOL of rent a first shield pays to open the balance. Asked of the chain, once per tab, because the network's rate changes. */
+export function ledgerRentSol(onHub: boolean): Promise<number> {
+  const known = rents.get(onHub);
+  if (known) return known;
+  const sizes = onHub ? [HOLDER_ACCOUNT_BYTES, BALANCE_ACCOUNT_BYTES] : [LEDGER_ACCOUNT_BYTES];
+  const rent = Promise.all(sizes.map((n) => rpc.getMinimumBalanceForRentExemption(BigInt(n)).send())).then((l) => l.reduce((sum, x) => sum + Number(x), 0) / 1e9);
+  rents.set(onHub, rent);
+  rent.catch(() => rents.delete(onHub)); // ask again next time
   return rent;
 }
 
-/** Your balance from your copy of the opening, verified against the public commitment. */
-export function openLedger(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): (Opening & { verified: boolean }) | null {
-  if (!ledger.funded) return { quote: 0n, base: 0n, shares: 0n, salt: 0n, ok: true, verified: true };
-  try {
-    const o = decryptOpening(ledgerCipher(secret, mxe), ledger.opening);
-    return { ...o, verified: openingMatches(o, ledger.commitment) };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * A delegate is named but the agent's copy of the balance still opens with the owner's key:
- * `set_delegate` only stores the agent's key, and the program re-seals that copy to it at the
- * ledger's next MPC step (shield, swap, provide, unshield). Until then the agent can't read the balance.
- */
-export function agentCopyPending(ledger: LedgerState, secret: Uint8Array, mxe: Uint8Array): boolean {
-  if (!ledger.funded || !ledger.delegate) return false;
-  try {
-    return openingMatches(decryptOpening(ledgerCipher(secret, mxe), ledger.agentOpening), ledger.commitment);
-  } catch {
-    return false;
-  }
-}
+export { agentCopyPending, openAccount as openLedger } from "@shade/shared/privateAccount";
 
 // ---- the ledger key ---------------------------------------------------------------
 
@@ -421,7 +418,10 @@ export async function claimRent(wallet: Wallet): Promise<string | null> {
   return sig;
 }
 
-/** Wait until the ledger has no request in flight. */
+/** Wait until the account has no request in flight. */
 export const ledgerIdle = (owner: string) => async () => (await readLedger(owner))?.pendingSince === 0n;
+
+/** Shown when the cluster failed to compute a request (`accountStamp`). */
+export const NOT_COMPUTED = "The Arcium cluster couldn't compute this request, so nothing moved. Try again. If you were shielding, your tokens are waiting for you to claim them back.";
 
 export type { Address };

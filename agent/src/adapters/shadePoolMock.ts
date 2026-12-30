@@ -4,14 +4,13 @@
 // openings and orders under a mock MXE key, commitments that open, and the epoch rules the keeper
 // drives. Liquidity moves (`queueProvide`) follow the provide_v2 circuit: shares minted and burned at
 // the reserve's value per share, refused (never reduced) on a short balance, a cap, dust, or a
-// reserve that can't pay. It does not model custody transfers, computation accounts or exit mode.
+// reserve that can't pay. Balances are kept in per-pool ledgers, as before the hub. It does not model custody transfers, computation accounts or exit mode.
 import { solanaAddress } from "@shade/shared";
 import {
   DEVNET_APP_POOL_PARAMS,
   type EncryptedLpOrder,
   type EncryptedOrder,
   type LedgerDelegateCaps,
-  type LedgerState,
   type PoolState,
   type ShadePoolConfig,
   askBid,
@@ -21,6 +20,7 @@ import {
   quoteProvide,
   sellOut,
 } from "@shade/shared/shadePool";
+import { type PrivateAccount, ledgerAccount } from "@shade/shared/privateAccount";
 import { perpHolds } from "@shade/shared/shadePerps";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import type { PoolView, ShadePoolVenue } from "./shadePool";
@@ -102,6 +102,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       quoteScale: 1_000_000n,
       quoteDecimals: 6,
       priceSource: p.priceSource,
+      onHub: false,
       expectedFeedId: p.expectedFeedId,
       maxConfBps: p.maxConfBps,
       kConfBps: 0,
@@ -184,7 +185,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     return { address: "MockPoo1111111111111111111111111111111111111", state: { ...this.state }, reserves: { ...this.reserves }, perps: this.perps };
   }
 
-  async ledger(owner: string): Promise<LedgerState | null> {
+  async ledger(owner: string): Promise<PrivateAccount | null> {
     const l = this.ledgers.get(owner);
     if (!l) return null;
     const seal = (to: Uint8Array) => {
@@ -192,7 +193,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       const cts = ledgerCipher(this.mxeSecret, to).encrypt([l.quote, l.base, l.shares, l.salt, l.ok ? 1n : 0n], nonce);
       return { nonce: BigInt(`0x${Buffer.from(nonce).reverse().toString("hex")}`), ciphertexts: cts.map((c) => Uint8Array.from(c)) };
     };
-    return {
+    const ledger = {
       opening: seal(l.ownerX25519),
       agentOpening: seal(l.agentSealedTo),
       commitment: ledgerCommitment(l.quote, l.base, l.shares, l.salt),
@@ -213,6 +214,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       exited: false,
       exitShares: 0n,
     };
+    return ledgerAccount(ledger, { address: ledger.pool, state: this.state });
   }
 
   async mxeKey(): Promise<Uint8Array> {
