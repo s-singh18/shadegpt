@@ -62,7 +62,7 @@ function LivePerps() {
 
   const notes = [
     perps.liquidated > 0 && `${perps.liquidated === 1 ? "A position of yours was" : `${perps.liquidated} positions of yours were`} liquidated. Anything left of the collateral is in your private balance.`,
-    perps.refused && "The pool refused your last order in one of your slots. That order changed nothing.",
+    perps.refused && "The pool refused a recent order of yours. It changed nothing.",
   ].filter((x) => x !== false);
 
   return (
@@ -145,15 +145,13 @@ function Screen({ view, gate, empty, aside }: { view: PerpsView | null; gate: Ga
           </p>
         </div>
         {view && (
-          <div className="space-y-4">
-            <OrderPanel key={symbol} market={market} symbol={symbol} view={view} gate={gate} onOpened={() => setTab("positions")} />
-            {aside}
-          </div>
+          <OrderPanel key={symbol} market={market} symbol={symbol} view={view} gate={gate} onOpened={() => setTab("positions")} />
         )}
       </div>
       {view && (
-        <div className="mt-4">
+        <div className="mt-4 space-y-4">
           <Positions view={view} empty={empty} tab={tab} onTab={setTab} />
+          {aside}
         </div>
       )}
     </div>

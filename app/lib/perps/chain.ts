@@ -30,19 +30,19 @@ export function orderBlock(book: PerpBookState, pool: PoolState, ledger: Pick<Le
   return null;
 }
 
-const FALLBACK = "most likely the price moved, or other orders in this epoch took the room.";
+const FALLBACK = "Most likely the price moved, or other orders in this epoch took the room.";
 
 /**
  * Why an order was probably refused. The chain says only that it was, so this repeats the checks: first
  * against the last revealed totals, then with your own positions since then added (`unsettled`).
  */
 export function likelyRefusal(order: PerpOrder, input: OrderInput | null, m: ReturnType<typeof market>, usdc: bigint, position: Position | null, unsettled: Position[]): string {
-  const lower = (s: string) => `most likely: ${s[0]!.toLowerCase()}${s.slice(1)}`;
-  if (order.kind === "close") return "the position may already have been closed or liquidated.";
+  const lower = (s: string) => `Most likely: ${s[0]!.toLowerCase()}${s.slice(1)}`;
+  if (order.kind === "close") return "The position may already have been closed or liquidated.";
   if (order.kind === "add") {
     if (order.collateral > usdc) return lower(REFUSAL_TEXT.balance);
     if (!position || addCollateral(position, m.side, order.collateral, usdc, m.params).ok) return FALLBACK;
-    return "most likely the pool has no room for more collateral until the epoch settles.";
+    return "Most likely the pool has no room for more collateral until the epoch settles.";
   }
   if (!input) return FALLBACK;
   const mine = unsettled.reduce((book, p) => book.map((oi, i) => (i === p.market ? addTo(oi, p) : oi)), m.side.book);

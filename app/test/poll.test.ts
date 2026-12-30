@@ -1,7 +1,7 @@
 // The shared poller behind the account and agent screens: one timer and one request per resource,
 // however many components read it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keepPolling, pollState, reloadPoll, reloadUntil, resetPollers, subscribePoll } from "@/lib/client/poll";
+import { EMPTY, keepPolling, pollState, reloadPoll, reloadUntil, resetPollers, subscribePoll } from "@/lib/client/poll";
 
 /** A loader that counts its calls and resolves with whatever the test queues. */
 function loader<T>() {
@@ -23,6 +23,17 @@ describe("shared poller", () => {
   afterEach(() => {
     resetPollers();
     vi.useRealTimers();
+  });
+
+  it("tells an answer of null from no answer yet", async () => {
+    const l = loader<null>();
+    l.answer(() => null);
+    const off = subscribePoll("none", l.fn, 1000, () => {});
+    expect(pollState("none")).toBe(EMPTY);
+    await flush();
+    expect(pollState("none")).not.toBe(EMPTY);
+    expect(pollState("none")).toEqual({ data: null, error: null });
+    off();
   });
 
   it("runs one request per tick however many subscribers share the key", async () => {

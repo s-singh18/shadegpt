@@ -7,27 +7,25 @@ import { loadCurvePool, readCurveLedger, readCurvePools, readWalletMints } from 
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
-import { type PollState, pollState, reloadPoll, subscribePoll } from "./poll";
+import { EMPTY, pollState, reloadPoll, subscribePoll } from "./poll";
 import { VAULT_PROGRAM_ID, readVault, readWalletHoldings } from "./solana";
 
 /**
  * Reads a resource that is polled once for the whole app: every hook with the same key shares one
  * timer and one request. A null key or load means "not yet", and nothing is fetched.
  */
-export function usePolling<T>(key: string | null, load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; reload: () => Promise<void> } {
+export function usePolling<T>(key: string | null, load: (() => Promise<T>) | null, intervalMs: number): { data: T | null; error: string | null; loaded: boolean; reload: () => Promise<void> } {
   const subscribe = useCallback(
     (onChange: () => void) => (key && load ? subscribePoll(key, load, intervalMs, onChange) : () => {}),
     [key, load, intervalMs],
   );
-  const snapshot = useCallback(() => (key ? pollState<T>(key) : EMPTY_STATE), [key]);
+  const snapshot = useCallback(() => (key ? pollState<T>(key) : EMPTY), [key]);
   const state = useSyncExternalStore(subscribe, snapshot, snapshot);
   const reload = useCallback(async () => {
     if (key && load) await reloadPoll(key);
   }, [key, load]);
-  return { data: state.data, error: state.error, reload };
+  return { data: state.data, error: state.error, loaded: state !== EMPTY, reload };
 }
-
-const EMPTY_STATE: PollState<never> = { data: null, error: null };
 
 /**
  * The poll keys, so an action can reload exactly what it changed (useAction's `reload`) and a

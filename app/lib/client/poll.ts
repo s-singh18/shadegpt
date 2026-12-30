@@ -20,7 +20,8 @@ interface Poller {
   intervalMs: number;
 }
 
-const EMPTY: PollState<never> = { data: null, error: null };
+/** The state before the first load ends. Compare by identity: a load may itself return null. */
+export const EMPTY: PollState<never> = { data: null, error: null };
 const pollers = new Map<string, Poller>();
 
 /** The stored state for a key. Stable identity until the next successful or failed load. */

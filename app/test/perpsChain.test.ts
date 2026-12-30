@@ -46,7 +46,7 @@ describe("likelyRefusal", () => {
   it("finds the limit your own unsettled position used up, which the preview couldn't show", () => {
     expect(p.ok).toBe(true);
     expect(likelyRefusal(order, input, m, 1_000n * U, null, [])).toMatch(/price moved/);
-    expect(likelyRefusal(order, input, m, 1_000n * U, null, [held])).toMatch(/^most likely: this side of the market is at its limit/);
+    expect(likelyRefusal(order, input, m, 1_000n * U, null, [held])).toMatch(/^Most likely: this side of the market is at its limit/);
   });
   it("covers a short balance and a position already gone", () => {
     expect(likelyRefusal(order, input, m, 1n, null, [])).toMatch(/not enough USDC/);

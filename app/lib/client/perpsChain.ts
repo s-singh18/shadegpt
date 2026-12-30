@@ -162,7 +162,7 @@ export function useChainPerps(): ChainPerps | null {
         if (!now.ok) {
           await Promise.all(reload.map((k) => reloadPoll(k).catch(() => {})));
           const unsettled = after.slots.flatMap((s) => (s.opening && s.opening.position.size > 0n && s.state!.epoch > after.state.epoch ? [s.opening.position] : []));
-          throw new Error(`The pool refused this order and nothing changed: ${likelyRefusal(o, input, before.m, before.bal.quote, old, unsettled)}`);
+          throw new Error(`The pool refused this order and nothing changed. ${likelyRefusal(o, input, before.m, before.bal.quote, old, unsettled)}`);
         }
         const p = o.kind === "open" ? now.position : old!;
         const row = { market: p.market, isLong: p.isLong, size: p.size };

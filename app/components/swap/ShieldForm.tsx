@@ -6,7 +6,7 @@
 import { depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useEffect, useRef, useState } from "react";
-import { useWalletHoldings } from "@/lib/client/hooks";
+import { useShadePool, useWalletHoldings } from "@/lib/client/hooks";
 import { SHADE_POOL, ledgerPublicKey, ledgerRentSol, openLedger, readLedger } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { MASK } from "../account/Holdings";
@@ -178,6 +178,7 @@ function Pocket({ out = false, shield: sh, side, setSide, hidden, locked, unlock
     }
   };
 
+  const hasPerps = !!useShadePool().data?.perps;
   const shielded = sh.shielded(side);
   const held = out ? (shielded === null ? null : human(shielded, side)) : (wallet?.[side] ?? null);
   // Where both balances land, so the direction is never in doubt.
@@ -194,7 +195,7 @@ function Pocket({ out = false, shield: sh, side, setSide, hidden, locked, unlock
           {out ? <ShieldIcon /> : <WalletIcon />}
           {out ? "Shielded" : "Wallet"}
         </p>
-        <p className="text-xs text-faint">{out ? "Private. Swaps use this." : "Public. Anyone can see it."}</p>
+        <p className="text-xs text-faint">{!out ? "Public. Anyone can see it." : hasPerps ? "Private. Swaps and perps use this." : "Private. Swaps use this."}</p>
       </div>
 
       {out && !key ? (

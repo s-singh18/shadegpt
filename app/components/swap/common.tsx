@@ -34,7 +34,8 @@ export function usePrivateBalance() {
     pool: p,
     poolError: pool.error,
     ledger: l,
-    ledgerLoaded: ledger.data !== null || ledger.error !== null,
+    /** Read at least once. `ledger` stays null for a wallet that has never shielded. */
+    ledgerLoaded: ledger.loaded,
     key,
     /** null while locked, missing, or not decryptable with this key. */
     balance: opened && opened.verified ? { SOL: opened.base, USDC: opened.quote } : null,

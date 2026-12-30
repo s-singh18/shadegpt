@@ -58,7 +58,7 @@ export function EpochBody() {
       </dl>
       <p className="mt-3 text-xs text-faint">
         {s.ordersInEpoch === 1 ? "Only one order so far: if the epoch settles like this, its net is that order. " : ""}
-        Settling reveals the epoch&apos;s net flow{pool.perps ? " and each market's total longs and shorts" : ""} only, never who traded or how much each.
+        Settling reveals only the epoch&apos;s net flow{pool.perps ? " and each market's total longs and shorts" : ""}, never who traded or how much each.
       </p>
       {accountId && s.flowSeeded && due && s.settleSince === 0n && !s.exitMode && (
         <Button variant="ghost" className="mt-3 w-full" loading={busy === "settle"} disabled={!!busy || (s.closing && s.swapsPending > 0)} onClick={() => settle(false)}>
