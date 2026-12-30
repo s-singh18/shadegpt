@@ -94,7 +94,7 @@ The `pyth-solana-receiver-sdk` is **not** used: it declares `anchor-lang` with d
 
 Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an oracle pool's own reserve. **Built and passing on localnet 2026-12-29; not on devnet.** The spec is `packages/shared/src/perps.ts`, the program side `programs/shade_pool/src/perps.rs`, the suite `tests/shade_pool_perps.ts`.
 
-**The LPs are the other side of every trade.** Once `init_perps` runs (the pool's `lp_authority`, once, for good), shares are worth the reserve *less what traders are owed*: traders' profits come out of it, their losses and fees go in. The Provide page has to say so before perps go live on a pool. If users already hold shares, orders are refused for a day (`START_NOTICE_SECS`) and nothing is held back from them, so they can leave first; `PerpBook::starts_at` is public. The limits open at the first settle after that.
+**The LPs are the other side of every trade.** Once `init_perps` runs (the pool's `lp_authority`, once, for good), shares are worth the reserve *less what traders are owed*: traders' profits come out of it, their losses and fees go in. The Provide page says so above the Add form (`app/components/pool/LpRisk.tsx`). If users already hold shares, orders are refused for a day (`START_NOTICE_SECS`) and nothing is held back from them, so they can leave first; `PerpBook::starts_at` is public. The limits open at the first settle after that.
 
 | Position | Backed by | Profit |
 |---|---|---|
@@ -264,6 +264,19 @@ ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=
 
 Circuit weights (v2, 2026-12-25): deposit_v2 886 M ACU, swap_v2 1,295 M, provide_v2 5,492 M, settle_epoch_v2 237 M, withdraw_v2 928 M. v1 was deposit 877 M, swap 1,242 M, settle_epoch 188 M, withdraw 923 M. provide_v2's `.arcis` is 11.2 MB, over one raw-circuit account (10 MiB), so it registers in two chunks. Arcium's fee is 10,000 lamports plus 1 lamport per million ACU, about 0.00001 SOL per step.
 
+### The app on localnet
+
+`scripts/perps-localnet.sh` runs the whole thing on this machine: a fresh localnet with the existing build, a seeded SOL/USDC pool with perps on, live SOL, BTC and ETH prices copied in every 3 s, the agent's own liquidation and epoch keepers, and the app on **http://localhost:3010/perps**. It takes a few minutes, most of it registering circuits. In another terminal:
+
+```sh
+scripts/perps-localnet.sh fund <address>   # 10 SOL and 5,000 test USDC for the app's dev wallet
+scripts/perps-localnet.sh price ETH -50%   # hold a market there: the keeper liquidates what falls under
+scripts/perps-localnet.sh price live       # follow the live prices again
+```
+
+- **To see a refusal from the chain,** open two $300 ETH longs in one epoch (about a minute). ETH is capped at $500 a side, and the app sees only the last epoch's totals, so the second passes the preview and the circuit refuses it. An idle epoch settles right after its first order, so place both just after a settle.
+- It refuses to start if port 8899 or 3010 is taken or Arcium nodes are up. Ctrl-C stops only what it started and restores `Anchor.toml`. No env file is written, and it talks to no RPC but 127.0.0.1.
+
 ## Real clusters (devnet)
 
 A build for devnet or mainnet leaves out `--features localnet`. That build differs in four ways:
@@ -355,4 +368,5 @@ Each MPC step's computation-account rent is claimed back: the browser keeps uncl
 | `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts` | The localnet suites: oracle pool, curve pools, perps. Each stops the cluster's nodes, so run them one at a time |
 | `tests/fixtures/perp-vectors.txt` | Golden values from `perps.ts` that `cargo test` holds the program to |
 | `scripts/perps-sim.ts`, `perps-sim.json` | The liquidation and LP simulation, and its last results |
+| `scripts/perps-localnet.sh`, `perps-localnet.ts` | The app, a pool with perps and its keepers on localnet |
 | `keys/shade_pool-keypair.json` | **Localnet-only** program keypair. Never deploy it |
