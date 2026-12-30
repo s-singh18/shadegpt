@@ -21,3 +21,7 @@ node_modules/
 
 # pnpm dev: the agent's log (scripts/dev.mjs)
 /agent/.dev.log
+
+# Handoff docs: session notes, kept local, never committed (2026-12-30)
+*handoff*.md
+*HANDOFF*.md
