@@ -567,7 +567,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
   return (
     <Card title="Liquidity" flat className={card}>
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim" data-testid="curve-lp">
-        <dt>Your shares</dt>
+        <dt>Your private shares</dt>
         {/* The pool's share total moves only at settle, so until then a fresh add or remove would read against the old total. */}
         <dd className="text-right">{mine === null ? "—" : `${mine.toString()} (${t.ledger && !withdrawSettled(t.ledger, s) ? "updates at settle" : pct(mine)})`}</dd>
         <dt>Worth now</dt>

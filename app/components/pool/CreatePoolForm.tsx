@@ -11,8 +11,8 @@ import { address, createNoopSigner } from "@solana/kit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
-import { MARKET_GAP_WARN_PCT, createShortfall, openingPriceGap, parseUnits } from "@/lib/client/curveTrade";
+import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCreateRent, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
+import { type CreateRent, MARKET_GAP_WARN_PCT, createRentLamports, createShortfall, openingPriceGap, parseUnits } from "@/lib/client/curveTrade";
 import { useShadePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL } from "@/lib/client/solana";
@@ -50,7 +50,7 @@ export function CreatePoolForm() {
   const [minText, setMinText] = useState("");
   const [maxText, setMaxText] = useState("");
   // What the chain says about the chosen mints and fee, keyed by them so a stale answer reads as none.
-  const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex; held: { base: bigint; quote: bigint; sol: bigint } | null } | null>(null);
+  const [chain, setChain] = useState<{ key: string; base: number | null; quote: number | null; slot: PoolIndex; held: { base: bigint; quote: bigint; sol: bigint } | null; rent: CreateRent | null } | null>(null);
   const [created, setCreated] = useState<string | null>(null);
 
   const baseMint = preset === "sol-usdc" ? WSOL_MINT : customBase.trim();
@@ -66,9 +66,11 @@ export function CreatePoolForm() {
     const held = accountId
       ? readWalletMints(accountId, [baseMint, quoteMint, WSOL_MINT]).then(([base = 0n, quote = 0n, sol = 0n]) => ({ base, quote, sol }))
       : Promise.resolve(null);
-    void Promise.all([mintDecimals(baseMint), mintDecimals(quoteMint), nextPoolIndex(baseMint, quoteMint, fee), held])
-      .then(([base, quote, slot, held]) => live && setChain({ key, base, quote, slot, held }))
-      .catch(() => live && setChain({ key, base: null, quote: null, slot: { ok: false, reason: "Couldn't read the chain. Try again in a moment." }, held: null }));
+    // Rent is read once per tab; without it the SOL check waits rather than guesses.
+    const rent = readCreateRent().catch(() => null);
+    void Promise.all([mintDecimals(baseMint), mintDecimals(quoteMint), nextPoolIndex(baseMint, quoteMint, fee), held, rent])
+      .then(([base, quote, slot, held, rent]) => live && setChain({ key, base, quote, slot, held, rent }))
+      .catch(() => live && setChain({ key, base: null, quote: null, slot: { ok: false, reason: "Couldn't read the chain. Try again in a moment." }, held: null, rent: null }));
     return () => {
       live = false;
     };
@@ -110,7 +112,9 @@ export function CreatePoolForm() {
   const farOff = gap && Math.abs(gap.gapPct) >= MARKET_GAP_WARN_PCT ? gap : null;
   // Refused before the wallet opens: each side from the wallet, and native SOL for the deposit (if a side is SOL), rent and fees.
   const held = fresh?.held ?? null;
-  const lack = held && baseAmount && quoteAmount ? createShortfall({ baseMint, quoteMint, baseAmount, quoteAmount, held, wsolMint: WSOL_MINT }) : null;
+  // A replacement reuses the pair and fee's slot account; a first pool (or one not yet allowed) opens it.
+  const rent = fresh?.rent ? createRentLamports(fresh.rent, !(slot?.ok && slot.index > 0n)) : null;
+  const lack = held && rent !== null && baseAmount && quoteAmount ? createShortfall({ baseMint, quoteMint, baseAmount, quoteAmount, held, wsolMint: WSOL_MINT, rent }) : null;
   const short = !lack
     ? null
     : lack.token === "sol"
@@ -333,7 +337,7 @@ export function CreatePoolForm() {
             the reserve per epoch. One pool runs per pair and fee; a new one can take over only when the last is in exit mode or empty.
           </p>
           <p className="mt-2 text-xs text-faint">
-            Creating costs about 0.02 SOL of rent for the pool&apos;s accounts, plus a small Arcium fee to start its first epoch.
+            Creating costs {rent !== null ? `about ${fmtUnits(Number(rent) / 1e9)} SOL` : "a little SOL"} of rent for the pool&apos;s accounts, plus a small Arcium fee to start its first epoch.
           </p>
         </Card>
       </div>

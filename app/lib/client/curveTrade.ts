@@ -72,8 +72,18 @@ export function sharesFraction(shares: bigint, pct: number): bigint {
   return (shares * BigInt(pct)) / 100n;
 }
 
-/** Rent for a new curve pool's accounts (about 0.02 SOL, as the create page says). */
-export const CREATE_RENT_LAMPORTS = 20_000_000n;
+/**
+ * The accounts `init_amm_pool` opens, by size in bytes: the pool (8 + `Pool::INIT_SPACE`), its
+ * `AmmConfig`, four token accounts (custody and reserve for each side), and the pair and fee's
+ * `AmmSlot` when this is its first pool. Checked against the accounts the 2026-12-30 devnet create opened.
+ */
+export const CREATE_ACCOUNT_BYTES = { pool: 1202, config: 91, token: 165, slot: 115 } as const;
+export type CreateRent = Record<keyof typeof CREATE_ACCOUNT_BYTES, bigint>;
+
+/** Lamports of rent a new pool pays, from the chain's rent for each account size; a replacement reuses the slot. */
+export function createRentLamports(rent: CreateRent, newSlot: boolean): bigint {
+  return rent.pool + rent.config + 4n * rent.token + (newSlot ? rent.slot : 0n);
+}
 
 /**
  * Why the wallet can't fund a new pool, or null: each side comes from the wallet (native SOL for
@@ -86,11 +96,13 @@ export function createShortfall(p: {
   quoteAmount: bigint;
   held: { base: bigint; quote: bigint; sol: bigint };
   wsolMint: string;
+  /** Rent for the new accounts (`createRentLamports`). */
+  rent: bigint;
 }): { token: "base" | "quote" } | { token: "sol"; needed: bigint } | null {
   if (p.baseMint !== p.wsolMint && p.held.base < p.baseAmount) return { token: "base" };
   if (p.quoteMint !== p.wsolMint && p.held.quote < p.quoteAmount) return { token: "quote" };
   const needed =
-    (p.baseMint === p.wsolMint ? p.baseAmount : 0n) + (p.quoteMint === p.wsolMint ? p.quoteAmount : 0n) + CREATE_RENT_LAMPORTS + SOL_FEE_RESERVE_LAMPORTS;
+    (p.baseMint === p.wsolMint ? p.baseAmount : 0n) + (p.quoteMint === p.wsolMint ? p.quoteAmount : 0n) + p.rent + SOL_FEE_RESERVE_LAMPORTS;
   return p.held.sol < needed ? { token: "sol", needed } : null;
 }
 
