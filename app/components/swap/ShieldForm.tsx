@@ -7,7 +7,7 @@ import { depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdr
 import { address, createNoopSigner } from "@solana/kit";
 import { useEffect, useRef, useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
-import { SHADE_POOL, ledgerPublicKey, ledgerRentSol } from "@/lib/client/shadePool";
+import { SHADE_POOL, ledgerPublicKey, ledgerRentSol, openLedger, readLedger } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { MASK } from "../account/Holdings";
 import { Button, ErrorNote, cx, fmtUnits } from "../ui";
@@ -49,11 +49,19 @@ function useShield() {
     const cfg = SHADE_POOL;
     const isBase = side === "SOL";
     const owner = createNoopSigner(address(accountId));
+    // On a pool with perps, a liquidation check cancels an unshield in flight: it lands, and moves nothing.
+    const verify = async () => {
+      const l = await readLedger(accountId);
+      const now = l && key && pool.mxeKey ? openLedger(l, key, pool.mxeKey) : null;
+      if (now?.verified && balance && (isBase ? now.base : now.quote) >= balance[side]) throw new Error("A liquidation check on one of your positions cancelled this unshield. Your funds are still in your private balance; try again.");
+    };
     const ok = await step(
       "unshield",
       (offset) => withdrawToWalletIxs({ cfg, owner, pool: pool.address, offset, isBase, amount }),
       `Unshielded ${fmtUnits(human(amount, side))} ${side}`,
       "Unshielding to your wallet…",
+      undefined,
+      pool.perps ? { verify } : undefined,
     );
     // The tokens arrive as wrapped SOL when the callback lands: unwrap them to plain SOL. If that
     // fails the unshield still happened, and the wrapped SOL stays on screen with its own button.

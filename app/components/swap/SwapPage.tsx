@@ -4,7 +4,7 @@
 // then price tiles and the pool and epoch details, folded. Agent access lives in the account drawer.
 import Link from "next/link";
 import { useCallback, useState } from "react";
-import { SHADE_POOL } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useAccountDrawer } from "../account/AccountDrawer";
 import { useApp } from "../Providers";
@@ -68,6 +68,7 @@ function PriceTiles() {
 function PoolFacts() {
   const { pool } = usePrivateBalance();
   if (!pool?.state) return null;
+  const holds = holdsOf(pool);
   return (
     <section aria-label="The pool" className="border-t border-dashed border-line pt-4">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
@@ -75,6 +76,14 @@ function PoolFacts() {
         <dd className="text-right">
           {fmtUnits(human(pool.reserves.base, "SOL"))} SOL · {fmtUnits(human(pool.reserves.quote, "USDC"))} USDC
         </dd>
+        {holds && (
+          <>
+            <dt>Free for swaps (the rest backs perps)</dt>
+            <dd className="text-right" data-testid="free-liquidity">
+              {fmtUnits(human(holds.free.base, "SOL"))} SOL · {fmtUnits(human(holds.free.quote, "USDC"))} USDC
+            </dd>
+          </>
+        )}
         <dt>Users&apos; private balances (1:1)</dt>
         <dd className="text-right">
           {fmtUnits(human(pool.custody.base, "SOL"))} SOL · {fmtUnits(human(pool.custody.quote, "USDC"))} USDC

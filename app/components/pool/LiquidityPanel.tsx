@@ -9,10 +9,11 @@ import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { POSTS_PRICE, SHADE_POOL, priceRefreshIxs } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useApp } from "../Providers";
-import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits } from "../ui";
+import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits, useNow } from "../ui";
+import { poolStats } from "./stats";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
 
 const input = "w-full min-w-0 rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono";
@@ -26,6 +27,7 @@ export function LiquidityPanel() {
   const { send, busy, error } = useShadeAction();
   const [side, setSide] = useState<Side>("SOL");
   const [text, setText] = useState("");
+  const now = useNow(5_000);
 
   if (!SHADE_POOL) return null;
   const cfg = SHADE_POOL;
@@ -51,7 +53,7 @@ export function LiquidityPanel() {
         // Shares are priced at the pool's value, so base needs a fresh price (the program refuses
         // a stale one whenever base is moved or already in the pool).
         const needsPrice = isBase || pool.reserves.base > 0n;
-        if (needsPrice && POSTS_PRICE) await postFreshPrice();
+        if (needsPrice && postsPrice(pool)) await postFreshPrice();
         return liquidityFromWalletIxs({
           cfg,
           lp,
@@ -68,7 +70,11 @@ export function LiquidityPanel() {
     ).then((ok) => ok && setText(""));
   };
 
-  const protocolValue = s && s.totalShares > 0n ? (Number(s.protocolShares) / Number(s.totalShares)) * (baseValue + quoteValue) : 0;
+  const protocolValue = s && s.totalShares > 0n ? (Number(s.protocolShares) / Number(s.totalShares)) * poolStats(pool!).lpUsd : 0;
+  const holds = pool ? holdsOf(pool) : null;
+  // Only what open trades can't need may leave (the program's `LockedByPerps`).
+  const locked = !!holds && !!amount && amount > (side === "SOL" ? holds.free.base : holds.free.quote);
+  const perpsBlock = pool ? liquidityBlock(pool, now / 1000) : null;
 
   return (
     <Card
@@ -136,6 +142,16 @@ export function LiquidityPanel() {
             </dd>
             <dt>Liquidity value</dt>
             <dd className="text-right">${fmtUnits(baseValue + quoteValue)}</dd>
+            {holds && (
+              <>
+                <dt>Owed to perp traders</dt>
+                <dd className="text-right">${fmtUnits(human(holds.owed, "USDC"))}</dd>
+                <dt>Free to take back</dt>
+                <dd className="text-right">
+                  {fmtUnits(human(holds.free.base, "SOL"))} SOL · {fmtUnits(human(holds.free.quote, "USDC"))} USDC
+                </dd>
+              </>
+            )}
             <dt>SOL share</dt>
             <dd className="text-right">
               {baseShare === null ? "—" : `${baseShare.toFixed(1)}%`} (target {s.targetBaseBps / 100}%)
@@ -188,13 +204,15 @@ export function LiquidityPanel() {
                 </p>
               )}
               <div className="flex gap-2">
-                <Button className="flex-1" loading={busy === "seed"} disabled={!!busy || !amount || s.exitMode} onClick={() => move(true)}>
+                <Button className="flex-1" loading={busy === "seed"} disabled={!!busy || !amount || s.exitMode || !!perpsBlock} onClick={() => move(true)}>
                   Add
                 </Button>
-                <Button variant="ghost" className="flex-1" loading={busy === "remove"} disabled={!!busy || !amount || !epochEmpty} onClick={() => move(false)}>
+                <Button variant="ghost" className="flex-1" loading={busy === "remove"} disabled={!!busy || !amount || !epochEmpty || locked || !!perpsBlock} onClick={() => move(false)}>
                   Take back
                 </Button>
               </div>
+              {locked && <p className="text-xs text-warn">More than is free: the rest is held for open perps trades.</p>}
+              {perpsBlock && <p className="text-xs text-warn">{perpsBlock}</p>}
               {!epochEmpty && <p className="text-xs text-faint">Taking liquidity back waits for an empty epoch, so no order in flight can be counting on it.</p>}
             </div>
           ) : (

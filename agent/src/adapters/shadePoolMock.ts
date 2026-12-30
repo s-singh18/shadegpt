@@ -21,6 +21,7 @@ import {
   quoteProvide,
   sellOut,
 } from "@shade/shared/shadePool";
+import { perpHolds } from "@shade/shared/shadePerps";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import type { PoolView, ShadePoolVenue } from "./shadePool";
 
@@ -57,6 +58,8 @@ export class MockShadePoolVenue implements ShadePoolVenue {
   readonly ledgers = new Map<string, MockLedger>();
   state: PoolState;
   reserves: { base: bigint; quote: bigint };
+  /** Set to make this a pool with perps. */
+  perps: PoolView["perps"] = null;
   currentSlot = 1_000n;
   /** What a refresh from any price account reads. */
   oracle: { price: bigint; confBps: number; publishTime: number };
@@ -178,7 +181,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
   // ---- the venue ----
 
   async pool(): Promise<PoolView | null> {
-    return { address: "MockPoo1111111111111111111111111111111111111", state: { ...this.state }, reserves: { ...this.reserves } };
+    return { address: "MockPoo1111111111111111111111111111111111111", state: { ...this.state }, reserves: { ...this.reserves }, perps: this.perps };
   }
 
   async ledger(owner: string): Promise<LedgerState | null> {
@@ -283,6 +286,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     const { signer, l, isDelegate } = this.authorize(p, false);
     const s = this.state;
     const { ask, bid } = askBid(s, this.reserves.base, this.reserves.quote);
+    const free = perpHolds(this.perps, this.reserves, s)?.free ?? this.reserves;
     const [buy, amount] = this.open(p.order);
     const buyBase = buy === 1n;
     // The circuit: refuse (ok = false, nothing moves) on a short balance, a delegate over its cap,
@@ -293,7 +297,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
       (buyBase ? l.quote >= amount! : l.base >= amount!) &&
       (!isDelegate || amount! <= cap) &&
       (amount === 0n || out > 0n) &&
-      out <= (buyBase ? this.reserves.base : this.reserves.quote);
+      out <= (buyBase ? free.base : free.quote);
     if (ok) {
       if (buyBase) {
         l.quote -= amount!;
@@ -314,7 +318,7 @@ export class MockShadePoolVenue implements ShadePoolVenue {
     if (s.totalShares === 0n) throw new PoolRefusal("NoReserve");
     const [addBit, baseBit, amount] = this.open(p.order);
     const order = { add: addBit === 1n, isBase: baseBit === 1n, amount: amount! };
-    const q = quoteProvide(s, this.reserves, order);
+    const q = quoteProvide(s, this.reserves, order, perpHolds(this.perps, this.reserves, s));
     // The circuit's refusals: not covered, over the delegate's cap (on the asset that moves), dust.
     const covered = order.add ? order.amount <= (order.isBase ? l.base : l.quote) : order.amount <= l.shares;
     const moved = order.add ? order.amount : (q?.out ?? 0n);

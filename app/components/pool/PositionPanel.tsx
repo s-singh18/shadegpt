@@ -7,10 +7,11 @@
 import { encryptLpOrder, fillPrice, ledgerAddress, provideIx, quoteProvide, withdrawSettled } from "@shade/shared/shadePool";
 import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { POSTS_PRICE, SHADE_POOL, priceRefreshIxs } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
-import { Button, ErrorNote, Loading, cx, fmtUnits, usd } from "../ui";
+import { Button, ErrorNote, Loading, cx, fmtUnits, usd, useNow } from "../ui";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
+import { LpRisk } from "./LpRisk";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
 export type PositionTab = "details" | "add" | "withdraw";
@@ -94,6 +95,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
   const [outSide, setOutSide] = useState<Side>("USDC");
   const [pctText, setPctText] = useState("50");
   const { unlock, unlocking, error: unlockError } = useUnlock();
+  const now = useNow(5_000);
 
   if (!SHADE_POOL) return null;
   if (!accountId) {
@@ -131,7 +133,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
   const quoteInputs = { ...s, price: priced.price, confBps: priced.confBps };
   const quote = (order: { add: boolean; isBase: boolean; amount: bigint }) => {
     try {
-      return quoteProvide(quoteInputs, pool.reserves, order);
+      return quoteProvide(quoteInputs, pool.reserves, order, holdsOf(pool, priced.price));
     } catch {
       return null; // the pool refuses to quote (spread over its ceiling, no price)
     }
@@ -160,7 +162,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       success,
       progress,
       undefined,
-      POSTS_PRICE ? { beforeSend: postFreshPrice } : undefined,
+      postsPrice(pool) ? { beforeSend: postFreshPrice } : undefined,
     );
 
   const blocked = !ledger?.funded
@@ -177,7 +179,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
         ? "The pool is settling an epoch; try again in a moment."
         : pending
           ? "A request on your balance is in flight."
-          : null;
+          : liquidityBlock(pool, now / 1000);
 
   const st = poolStats(pool);
   const privateUsd = balance ? human(balance.SOL, "SOL") * st.price + human(balance.USDC, "USDC") : null;
@@ -231,6 +233,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
     const amountUsd = typed * (side === "SOL" ? st.price : 1);
     return (
       <div className="space-y-3 text-sm">
+        <LpRisk live={!!pool.perps} />
         <p className="text-xs text-faint">Add from your private balance to the pool&apos;s liquidity to earn the fee. Shares are priced at the pool&apos;s value; SOL counts at the pool&apos;s bid.</p>
         <div className="rounded-md border border-line-bright bg-panel-2/60 p-3 focus-within:border-accent/60">
           <div className="flex items-center gap-2">
@@ -322,7 +325,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
         <Change label="To your private balance" now={q ? `≈ ${fmtUnits(human(q.out, outSide))} ${outSide}` : "—"} />
         <Change label="In the pool" now={mine ? usd(mine.usd) : "—"} next={mine && q ? usd(Math.max(0, mine.usd - Number(q.value) / 1e6)) : null} />
       </div>
-      {burn > 0n && !q && <p className="text-xs text-warn">The pool would refuse this: too small, or the pool is short of {outSide}. Try the other asset.</p>}
+      {burn > 0n && !q && <p className="text-xs text-warn">The pool would refuse this: too small, or the pool doesn&apos;t have that much {outSide}{pool.perps ? " free while trades are open" : ""}. Try a smaller share or the other asset.</p>}
       {shares === 0n && <p className="text-xs text-dim">You have nothing in the pool yet.</p>}
       {blocked && <p className="text-xs text-dim">{blocked}</p>}
       {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}

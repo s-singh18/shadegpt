@@ -8,8 +8,8 @@
 // So usage goes only to a reply key known to be the owner's: the receipt key in one of the account's
 // own strategies, or a key that came with a valid opening. Everyone else gets the public tier table.
 import { CREDITS_ACTION, type CreditsReplyPayload, type CreditsRequestPayload, decodeOpening, padCreditsReply } from "@shade/shared";
-import { type LedgerState, decryptOpening, ledgerCipher, reserveValue } from "@shade/shared/shadePool";
-import { type ShadePoolVenue, namesAgent } from "./adapters/shadePool";
+import { type LedgerState, decryptOpening, ledgerCipher } from "@shade/shared/shadePool";
+import { type ShadePoolVenue, lpValueOf, namesAgent } from "./adapters/shadePool";
 import type { CreditMeter } from "./credits";
 
 export interface DepositSource {
@@ -43,7 +43,7 @@ export class CreditsDesk {
 
   private async poolValue(): Promise<PoolValue | null> {
     const v = await timed(this.source!.venue.pool());
-    return v && { totalShares: v.state.totalShares, reserveValue: reserveValue(v.reserves.base, v.reserves.quote, v.state.price, v.state.baseScale) };
+    return v && { totalShares: v.state.totalShares, reserveValue: lpValueOf(v) };
   }
 
   /** Prove from the copy sealed to this enclave, if the owner names it as their delegate. */

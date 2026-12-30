@@ -3,11 +3,11 @@
 // (side and size) is encrypted in this tab to the Arcium cluster; the chain sees only that your
 // ledger was touched. It fills inside your private balance at once; tokens move between the pool's
 // accounts only as the epoch's net, when the epoch settles.
-import { PYTH_SOL_USD_PUSH_ACCOUNT, encryptOrder, fillPrice, quoteSwap, refreshPriceIx, swapIx, ledgerAddress } from "@shade/shared/shadePool";
+import { encryptOrder, fillPrice, quoteSwap, swapIx, ledgerAddress } from "@shade/shared/shadePool";
 import { useEffect, useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { useWalletHoldings } from "@/lib/client/hooks";
-import { PYTH_ACCOUNTS, SHADE_POOL } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, cx, fmtUnits, useNow } from "../ui";
 import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
@@ -54,8 +54,8 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
   let quoteError: string | null = null;
   if (s && live && amount) {
     try {
-      quote = quoteSwap({ ...s, price: live.price, confBps: live.confBps }, pool!.reserves, sell === "USDC", amount);
-      if (!quote) quoteError = "The pool would refuse this order: its output rounds to zero, or the pool's liquidity can't pay it.";
+      quote = quoteSwap({ ...s, price: live.price, confBps: live.confBps }, pool!.reserves, sell === "USDC", amount, holdsOf(pool!, live.price));
+      if (!quote) quoteError = "The pool would refuse this order: its output rounds to zero, or the pool can't pay it from its free liquidity.";
     } catch (e) {
       quoteError = (e as Error).message;
     }
@@ -135,16 +135,14 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
     // Where the push account is in use (devnet), the server posts a fresh Pyth price into it after
     // you approve and before the swap is sent, and the swap refreshes from it. refresh_price accepts
     // an update as new as the pool's, so including it is safe even if nothing newer gets posted.
-    const posts = PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT);
+    const posts = postsPrice(pool);
     const ok = await step(
       "swap",
       async (offset) => {
-        const p = fillPrice(s, pool.pyth);
-        const refreshFrom = posts ? PYTH_SOL_USD_PUSH_ACCOUNT : p.refreshFrom;
         const order = encryptOrder(key, mxe, buyBase, amount);
         const ledgerAddr = await ledgerAddress(cfg.programId, pool.address, accountId);
         return [
-          ...(refreshFrom ? [refreshPriceIx({ programId: cfg.programId, pool: pool.address, priceUpdate: refreshFrom, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : []),
+          ...priceRefreshIxs(pool),
           await swapIx({ cfg, payer: accountId, pool: pool.address, ledger: ledgerAddr, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote, offset, order }),
         ];
       },

@@ -55,13 +55,13 @@ import {
   quoteSwap,
   randomComputationOffset,
   refreshPriceIx,
-  reserveValue,
+  lpValue,
   valueOfShares,
   settleEpochIx,
   swapIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
-import { settlePerpEpochIx } from "@shade/shared/shadePerps";
+import { type PerpBookState, decodePerpBook, perpHolds, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import {
   type Instruction,
   address,
@@ -93,7 +93,14 @@ export interface PoolView {
   state: PoolState;
   /** The reserve token accounts' balances (public). */
   reserves: { base: bigint; quote: bigint };
+  /** The pool's perps book, null on a pool without perps. */
+  perps: PerpBookState | null;
 }
+
+/** What perps need from the reserve, at the price a quote uses. */
+const holdsAt = (view: PoolView, price: bigint) => perpHolds(view.perps, view.reserves, { ...view.state, price });
+/** What all the pool's shares are worth at its stored price, net of what perp traders are owed. */
+export const lpValueOf = (view: PoolView): bigint => lpValue(view.reserves, view.state.price, view.state.baseScale, holdsAt(view, view.state.price));
 
 export interface ShadePoolVenue {
   readonly cfg: ShadePoolConfig;
@@ -152,10 +159,10 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     const data = await this.account(addr);
     if (!data) return null;
     const state = decodePool(data);
-    const { value } = await this.rpc.getMultipleAccounts([address(state.reserveBase), address(state.reserveQuote)], { encoding: "base64", commitment: "confirmed" }).send();
+    const { value } = await this.rpc.getMultipleAccounts([address(state.reserveBase), address(state.reserveQuote), await perpBookAddress(this.cfg.programId, addr)], { encoding: "base64", commitment: "confirmed" }).send();
     // An SPL token account's amount is the u64 at offset 64.
     const amount = (v: (typeof value)[number]) => (v ? Buffer.from(v.data[0], "base64").readBigUInt64LE(64) : 0n);
-    return { address: addr, state, reserves: { base: amount(value[0]!), quote: amount(value[1]!) } };
+    return { address: addr, state, reserves: { base: amount(value[0]!), quote: amount(value[1]!) }, perps: value[2] ? decodePerpBook(Buffer.from(value[2].data[0], "base64")) : null };
   }
 
   async ledger(owner: string): Promise<LedgerState | null> {
@@ -271,7 +278,7 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
         )
         .send();
       const amount = (v: (typeof value)[number]) => (v ? Buffer.from(v.data[0], "base64").readBigUInt64LE(64) : 0n);
-      group.forEach((p, i) => out.push({ ...p, reserves: { base: amount(value[2 * i]!), quote: amount(value[2 * i + 1]!) } }));
+      group.forEach((p, i) => out.push({ ...p, reserves: { base: amount(value[2 * i]!), quote: amount(value[2 * i + 1]!) }, perps: null }));
     }
     return out;
   }
@@ -390,8 +397,7 @@ export class ShadePoolMarket implements Market {
     const bal = readAgentBalance(ledger, this.ledgerKeyFor(accountId), await this.venue.mxeKey());
     if (!bal) return null;
     const s = view.state;
-    const rv = reserveValue(view.reserves.base, view.reserves.quote, s.price, s.baseScale);
-    const value = valueOfShares(bal.shares, s.totalShares, rv);
+    const value = valueOfShares(bal.shares, s.totalShares, lpValueOf(view));
     return { shares: bal.shares, valueUsdc: fromUnits(value.toString(), 6), poolShare: s.totalShares > 0n ? Number(bal.shares) / Number(s.totalShares) : 0 };
   }
 
@@ -416,7 +422,7 @@ export class ShadePoolMarket implements Market {
     const p = fillPrice(view.state, { ...fresh, account: fresh.account ?? "off-chain" });
     const buyBase = req.fromAsset === QUOTE_ASSET;
     const amountIn = BigInt(toBaseUnits(req.fromAsset, req.amountIn));
-    const q = quoteSwap({ ...view.state, price: p.price, confBps: p.confBps }, view.reserves, buyBase, amountIn);
+    const q = quoteSwap({ ...view.state, price: p.price, confBps: p.confBps }, view.reserves, buyBase, amountIn, holdsAt(view, p.price));
     if (!q) throw new Error("the pool would refuse this order (its output rounds to zero, or the reserve can't pay it)");
     const minOut = (q.amountOut * BigInt(10_000 - req.slippageBps)) / 10_000n;
     const usd = Number(p.price) / 1e6;
@@ -513,7 +519,7 @@ export class ConfidentialSwapExecutor implements Executor {
     // Re-price at what the swap will fill at, and refuse if it got worse than the approved quote.
     const fresh = await this.price.latest();
     const p = fillPrice(view.state, fresh);
-    const q = quoteSwap({ ...view.state, price: p.price, confBps: p.confBps }, view.reserves, buyBase, amountIn);
+    const q = quoteSwap({ ...view.state, price: p.price, confBps: p.confBps }, view.reserves, buyBase, amountIn, holdsAt(view, p.price));
     if (!q) return fail("The pool would refuse this order (dust, or its reserve can't pay it).");
     if (q.amountOut < BigInt(checked.minAmountOut)) return fail("Execution quote was worse than the approved quote.");
 

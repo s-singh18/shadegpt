@@ -40,10 +40,11 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
   ) {
     this.oracle = [...mids];
     const state = { ...DEVNET_APP_POOL_PARAMS, price: mids[0]!, confBps: 5, pricePublishTime: time, exitMode: false, settleSince: 0n, closing: false, reserveBase: "", reserveQuote: "" } as unknown as PoolState;
-    this.pool = { address: "MockPoo1111111111111111111111111111111111111", state, reserves: { base: 0n, quote: 0n } };
+    this.pool = { address: "MockPoo1111111111111111111111111111111111111", state, reserves: { base: 0n, quote: 0n }, perps: null };
     this.book = {
       pool: this.pool.address,
       seeded: true,
+      seedingSince: 0n,
       keeper: solanaAddress(ed25519.getPublicKey(keeper.signer)),
       keeperX25519: x25519.getPublicKey(keeper.x25519),
       params,
@@ -76,7 +77,17 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
     this.accounts.set(address, {
       address,
       position,
-      state: { keeperCopy: this.seal(position, keeperKey), keeperKey, pool: this.pool.address, owner: `owner-${address}`, ledger: o.ledger ?? `ledger-${address}`, slot: 0, used: true, liquidatingSince: 0n, exited: false },
+      state: {
+        opening: { nonce: 0n, ciphertexts: [] }, // the owner's copy, which the keeper can't read
+        commitment: new Uint8Array(32),
+        epoch: 0n,
+        lastCheckSlot: 0n,
+        keeperCopy: this.seal(position, keeperKey),
+        keeperKey, pool: this.pool.address, owner: `owner-${address}`, ledger: o.ledger ?? `ledger-${address}`, slot: 0,
+        used: true,
+        liquidatingSince: 0n,
+        exited: false,
+      },
     });
   }
 

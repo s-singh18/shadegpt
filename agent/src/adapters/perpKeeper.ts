@@ -69,9 +69,7 @@ export class RpcPerpKeeperVenue extends RpcShadePoolVenue implements PerpKeeperV
 
   async perps() {
     const pool = await this.pool();
-    if (!pool) return null;
-    const data = await this.account(await perpBookAddress(this.cfg.programId, pool.address));
-    return data ? { pool, book: decodePerpBook(data) } : null;
+    return pool?.perps ? { pool, book: pool.perps } : null;
   }
 
   async positions(pool: string): Promise<PerpAccount[]> {

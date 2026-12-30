@@ -16,6 +16,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { findPool } from "@/lib/client/pools";
+import { holdsOf } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { useAgentChat } from "../chat/AgentChatProvider";
@@ -135,6 +136,7 @@ export function PoolDetail({ pair }: { pair: string }) {
   }
   const name = `${listed.base} / ${listed.quote}`;
   const st = pool ? poolStats(pool) : null;
+  const holds = pool ? holdsOf(pool) : null;
   const mine = pool && shares !== null ? positionValue(pool, shares) : null;
   const privateUsd = balance && st ? human(balance.SOL, "SOL") * st.price + human(balance.USDC, "USDC") : null;
 
@@ -180,8 +182,8 @@ export function PoolDetail({ pair }: { pair: string }) {
             <Stat label="Price (Pyth)" value={st!.price > 0 ? `$${fmtUnits(st!.price)}` : "—"} sub="SOL/USD" />
             <Stat
               label="Pool liquidity"
-              value={s ? usd(st!.reserveUsd) : "—"}
-              sub={`${fmtUnits(human(pool.reserves.base, "SOL"))} SOL · ${fmtUnits(human(pool.reserves.quote, "USDC"))} USDC`}
+              value={s ? usd(st!.lpUsd) : "—"}
+              sub={`${fmtUnits(human(pool.reserves.base, "SOL"))} SOL · ${fmtUnits(human(pool.reserves.quote, "USDC"))} USDC${holds ? `, less ${usd(human(holds.owed, "USDC"))} owed to traders` : ""}`}
             />
             <Stat label="Private balances" value={s ? usd(st!.custodyUsd) : "—"} sub="all users · 1:1" />
             <Stat label="Share value" value={st!.shareValue ? st!.shareValue.toFixed(4) : "—"} sub="1.0000 at launch" />
@@ -200,6 +202,12 @@ export function PoolDetail({ pair }: { pair: string }) {
             />
             <Stat label="Volume" value={<span className="text-cyan">hidden</span>} sub="only the epoch net is public" />
           </div>
+
+          {holds && (
+            <p className="mb-4 text-xs text-dim" data-testid="pool-free">
+              This pool also backs perps. Free to swap or withdraw now: {fmtUnits(human(holds.free.base, "SOL"))} SOL · {fmtUnits(human(holds.free.quote, "USDC"))} USDC. The rest is held for open and new trades.
+            </p>
+          )}
 
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">

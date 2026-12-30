@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { PoolPriceSource } from "../src/adapters/priceSource";
 import { ConfidentialSwapExecutor, NO_AGENT_ACCESS, PoolKeeper, ShadePoolMarket } from "../src/adapters/shadePool";
 import { MockShadePoolVenue } from "../src/adapters/shadePoolMock";
+import { MockPerpKeeperVenue } from "../src/adapters/perpKeeperMock";
 import { BalanceUnreadableError } from "../src/adapters/market";
 import { type EnclaveKeys, keysFromRoot } from "../src/enclave/keys";
 
@@ -318,6 +319,39 @@ describe("reserve positions (custody ↔ reserve)", () => {
   });
 });
 
+describe("a pool that also backs perps", () => {
+  /** Holds back all but 1 SOL, and owes traders `owed` USDC of collateral. */
+  function backPerps(owed = 0n) {
+    const { book } = new MockPerpKeeperVenue({ signer: owner, x25519: ownerX }, BigInt(nowSecs), [PX, 100_000_000_000n, 4_000_000_000n]);
+    const revealed = book.revealed.map((oi, i) => (i === 1 ? { ...oi, longCollateral: owed } : oi));
+    venue.perps = { ...book, holdBase: venue.reserves.base - 1_000_000_000n, holdQuote: 0n, revealed };
+  }
+
+  it("quotes at the same price, and refuses what only the held-back part could pay", async () => {
+    nameAgent();
+    const small = (await buy(100)).q.amountOut;
+    const { q, proposal } = await buy(300); // 2 SOL
+    backPerps();
+    expect((await buy(100)).q.amountOut).toBe(small);
+    await expect(buy(300)).rejects.toThrow(/would refuse/);
+    // Quoted before the pool held it back: the executor asks again and sends nothing.
+    const r = await executor().execute({ accountId: OWNER, agentKey: delegate(), proposal, quote: q });
+    expect(r.status).toBe("failed");
+    expect(venue.swaps).toEqual([]);
+  });
+
+  it("values reserve shares net of what traders are owed", async () => {
+    nameAgent();
+    await venue.queueProvide({ signerSecret: owner, owner: OWNER, priceAccount: null, order: encryptLpOrder(ownerX, x25519.getPublicKey(venue.mxeSecret), { add: true, isBase: false, amount: 200_000_000n }) });
+    venue.currentSlot += venue.state.epochSlots;
+    await venue.settle(owner);
+    const before = (await market().reservePosition(OWNER))!.valueUsdc;
+    const reserve = venue.reserves.quote + (venue.reserves.base * PX) / venue.state.baseScale;
+    backPerps(reserve / 4n);
+    expect((await market().reservePosition(OWNER))!.valueUsdc).toBeCloseTo(before * 0.75, 4);
+  });
+});
+
 describe("PoolKeeper", () => {
   const keeperSecret = ed25519.utils.randomSecretKey();
 
@@ -363,7 +397,7 @@ describe("PoolKeeper", () => {
   });
 
   it("settles due curve pools up to its cap, and leaves their first epoch to the creator", async () => {
-    const curve = (address: string, over: Partial<typeof venue.state>) => ({ address, state: { ...venue.state, ...over }, reserves: { base: 1n, quote: 1n } });
+    const curve = (address: string, over: Partial<typeof venue.state>) => ({ address, state: { ...venue.state, ...over }, reserves: { base: 1n, quote: 1n }, perps: null });
     const due = { flowSeeded: true, ordersInEpoch: 1, epochStartSlot: 0n, swapsPending: 0, closing: false, settleSince: 0n, exitMode: false };
     const pools = [curve("A", due), curve("B", { ...due, flowSeeded: false }), curve("C", due), curve("D", due)];
     const settledAt: (string | undefined)[] = [];

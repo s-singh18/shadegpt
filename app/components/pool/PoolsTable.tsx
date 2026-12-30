@@ -60,7 +60,7 @@ export function PoolsTable() {
                   ) : (
                     <>
                       <td className="py-3 pl-3 text-right">{st && st.price > 0 ? `$${fmtUnits(st.price)}` : "—"}</td>
-                      <td className="py-3 pl-3 text-right">{s ? usd(st!.reserveUsd) : "—"}</td>
+                      <td className="py-3 pl-3 text-right">{s ? usd(st!.lpUsd) : "—"}</td>
                       <td className="hidden py-3 pl-3 text-right text-dim lg:table-cell">{s ? usd(st!.custodyUsd) : "—"}</td>
                       <td className="hidden py-3 pl-3 text-right lg:table-cell">{st?.shareValue ? st.shareValue.toFixed(4) : "—"}</td>
                       <td className="hidden py-3 pl-3 text-right sm:table-cell">{fmtPct(st?.apr7d ?? null)}</td>
@@ -89,7 +89,7 @@ export function PoolsTable() {
         </table>
         <p className="mt-3 text-xs text-faint">
           Swaps fill at the Pyth price plus the fee, never along a curve. <span className="text-dim">Liquidity</span> is what every swap trades against; it earns the fee and
-          moves with SOL&apos;s price. <span className="text-dim">Private balances</span> are users&apos; shielded SOL and USDC, held 1:1 and never lent out. Volume stays hidden: only
+          moves with SOL&apos;s price. Where the pool backs perps, it is net of what traders are owed. <span className="text-dim">Private balances</span> are users&apos; shielded SOL and USDC, held 1:1 and never lent out. Volume stays hidden: only
           each epoch&apos;s net moves on chain.
         </p>
       </Card>

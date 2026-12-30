@@ -3,6 +3,7 @@
 // flow and moves that net between users' private balances and the pool's liquidity. Settling is
 // permissionless: the agent's keeper does it, and so can anyone here. Shown in the Swap page's
 // details and the pool page's "Epoch" tab.
+import { settlePerpEpochIx } from "@shade/shared/shadePerps";
 import { settleEpochIx } from "@shade/shared/shadePool";
 import { SHADE_POOL, readPool } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
@@ -32,7 +33,7 @@ export function EpochBody() {
   const settle = (first: boolean) =>
     void step(
       "settle",
-      async (offset) => [await settleEpochIx({ cfg, payer: accountId!, pool: pool.address, offset })],
+      async (offset) => [await (pool.perps ? settlePerpEpochIx : settleEpochIx)({ cfg, payer: accountId!, pool: pool.address, offset })],
       first ? "First epoch started" : "Epoch settled",
       first ? "Starting the pool's first epoch…" : "Settling the epoch…",
       async () => {
@@ -57,7 +58,7 @@ export function EpochBody() {
       </dl>
       <p className="mt-3 text-xs text-faint">
         {s.ordersInEpoch === 1 ? "Only one order so far: if the epoch settles like this, its net is that order. " : ""}
-        Settling reveals the epoch&apos;s net flow only, never who traded or how much each.
+        Settling reveals the epoch&apos;s net flow{pool.perps ? " and each market's total longs and shorts" : ""} only, never who traded or how much each.
       </p>
       {accountId && s.flowSeeded && due && s.settleSince === 0n && !s.exitMode && (
         <Button variant="ghost" className="mt-3 w-full" loading={busy === "settle"} disabled={!!busy || (s.closing && s.swapsPending > 0)} onClick={() => settle(false)}>
