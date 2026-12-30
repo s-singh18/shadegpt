@@ -17,6 +17,8 @@ const STATE = "target/perps-localnet/state.json";
 const APP_PORT = 3010;
 /** Real Pyth prices, posted by the app before each order, instead of prices this script sets. */
 const PYTH = process.env.PYTH === "1";
+/** Leave perps off, and give the pool to a throwaway wallet, so its LP can turn them on in the app. */
+const SETUP = process.env.SETUP === "1";
 const SYMBOLS = ["SOL", "BTC", "ETH"];
 const CIRCUITS = {
   deposit_v2: "initDepositCompDef", swap_v2: "initSwapCompDef", provide_v2: "initProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef", withdraw_v2: "initWithdrawCompDef",
@@ -29,6 +31,10 @@ const ETH_CAP_USD = 500;
 
 interface State {
   pool: string;
+  /** With SETUP=1: the pool's throwaway LP wallet, and the keeper's two public keys to type in the form. */
+  lpSeed?: string;
+  keeper?: string;
+  keeperX25519?: string;
   quoteMint: string;
   /** Last prices sent, in USD. */
   prices: number[];
@@ -88,13 +94,14 @@ function setPrice(what: string, move?: string) {
 function connect() {
   const provider = new anchor.AnchorProvider(conn, new anchor.Wallet(lp), { ...confirmed, preflightCommitment: "confirmed" });
   const program = new anchor.Program(JSON.parse(fs.readFileSync("target/idl/shade_pool.json", "utf8")), provider);
-  const send = (b: any): Promise<string> => b.signers([lp]).rpc(confirmed);
+  const send = (b: any, by = lp): Promise<string> => b.signers([by]).rpc(confirmed);
   const pda = (...seeds: (string | PublicKey)[]) => PublicKey.findProgramAddressSync(seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s.toBuffer())), program.programId)[0];
   return { provider, program, methods: program.methods as any, pid: program.programId, send, pda };
 }
 
 /** As the pool's LP authority: pause or resume opens, or announce a new cap. */
 async function manage(cmd: string, market?: string, usd?: string) {
+  if (readState().lpSeed) throw new Error("With SETUP=1 the pool belongs to the wallet in the app: use its Pool admin panel.");
   const { program, methods, send, pda } = connect();
   const pool = new PublicKey(readState().pool);
   const accounts = { lpAuthority: lp.publicKey, pool, perpBook: pda("perp_book", pool) };
@@ -130,8 +137,10 @@ async function main() {
   }
 
   console.log("Creating and seeding the pool");
+  const poolLp = SETUP ? Keypair.generate() : lp;
+  if (SETUP) await conn.confirmTransaction(await conn.requestAirdrop(poolLp.publicKey, 1_000 * 1e9), "confirmed");
   const quoteMint = await createMint(conn, lp, lp.publicKey, null, 6, Keypair.generate(), confirmed);
-  const [lpBase, lpQuote] = await Promise.all([NATIVE_MINT, quoteMint].map(async (m) => (await getOrCreateAssociatedTokenAccount(conn, lp, m, lp.publicKey, false, "confirmed")).address));
+  const [lpBase, lpQuote] = await Promise.all([NATIVE_MINT, quoteMint].map(async (m) => (await getOrCreateAssociatedTokenAccount(conn, lp, m, poolLp.publicKey, false, "confirmed")).address));
   let prices = await livePrices();
   const units = (usd: number) => Math.round(usd * U);
   const seedSol = 200;
@@ -146,7 +155,8 @@ async function main() {
     methods.initPool({
       feeBps: 20, epochSlots: bn(150), minOrders: 0, stallSlots: bn(300), lpExitDelaySlots: bn(300), maxPriceAgeSecs: bn(PYTH ? 15 : 60), priceSource: PYTH ? 1 : 0,
       expectedFeedId: feedId(0), maxConfBps: 100, kConfBps: 0, kSkewBps: 20, targetBaseBps: 5_000, maxSpreadBps: 1_000,
-    }).accounts({ payer: lp.publicKey, baseMint: NATIVE_MINT, quoteMint }),
+    }).accounts({ payer: poolLp.publicKey, baseMint: NATIVE_MINT, quoteMint }),
+    poolLp,
   );
   const poster = Keypair.generate();
   if (PYTH) {
@@ -156,10 +166,10 @@ async function main() {
     console.log(`  three feeds in ${signatures.length} transactions`);
     await send(methods.refreshPrice().accountsPartial({ pool, priceUpdate: await pythPushAccount(PERP_FEED_IDS[0]!), ...reserves }));
   }
-  const setSol = (usd: number) => send(methods.setPrice(bn(units(usd)), CONF_BPS).accountsPartial({ priceAuthority: lp.publicKey, pool }));
+  const setSol = (usd: number) => send(methods.setPrice(bn(units(usd)), CONF_BPS).accountsPartial({ priceAuthority: poolLp.publicKey, pool }), poolLp);
   if (!PYTH) await setSol(prices[0]!);
   for (const [isBase, amount] of [[true, BigInt(seedSol) * BigInt(1e9)], [false, BigInt(seedUsdc) * BigInt(U)]] as const) {
-    await send(methods.seedLiquidity(isBase, bn(amount)).accountsPartial({ lpAuthority: lp.publicKey, pool, ...reserves, lpToken: isBase ? lpBase : lpQuote }));
+    await send(methods.seedLiquidity(isBase, bn(amount)).accountsPartial({ lpAuthority: poolLp.publicKey, pool, ...reserves, lpToken: isBase ? lpBase : lpQuote }), poolLp);
   }
 
   // The agent's own keeper settles the first epoch, then liquidates and settles from there on.
@@ -185,7 +195,7 @@ async function main() {
   while (!((await (program.account as any).pool.fetch(pool, "confirmed")).flowSeeded)) await sleep(500);
 
   const p = DEVNET_PERP_PARAMS;
-  await send(
+  if (!SETUP) await send(
     methods.initPerps(
       {
         openCloseFeeBps: Number(p.openCloseFeeBps), liqFeeBps: Number(p.liqFeeBps), maxUtilizationBps: Number(p.maxUtilizationBps), addBufferBps: Number(p.addBufferBps),
@@ -200,10 +210,13 @@ async function main() {
       Array.from(x25519.getPublicKey(keeper.sk)),
     ).accountsPartial({ lpAuthority: lp.publicKey, pool, perpBook: book, ...reserves }),
   );
-  const pushPrices = () =>
-    Promise.all([setSol(prices[0]!), ...[1, 2].map((m) => send(methods.setPerpPrice(m, bn(units(prices[m]!)), CONF_BPS).accountsPartial({ priceAuthority: lp.publicKey, pool, perpBook: book })))]);
+  let hasBook = !SETUP;
+  const pushPrices = async () => {
+    hasBook ||= !!(await conn.getAccountInfo(book, "confirmed"));
+    await Promise.all([setSol(prices[0]!), ...(hasBook ? [1, 2] : []).map((m) => send(methods.setPerpPrice(m, bn(units(prices[m]!)), CONF_BPS).accountsPartial({ priceAuthority: poolLp.publicKey, pool, perpBook: book }), poolLp))]);
+  };
   if (!PYTH) await pushPrices();
-  writeState({ pool: pool.toBase58(), quoteMint: quoteMint.toBase58(), prices, held: {} });
+  writeState({ pool: pool.toBase58(), quoteMint: quoteMint.toBase58(), prices, held: {}, ...(SETUP ? { lpSeed: hex(poolLp.secretKey.slice(0, 32)), keeper: keeper.kp.publicKey.toBase58(), keeperX25519: hex(x25519.getPublicKey(keeper.sk)) } : {}) });
 
   // Everything the app needs comes in here, so no env file is written or read over.
   start("app", "npx", ["next", "dev", "-p", String(APP_PORT)], {
@@ -216,6 +229,7 @@ async function main() {
   });
   console.log(`\nReady: http://localhost:${APP_PORT}/perps\nConnect the dev wallet there, then: scripts/perps-localnet.sh fund <its address>\nETH is capped at $${ETH_CAP_USD} a side, so a second ETH order in the same epoch shows a refusal.\n`);
 
+  if (SETUP) console.log(`Perps are off. To turn them on, use the pool's LP as the dev wallet: in the browser console,\n  localStorage["shade-dev-wallet-solana"] = "${hex(poolLp.secretKey.slice(0, 32))}"\nthen reload, open /pool/sol-usdc > Pool admin > Set up perps. Keeper: ${keeper.kp.publicKey.toBase58()}  x25519: ${hex(x25519.getPublicKey(keeper.sk))}\n`);
   if (PYTH) await new Promise(() => {}); // the app posts prices, with each order
   let failed = "";
   for (;;) {

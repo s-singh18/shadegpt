@@ -11,6 +11,8 @@
 # PYTH=1 loads Pyth's own programs (copied from devnet) instead, and prices come only from the app posting
 # them, as on devnet. It needs PYTH_API_KEY in the environment.
 #
+# SETUP=1 leaves perps off, for turning them on in the app as the pool's LP (a throwaway wallet it prints).
+#
 # Needs a localnet build (README.md "Build and test (localnet)").
 set -u
 cd "${0:A:h}/.."
