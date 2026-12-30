@@ -19,8 +19,8 @@ export const DEFAULT_SETUP: SetupForm = { keeper: "", keeperX25519: "", minValue
 
 /** Slots anyone else must wait between checks of one position (about 10 s). */
 export const LIQ_COOLDOWN_SLOTS = 25n;
-/** Below this (about 7 minutes), a short stall of the Arcium cluster is enough to close the pool. */
-const SHORT_STALL_SLOTS = 1_000n;
+/** The program's MIN_STALL_SLOTS, about a day: turning perps on raises shorter exit periods to it. */
+const MIN_STALL_SLOTS = 216_000n;
 /** The program's START_NOTICE_SECS. */
 export const START_NOTICE = "a day";
 
@@ -68,6 +68,14 @@ export function readSetup(form: SetupForm, s: Pick<PoolState, "expectedFeedId" |
   };
 }
 
+/** Slots as rough time, at 0.4 s each. */
+function span(slots: bigint): string {
+  const s = Number(slots) * 0.4;
+  const [n, unit] = s < 90 ? [s, "second"] : s < 5_400 ? [s / 60, "minute"] : [s / 3_600, "hour"];
+  const r = Math.max(1, Math.round(n));
+  return `about ${r} ${unit}${r === 1 ? "" : "s"}`;
+}
+
 /** What the LP should know before signing, on this pool with these settings. */
 export function setupWarnings({ state: s, reserves }: SetupInput, p: PerpParams): string[] {
   const out: string[] = [];
@@ -77,7 +85,9 @@ export function setupWarnings({ state: s, reserves }: SetupInput, p: PerpParams)
   const small = [baseRoom < p.minValueQuote && `SOL longs (room for ${usd(baseRoom)})`, quoteRoom < p.minValueQuote && `shorts and BTC or ETH longs (room for ${usd(quoteRoom)})`].filter(Boolean);
   if (small.length) out.push(`The pool is too small for one ${usd(p.minValueQuote)} position: ${small.join(", ")}. Add liquidity or lower the smallest position.`);
   if (s.totalShares > s.protocolShares) out.push(`Other people hold shares of this pool, so trading opens ${START_NOTICE} after you turn it on. They can leave before then.`);
-  if (s.stallSlots < SHORT_STALL_SLOTS)
-    out.push(`This pool was created with a short stall limit: if the Arcium cluster stops answering for about ${Math.max(1, Math.round(Number(s.stallSlots) * 0.4))} seconds while a request waits, anyone can put the pool in exit mode for good, with positions open.`);
+  if (s.stallSlots < MIN_STALL_SLOTS)
+    out.push(
+      `If the Arcium cluster stops answering, anyone can close this pool so that everyone gets their money out. Today that takes ${span(s.stallSlots)}. Turning perps on makes it a day, so that a short outage can't end open trades. It also means a day's wait in a real one.`,
+    );
   return out;
 }

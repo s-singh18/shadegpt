@@ -40,6 +40,14 @@ pub const PARAMS_DELAY_SECS: i64 = 86_400;
 #[cfg(feature = "localnet")]
 pub const PARAMS_DELAY_SECS: i64 = 3;
 
+/// The least `stall_slots` and `lp_exit_delay_slots` a pool may have once it runs perps: about a day. Exit
+/// mode is one-way and freezes open positions, so a short outage of the cluster must not be enough for it,
+/// and owners need time to claim their positions before the LPs may take what is left.
+#[cfg(not(feature = "localnet"))]
+pub const MIN_STALL_SLOTS: u64 = 216_000;
+#[cfg(feature = "localnet")]
+pub const MIN_STALL_SLOTS: u64 = 20;
+
 /// The feeds markets 1 and 2 must price from on a Pyth pool: BTC/USD and ETH/USD.
 pub const PINNED_FEEDS: [[u8; 32]; MARKETS - 1] = [
     [0xe6, 0x2d, 0xf6, 0xc8, 0xb4, 0xa8, 0x5f, 0xe1, 0xa6, 0x7d, 0xb4, 0x4d, 0xc1, 0x2d, 0xe5, 0xdb, 0x33, 0x0f, 0x7a, 0xc6, 0x6b, 0x72, 0xdc, 0x65, 0x8a, 0xfe, 0xdf, 0x0f, 0x4a, 0x41, 0x5b, 0x43],
@@ -537,6 +545,13 @@ impl PerpView {
     }
 }
 
+/// `init_perps`: lift both exit periods to `MIN_STALL_SLOTS`. Never shortens one. Raising both to the same
+/// floor keeps the exit delay at least as long as the stall period, as `init_pool` requires.
+pub fn raise_exit_periods(pool: &mut Pool) {
+    pool.stall_slots = pool.stall_slots.max(MIN_STALL_SLOTS);
+    pool.lp_exit_delay_slots = pool.lp_exit_delay_slots.max(MIN_STALL_SLOTS);
+}
+
 /// The pool's book, or `None` when `init_perps` never ran. `ai` must be the pool's book PDA (every caller
 /// constrains it by seeds), so a missing book can't be faked.
 #[inline(never)]
@@ -844,7 +859,7 @@ pub fn finish_liquidation(a: &mut LiquidateV3Callback, raw: &[u8]) -> Result<()>
 pub struct InitPerps<'info> {
     #[account(mut)]
     pub lp_authority: Signer<'info>,
-    #[account(has_one = lp_authority @ PoolError::NotAuthorized)]
+    #[account(mut, has_one = lp_authority @ PoolError::NotAuthorized)]
     pub pool: Box<Account<'info, Pool>>,
     #[account(init, payer = lp_authority, space = 8 + PerpBook::INIT_SPACE, seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
     pub perp_book: Box<Account<'info, PerpBook>>,
@@ -1099,6 +1114,21 @@ mod tests {
     }
     fn n(v: &[String], i: usize) -> u64 {
         v[i].parse().unwrap()
+    }
+
+    #[test]
+    fn exit_periods_are_raised_never_shortened() {
+        let raised = |stall, exit| {
+            let mut p = Pool { stall_slots: stall, lp_exit_delay_slots: exit, ..Default::default() };
+            raise_exit_periods(&mut p);
+            assert!(p.lp_exit_delay_slots >= p.stall_slots);
+            (p.stall_slots, p.lp_exit_delay_slots)
+        };
+        const M: u64 = MIN_STALL_SLOTS;
+        assert_eq!(M, if cfg!(feature = "localnet") { 20 } else { 216_000 });
+        assert_eq!(raised(10, 10), (M, M));
+        assert_eq!(raised(10, M + 5), (M, M + 5));
+        assert_eq!(raised(M + 1, M + 2), (M + 1, M + 2));
     }
 
     #[test]

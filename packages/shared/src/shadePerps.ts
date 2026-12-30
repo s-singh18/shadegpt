@@ -334,7 +334,7 @@ export async function initPerpsIx(p: { programId: string; lpAuthority: string; p
   if (p.keeperX25519.length !== 32 || p.keeperX25519.every((b) => b === 0)) throw new Error("the keeper's x25519 key must be 32 bytes, not all zero");
   return {
     programAddress: address(p.programId),
-    accounts: [meta(p.lpAuthority, WS), meta(p.pool, R), meta(await perpBookAddress(p.programId, p.pool), W), meta(p.reserveBase, R), meta(p.reserveQuote, R), meta(SYSTEM_PROGRAM, R)],
+    accounts: [meta(p.lpAuthority, WS), meta(p.pool, W), meta(await perpBookAddress(p.programId, p.pool), W), meta(p.reserveBase, R), meta(p.reserveQuote, R), meta(SYSTEM_PROGRAM, R)],
     data: data("init_perps", ...perpParamsBytes(p), Uint8Array.from(getAddressEncoder().encode(address(p.keeper))), p.keeperX25519),
   };
 }

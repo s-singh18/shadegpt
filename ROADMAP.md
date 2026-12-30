@@ -4,7 +4,7 @@ Major milestones, features, and architecture decisions. Each entry is dated (YYY
 
 **Status key:** ✅ Done · 🚧 In progress · ⬜ Planned
 
-_Last updated: 2026-12-29_
+_Last updated: 2026-12-30_
 
 ---
 
@@ -241,7 +241,7 @@ So far the app has been exercised mostly on mocks. The next milestones are provi
 - ⬜ **P4b:** Agent leverage on Hyperliquid through Chain Signatures with L2 funding (near.com's model), as a bridge until SHLP perps exist
 - ⬜ **P5:** (Superseded by the Solana move, see In progress.) An Arcium MXE prototype of an encrypted position book on Solana devnet (L3: hidden positions, provable AUM). Measure liquidation latency. Revisit if Arcium adds NEAR or NEAR's private shard becomes programmable
 - ⬜ **P6:** AI credits for SHLP depositors (a share of fees as a non-transferable inference allowance); SHLP on mainnet after the audit and a counsel review (leverage, yield-bearing pool token, geo-restrictions)
-- ⬜ **Perps on devnet and after:** the form that turns perps on is built (2026-12-29, Admin tab of the pool page). The upgrade costs about 0.95 SOL for good, with about 3.8 more held during the upload ([cost and order](solana/pool/README.md#perps-on-devnet-cost-and-order-worked-out-2026-12-29-nothing-deployed)); approve first. Before it: the app pool's 16-second stall limit needs a program change, and the pool needs more liquidity. Then: a form for changing settings (only pause has a button), several liquidations per computation, history recovered from the chain (today it lives in the tab), margin shown in the account drawer, and a screen for `exit_perp` (only the builder exists)
+- ⬜ **Perps on devnet and after:** the form that turns perps on is built (2026-12-29, Admin tab of the pool page). The upgrade costs about 0.95 SOL for good, with about 3.8 more held during the upload ([cost and order](solana/pool/README.md#perps-on-devnet-cost-and-order-worked-out-2026-12-29-nothing-deployed)); approve first. Turning perps on also raises the pool's exit periods from 16 seconds to a day (built and tested on localnet 2026-12-30). Before it: the pool needs more liquidity. Then: a form for changing settings (only pause has a button), several liquidations per computation, history recovered from the chain (today it lives in the tab), margin shown in the account drawer, and a screen for `exit_perp` (only the builder exists)
 - ⬜ **Turning on `AI_CREDITS=1`:** built 2026-12-29 (usage kept across restarts, deposit proof from the browser or the agent's own copy, tier and usage in the account drawer and on the pool page). Tiers stay at $0.02, $0.03, $0.15 and $1.00 a day. Before it is on for real users: run it on devnet with a funded private balance with `AI_CREDITS_TEST_TIERS=1`. Decided 2026-12-29 (Sohil): devnet stays on the free tier, because its tokens are free to get; deposit tiers start on mainnet
 - ⬜ **After leverage v1:** agent leverage (`PerpsExecutor` behind `EXECUTION_ENABLED`, limits in `guardrails.ts`, Copilot only); TP/SL and partial close; ZEC and HYPE with lower caps (a larger book means new circuits); stock-style markets once there is an oracle and trading-hours design; a reward for outside liquidators; and whether AI credits should be funded by pool fees before mainnet
 

@@ -1211,7 +1211,8 @@
       "name": "init_perps",
       "docs": [
         "`lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,",
-        "so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight."
+        "so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight. Raises the",
+        "pool's exit periods to at least a day (`MIN_STALL_SLOTS`)."
       ],
       "discriminator": [
         244,
@@ -1233,7 +1234,8 @@
           ]
         },
         {
-          "name": "pool"
+          "name": "pool",
+          "writable": true
         },
         {
           "name": "perp_book",

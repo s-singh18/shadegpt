@@ -120,7 +120,9 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - **A limit on positions.** Every position is worth at least `min_value` when it opens (checked in the circuit), and the caps of all markets together may be at most 100 times that (`MAX_SIDE_POSITIONS`). So at most 100 positions can face the same way. On devnet settings: $30 at least, $1,000 a side in each market.
 - **Pinned feeds.** On a pool priced by Pyth, `init_perps` accepts only Pyth's BTC/USD and ETH/USD feeds (`PINNED_FEEDS`).
 
-**Turning perps on.** `/pool/sol-usdc` → **Admin** tab → **Pool admin** → **Set up perps**, for the pool's LP wallet only (`app/components/pool/PerpsSetup.tsx`, checks in `app/lib/perps/setup.ts`). It asks for the keeper's two public keys, which the agent prints at boot with `PERP_KEEPER=1`, the smallest position and each market's cap. It can't be undone, and afterwards the pool settles only with the perps circuits, so the form refuses until those are registered and an epoch has just settled. It warns when the pool is too small for one position, when other LPs get their day's notice, and when the pool's stall limit is short.
+**Turning perps on.** `/pool/sol-usdc` → **Admin** tab → **Pool admin** → **Set up perps**, for the pool's LP wallet only (`app/components/pool/PerpsSetup.tsx`, checks in `app/lib/perps/setup.ts`). It asks for the keeper's two public keys, which the agent prints at boot with `PERP_KEEPER=1`, the smallest position and each market's cap. It can't be undone, and afterwards the pool settles only with the perps circuits, so the form refuses until those are registered and an epoch has just settled. It warns when the pool is too small for one position, when other LPs get their day's notice, and when the exit periods will be raised.
+
+**Exit periods.** `init_perps` raises the pool's `stall_slots` and `lp_exit_delay_slots` to at least 216,000 slots, about a day (`MIN_STALL_SLOTS`; 20 slots on localnet). It never shortens them. Exit mode is one-way and freezes open positions, so a short outage must not be enough for it, and the second period is how long owners have to claim positions before LPs may take what is left. The cost: if the cluster really is gone, everyone in the pool, not only traders, waits a day to get out, and positions can't be closed or liquidated meanwhile.
 
 **Compute units.** Queuing an order or a liquidation takes about 160,000 to 185,000, close to the 200,000 an instruction gets by default, and the exact figure varies with the accounts' addresses. One order on localnet went over. Send `perpComputeLimitIx()` first in any transaction that queues a perps computation, as the app and the agent do.
 
@@ -329,16 +331,16 @@ Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README
 
 ### Perps on devnet: cost and order (worked out 2026-12-29, nothing deployed)
 
-Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with perps is 1,481,712.
+Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with perps is 1,482,520.
 
 | What | SOL | Paid by |
 |---|---|---|
-| Program growth, 364,152 bytes | 0.9377, locked | deployer `4SQP…DvPQ` |
+| Program growth, 364,960 bytes | 0.9398, locked | deployer `4SQP…DvPQ` |
 | Upload fees, about 1,470 transactions | about 0.007 | deployer |
 | Three perps circuits (`perp_v3`, `liquidate_v3`, `settle_epoch_v3`) | about 0.003, locked | deployer |
 | `init_perps` | 0.003, locked | the pool's LP wallet |
 | **Total spent** | **about 0.95** | |
-| Upload buffer | 3.8158, returned when the upgrade lands | deployer |
+| Upload buffer | 3.8179, returned when the upgrade lands | deployer |
 | Keeper's fee balance | about 0.05, a float | |
 
 - **The deployer needs about 4.8 SOL at the peak** and held 0.2423, so it has to be sent about 4.6 first; about 3.8 comes back.
@@ -349,7 +351,7 @@ Rents are read from devnet. The deployed program is 1,117,560 bytes; the one wit
 
 **The app's pool (`7Fow…3fa6`) isn't ready for perps as it stands:**
 - It holds 0.648 SOL and 21.5 USDC, about $60. That fits one $30 SOL long and no $30 short. Add liquidity or lower the smallest position in the form.
-- Its `stall_slots` is 40. If the cluster answers nothing for about 16 s while a request waits, anyone can put the pool in exit mode, for good. The program can't change it, and there is one oracle pool per pair of tokens. The curve pools use 216,000 (a day).
+- Its `stall_slots` is 40: if the cluster answers nothing for about 16 s while a request waits, anyone can put the pool in exit mode, for good, and there is one oracle pool per pair of tokens. `init_perps` raises it to a day. **Until then the risk stands**, upgrade or not.
 - Other accounts hold 0.5% of its shares, so trading opens a day after `init_perps`.
 
 ### Test on devnet

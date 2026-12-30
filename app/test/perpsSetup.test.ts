@@ -37,7 +37,7 @@ describe("turning perps on", () => {
     expect(err({ minValue: "5", caps: ["150", "150", "200"] })).toBeUndefined();
     expect(err({ caps: ["1000", "0", "1000"] })).toBeUndefined();
   });
-  it("warns about a pool too small to trade on, other LPs, and a short stall limit", () => {
+  it("warns about a pool too small to trade on, other LPs, and a raised stall limit", () => {
     expect(setupWarnings(at, DEVNET_PERP_PARAMS)).toEqual([]);
     // The devnet pool on 2026-12-29: 0.648 SOL and 21.5 USDC.
     const w = setupWarnings({ ...at, reserves: { base: 648_000_000n, quote: 21_500_000n }, state: { ...state, protocolShares: 99n, stallSlots: 40n } }, DEVNET_PERP_PARAMS);
@@ -45,6 +45,7 @@ describe("turning perps on", () => {
     expect(w[0]).toContain("shorts and BTC or ETH longs (room for $17)");
     expect(w[0]).not.toContain("SOL longs (");
     expect(w[1]).toContain("a day");
-    expect(w[2]).toContain("16 seconds");
+    expect(w[2]).toContain("Today that takes about 16 seconds. Turning perps on makes it a day");
+    expect(setupWarnings({ ...at, state: { ...state, stallSlots: 300n } }, DEVNET_PERP_PARAMS)[0]).toContain("about 2 minutes");
   });
 });

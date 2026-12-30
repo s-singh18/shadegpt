@@ -1019,7 +1019,8 @@ pub mod shade_pool {
     // ---- perps (v3, perps.rs) ------------------------------------------------------------------
 
     /// `lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,
-    /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight.
+    /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight. Raises the
+    /// pool's exit periods to at least a day (`MIN_STALL_SLOTS`).
     pub fn init_perps(ctx: Context<InitPerps>, params: PerpParams, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
         params.check()?;
         let pool = &ctx.accounts.pool;
@@ -1047,6 +1048,7 @@ pub mod shade_pool {
         // Users who are already LPs didn't sign up to back leverage: they get time to leave first.
         b.starts_at = if pool.total_shares > pool.protocol_shares { now.saturating_add(perps::START_NOTICE_SECS) } else { now };
         b.refresh(ctx.accounts.reserve_quote.amount, ctx.accounts.reserve_base.amount, now);
+        perps::raise_exit_periods(&mut ctx.accounts.pool);
         Ok(())
     }
 

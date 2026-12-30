@@ -36,6 +36,8 @@ const [SOL, BTC, ETH] = [0, 1, 2];
 const FEE_BPS = 20n;
 const CONF_BPS = 5n;
 const EPOCH_SLOTS = 5;
+/** The pool is created with a shorter one, which init_perps raises to the program's minimum. */
+const SHORT_STALL_SLOTS = 10;
 const STALL_SLOTS = 20;
 const COOLDOWN_SLOTS = 25;
 const LIQUIDATING = 1n << 63n;
@@ -320,7 +322,7 @@ interface User {
     [custodyBase, custodyQuote, reserveBase, reserveQuote] = [pda("custody", baseMint), pda("custody", quoteMint), pda("reserve", baseMint), pda("reserve", quoteMint)];
     await send(
       methods.initPool({
-        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(STALL_SLOTS), lpExitDelaySlots: bn(STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
+        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(SHORT_STALL_SLOTS), lpExitDelaySlots: bn(SHORT_STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
         expectedFeedId: Array(32).fill(0), maxConfBps: 100, kConfBps: 0, kSkewBps: 0, targetBaseBps: 5_000, maxSpreadBps: 1_000,
       }).accounts({ payer: lp.publicKey, baseMint, quoteMint }),
       lp,
@@ -339,7 +341,10 @@ interface User {
     await expectFail(() => init({ maxUtilizationBps: 9_900 }), "BadParams");
     await expectFail(() => init({ minValue: bn(148n * U) }), "BadParams"); // the caps would fit 101 of the smallest
     await expectFail(() => init({}, stranger), "NotAuthorized");
+    const periods = async () => [(await fetchPool()).stallSlots, (await fetchPool()).lpExitDelaySlots].map(Number);
+    expect(await periods()).to.deep.equal([SHORT_STALL_SLOTS, SHORT_STALL_SLOTS]);
     await init();
+    expect(await periods(), "raised to the minimum").to.deep.equal([STALL_SLOTS, STALL_SLOTS]);
     await checkLimits();
     await expectFail(() => init(), "already in use");
     // From here the plain settle would skip the book, so it is refused.
@@ -634,6 +639,8 @@ interface User {
     });
     const enter = () => methods.enterExitMode().accountsPartial({ caller: stranger.publicKey, pool, ledger: null, perpBook: book, perpLedger: perpAddr(A) }).signers([stranger]).rpc({ commitment: "confirmed" });
     await expectFail(enter, "NotStalled");
+    await waitSlots(SHORT_STALL_SLOTS + 1);
+    await expectFail(enter, "NotStalled"); // the period the pool was created with no longer counts
     await waitSlots(STALL_SLOTS + 2);
     const idx = await indexesAt(await enter());
     const b = await fetchBook();
