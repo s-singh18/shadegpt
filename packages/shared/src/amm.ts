@@ -1,4 +1,4 @@
-// Constant-product (x·y=k) curve pools inside shade_pool: the v4 circuits `swap_amm_v4` and
+// Constant-product (x·y=k) curve pools inside shade_pool, full range or within a pool-wide price range: the v4 circuits `swap_amm_v4` and
 // `provide_amm_v4` (solana/pool/encrypted-ixs) and the program's `init_amm_pool` mirror this file
 // line for line, with the same rounding, and golden tests hold them together. The app's quotes call
 // these functions, so a change here is a change to the protocol. Design: docs/dex-pool-creation.md.
@@ -48,6 +48,13 @@ export interface AmmParams {
   maxFlowBps: bigint;
   /** The creator's own liquidity can't be removed for this long after creation. */
   creatorLockSecs: bigint;
+  /**
+   * The pool-wide price range, in the pool's price units (quote base units per whole base token).
+   * Both 0: full range (plain x·y=k). Otherwise 0 < priceMin < priceMax, at least 1% apart and less
+   * than RANGE_MAX_RATIO apart. See `rangeOffsets`.
+   */
+  priceMin: bigint;
+  priceMax: bigint;
 }
 
 /** Devnet defaults: about a 1-minute epoch, 10% of the reserve per side per epoch, a 1-day lock. */
@@ -58,6 +65,8 @@ export const DEVNET_AMM_PARAMS: AmmParams = {
   lpExitDelaySlots: 216_000n,
   maxFlowBps: 1_000n,
   creatorLockSecs: 86_400n,
+  priceMin: 0n,
+  priceMax: 0n,
 };
 
 /** The program's `AmmParams::check`, so a bad pool is refused before a wallet is asked to sign. */
@@ -67,24 +76,167 @@ export function checkAmmParams(p: AmmParams): string | null {
   if (p.lpExitDelaySlots < p.stallSlots) return "the exit delay must be at least the stall period";
   if (p.maxFlowBps <= 0n || p.maxFlowBps > MAX_FLOW_BPS_LIMIT) return `the flow cap must be between 1 and ${MAX_FLOW_BPS_LIMIT} bps`;
   if (p.creatorLockSecs < 0n) return "the lock can't be negative";
+  return checkRange(p.priceMin, p.priceMax);
+}
+
+/** A range narrower than 1% is refused: its virtual reserves would dwarf the real ones. */
+export const RANGE_MIN_WIDTH_BPS = 100n;
+/** priceMax / priceMin must stay under this (2^31): the range math's fixed-point bounds. Wider is full range in all but name. */
+export const RANGE_MAX_RATIO = 1n << 31n;
+
+/** The program's range check: both zero (full range), or a valid [priceMin, priceMax]. */
+export function checkRange(priceMin: bigint, priceMax: bigint): string | null {
+  if (priceMin === 0n && priceMax === 0n) return null;
+  if (priceMin <= 0n || priceMax <= priceMin) return "the range needs 0 < min < max";
+  if (priceMax > U64_MAX) return "the range's max is too large";
+  if (priceMax * BPS < priceMin * (BPS + RANGE_MIN_WIDTH_BPS)) return "the range must be at least 1% wide";
+  if (priceMax >= priceMin * RANGE_MAX_RATIO) return "the range is too wide: use full range";
   return null;
 }
 
 const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
+// ---- price range (Phase B) -----------------------------------------------------------------------
+//
+// A ranged pool is x·y=k on virtual reserves: X = x + vx, Y = y + vy, where x and y are the real
+// reserves (base, quote) and the offsets are vx = L/√p_max, vy = L·√p_min (raw prices, quote units
+// per base unit). The pool's price stays inside [p_min, p_max]: it reaches p_max when the real base
+// runs out and p_min when the real quote does. That is the circuit's solvency check against the
+// real reserves, so a swap that would cross a bound is refused. Nothing about the range is stored
+// but the two bounds: L follows from the real reserves every time, so liquidity moves (pro rata
+// on the real reserves) and the epoch's net flow need no extra bookkeeping.
+//
+// Solving (x + L/√p_max)(y + L·√p_min) = L² for vy, with g = √(p_min·p_max) and m = √(p_max/p_min) − 1:
+//
+//   m·vy² − (X′ + y)·vy − X′·y = 0,   X′ = x·g (the base at the range's geometric-mean price)
+//   vy = (X′ + y)·(1 + √(1 + t)) / (2m),   t = 4m·X′·y / (X′ + y)²,   vx = vy / g
+//
+// Everything is in quote units except vx. The integer steps below keep every intermediate inside
+// u128, so lib.rs `amm_offsets` mirrors them exactly; golden tests hold the two together. Offsets
+// are rounded down. The error is a few parts in 10^12 of the pricing reserves, far under any fee.
+
+const Q48 = 1n << 48n;
+const Q64 = 1n << 64n;
+const U128_MAX = (1n << 128n) - 1n;
+
+const bitLength = (n: bigint) => (n === 0n ? 0 : n.toString(2).length);
+
+/** floor(√n), for 0 ≤ n < 2^128. Newton from above, as lib.rs `isqrt_u128`. */
+export function isqrt(n: bigint): bigint {
+  if (n < 2n) return n;
+  let x = 1n << BigInt(Math.floor((bitLength(n) + 1) / 2));
+  for (;;) {
+    const y = (x + n / x) >> 1n;
+    if (y >= x) return x;
+    x = y;
+  }
+}
+
+/** √(priceMax / priceMin) in Q48, rounded down. The range must have passed `checkRange`. */
+export function rangeRoot(priceMin: bigint, priceMax: bigint): bigint {
+  // floor(priceMax · 2^96 / priceMin) by long division, so no step passes 2^128.
+  const q = priceMax / priceMin;
+  const r = priceMax % priceMin;
+  const d1 = (r << 64n) / priceMin;
+  const r1 = (r << 64n) % priceMin;
+  const d2 = (r1 << 32n) / priceMin;
+  return isqrt((q << 96n) + (d1 << 32n) + d2);
+}
+
+const checked = (n: bigint) => (n > U128_MAX ? null : n);
+
+export interface RangeOffsets {
+  /** Added to the real base reserve. */
+  vx: bigint;
+  /** Added to the real quote reserve. */
+  vy: bigint;
+}
+
+/**
+ * The virtual offsets of a ranged pool (both 0 at full range). null when the reserve is empty or a
+ * step would pass u128 (an absurd pool: refused, never approximated).
+ */
+export function rangeOffsets(reserveBase: bigint, reserveQuote: bigint, priceMin: bigint, priceMax: bigint, baseScale: bigint): RangeOffsets | null {
+  if (priceMin === 0n) return { vx: 0n, vy: 0n };
+  const r = rangeRoot(priceMin, priceMax);
+  const m = r - Q48;
+  // X′ = x · priceMin · √(max/min) / baseScale: the base valued at √(min·max), in quote units.
+  // Exact floor: the remainder of the first division is carried, not dropped.
+  const n = reserveBase * priceMin;
+  const wr = checked((n / baseScale) * r);
+  if (wr === null) return null;
+  const sum = checked(wr + ((n % baseScale) * r) / baseScale);
+  if (sum === null) return null;
+  const xv = sum >> 48n;
+  const b = xv + reserveQuote;
+  if (b === 0n) return null;
+  // Scale both down to 62 bits (vy is linear in them), solve, scale back.
+  const shift = BigInt(Math.max(0, bitLength(b) - 62));
+  const xn = xv >> shift;
+  const yn = reserveQuote >> shift;
+  const bn = xn + yn;
+  const fx = (xn << 64n) / bn;
+  const fy = (yn << 64n) / bn;
+  const u = (fx * fy) >> 64n; // X′y / B² in Q64, at most ¼
+  const t = (((u << 2n) >> 16n) * m) >> 32n; // 4m·X′y / B² in Q64
+  const root = isqrt((Q64 + t) << 32n); // √(1 + t) in Q48
+  const vyn = (bn * (Q48 + root)) / (2n * m);
+  const vy = checked(vyn << shift);
+  if (vy === null) return null;
+  // vx = vy / g = vy · baseScale · 2^48 / (priceMin · r): multiply before each division.
+  const k = checked(vy * baseScale);
+  if (k === null) return null;
+  const a = checked((k / priceMin) << 48n);
+  if (a === null) return null;
+  return { vx: a / r, vy };
+}
+
+export interface PricingReserves {
+  priceBase: bigint;
+  priceQuote: bigint;
+}
+
+/**
+ * The reserves a swap is priced from: the real ones plus the range's offsets. null when either would
+ * pass u64 (the circuit takes u64) or the reserve is empty; swaps are then refused.
+ */
+export function pricingReserves(reserveBase: bigint, reserveQuote: bigint, priceMin: bigint, priceMax: bigint, baseScale: bigint): PricingReserves | null {
+  const o = rangeOffsets(reserveBase, reserveQuote, priceMin, priceMax, baseScale);
+  if (!o) return null;
+  const priceBase = reserveBase + o.vx;
+  const priceQuote = reserveQuote + o.vy;
+  if (priceBase === 0n || priceQuote === 0n || priceBase > U64_MAX || priceQuote > U64_MAX) return null;
+  return { priceBase, priceQuote };
+}
+
+/** A curve pool's spot price from its real reserves and range, held inside the range (lib.rs `amm_spot`). */
+export function curveSpotPrice(reserveBase: bigint, reserveQuote: bigint, priceMin: bigint, priceMax: bigint, baseScale: bigint): bigint | null {
+  const p = pricingReserves(reserveBase, reserveQuote, priceMin, priceMax, baseScale);
+  if (!p) return null;
+  const spot = spotPrice(p.priceQuote, p.priceBase, baseScale);
+  if (priceMin === 0n) return spot;
+  return spot < priceMin ? priceMin : spot > priceMax ? priceMax : spot;
+}
+
 // ---- creation ------------------------------------------------------------------------------------
 
 export interface InitResult {
-  /** Every share minted: one per quote base unit of value at the initial price (2 × quote). */
+  /** Every share minted: one per quote base unit of value at the initial price (2 × quote at full range). */
   totalShares: bigint;
   /** The creator's part: total minus MIN_LOCKED_SHARES. */
   creatorShares: bigint;
 }
 
-/** `init_amm_pool`'s mint. Refused (null) when either side is zero or the pool would be all lock. */
-export function initShares(baseAmount: bigint, quoteAmount: bigint): InitResult | null {
+/**
+ * `init_amm_pool`'s mint: quote plus the base at the opening price, read from the pricing reserves
+ * (for a full-range pool those are the real ones, so it is exactly 2 × quote). Refused (null) when
+ * either side is zero or the pool would be all lock.
+ */
+export function initShares(baseAmount: bigint, quoteAmount: bigint, pricing?: PricingReserves): InitResult | null {
   if (baseAmount <= 0n || quoteAmount <= 0n) return null;
-  const totalShares = 2n * quoteAmount;
+  const pb = pricing?.priceBase ?? baseAmount;
+  const pq = pricing?.priceQuote ?? quoteAmount;
+  const totalShares = quoteAmount + (baseAmount * pq) / pb;
   if (totalShares > U64_MAX || totalShares <= MIN_LOCKED_SHARES) return null;
   return { totalShares, creatorShares: totalShares - MIN_LOCKED_SHARES };
 }
@@ -103,7 +255,7 @@ export interface SwapInput {
   amount: bigint;
   /** Refuse unless at least this much is received. */
   minOut: bigint;
-  /** Epoch-start reserves the price is read from (Phase B passes virtual ones). */
+  /** Epoch-start reserves the price is read from: `pricingReserves` (the real ones at full range). */
   priceQuote: bigint;
   priceBase: bigint;
   /** This epoch's earlier gross inflow on the side this order pays into (Flow.quote_in or base_in). */

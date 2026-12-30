@@ -491,9 +491,14 @@ export const ammConfigAddress = (programId: string, pool: string) => pda(program
 
 /** Whether a decoded Pool is a curve pool, and its index (kept in the unused feed-id bytes). */
 export const isCurvePool = (p: Pick<PoolState, "priceSource">) => p.priceSource === POOL_PRICE_SOURCE.curve;
+const feedIdU64 = (p: Pick<PoolState, "expectedFeedId">, at: number) =>
+  deserializeLE(Uint8Array.from(p.expectedFeedId.slice(at * 2, at * 2 + 16).match(/../g)!.map((h) => parseInt(h, 16))));
 export function curvePoolIndex(p: Pick<PoolState, "expectedFeedId">): bigint {
-  const le = p.expectedFeedId.slice(0, 16).match(/../g)!.map((h) => parseInt(h, 16));
-  return deserializeLE(Uint8Array.from(le));
+  return feedIdU64(p, 0);
+}
+/** A curve pool's price range (the next 16 feed-id bytes); both 0 is full range, as every older pool reads. */
+export function curvePoolRange(p: Pick<PoolState, "expectedFeedId">): { priceMin: bigint; priceMax: bigint } {
+  return { priceMin: feedIdU64(p, 8), priceMax: feedIdU64(p, 16) };
 }
 
 /**
@@ -551,6 +556,8 @@ export async function initAmmPoolIx(p: {
         u64(q.lpExitDelaySlots),
         u16(Number(q.maxFlowBps)),
         i64(q.creatorLockSecs),
+        u64(q.priceMin),
+        u64(q.priceMax),
         u64(p.index),
         u64(p.baseAmount),
         u64(p.quoteAmount),

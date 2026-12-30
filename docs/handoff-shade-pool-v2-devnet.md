@@ -1,6 +1,6 @@
 # Handoff: upgrade `shade_pool` on devnet to v2 (user reserve positions)
 
-> **Status 2026-12-29: steps 1–7 are done. Devnet runs v2.** The upgrade landed on 2026-12-25 at 20:26 UTC. The devnet suite passed on 2026-12-26 (13 passing, 2 pending, fifth run). The app round trip (12-26 to 12-27) and one live agent swap settled by the keeper (12-28) succeeded. The deploy wallet's top-up went back to Phantom on 2026-12-29. A check on 2026-12-29 found the deployed program byte-identical to `target/devnet/shade_pool.so`, the five comp defs pinning the release's hashes, and the app pool's vaults reconciling exactly across all 57 transactions since 12-28. The localnet suite passed again that day with a new revoke test: 14 passing, 2 persist-only pending, escape hatch included. What's left is in [§ Still to test](#still-to-test). The steps below are kept as the record of how it was done.
+> **Status 2026-12-29: steps 1–7 are done. Devnet runs v2.** The upgrade landed on 2026-12-25 at 20:26 UTC. The devnet suite passed on 2026-12-26 (13 passing, 2 pending, fifth run). The app round trip (12-26 to 12-27) and one live agent swap settled by the keeper (12-28) succeeded. The deploy wallet's top-up went back to Phantom on 2026-12-29. A check on 2026-12-29 found the deployed program byte-identical to `target/devnet/shade_pool.so`, the five comp defs pinning the release's hashes, and the app pool's vaults reconciling exactly across all 57 transactions since 12-28. The localnet suite passed again that day with a new revoke test: 14 passing, 2 persist-only pending, escape hatch included. What's left is in [§ Still to test](#still-to-test). Checks for the curve pools, on devnet since 2026-12-29, are in [§ Curve pools: still to test](#curve-pools-still-to-test). The steps below are kept as the record of how it was done.
 
 _Written 2026-12-25, when devnet still ran **v1**. v2 is built and passes on localnet (41 Rust unit tests on both builds; localnet suite 13 passing, 2 persist-only pending; `pnpm typecheck`, `pnpm lint` and `pnpm test` clean). The on-chain figures below were read from devnet on 2026-12-25. Read them again before acting._
 
@@ -127,6 +127,46 @@ Each costs only fees unless it says otherwise. Ask before any spend. Mark each d
 
 **Later, not needed for M4**
 20. LP exit and exit-mode redemption on the app pool. Only on a throwaway pool: exit freezes the pool.
+
+## Curve pools: still to test
+
+Playwright checks for the curve pools (on devnet since 2026-12-29; see `solana/pool/README.md`), to run once their app pages are finished. Test pool: SOL/USDC at 0.3%, `6gKWfsNpkgE6XcszCL512J3qy1jYxDrU1p9tADLZwMXM`. The same rules apply as above: ask before any spend and state its cost, and mark each done here with the date. Check numbers against a read of the chain, and quotes against `packages/shared/src/amm.ts`.
+
+**Read-only (no transactions)**
+- C1. **List:** `/pool` shows the test pool under Curve pools, and its fee tier, reserves and price match the chain.
+- C2. **Pool page:** `/pool/amm/<address>` shows reserves, spot price, epoch and the creator lock. A `PreviewNote` shows wherever data is still sample (rule 4).
+- C3. **Quote:** the output for a typed amount equals `amm.ts` on the epoch-start reserves. It is never above exact x·y=k, and price impact grows with size.
+- C4. **Flow cap in the quote:** an amount over the per-epoch cap (10% by default) is refused in the UI before anything is sent. One just under it is allowed.
+- C5. **Slippage:** 0.5%, 1% (default) and 3% each change the shown minimum to `minOutFor(out, bps)`.
+- C6. **Input parsing:** "0", ".", too many decimals, a negative number, a pasted "1,000" and a huge number each disable the button or show a clear note. Tiny amounts show without scientific notation (`fmtUnits`).
+- C7. **SOL fee reserve:** Max on native SOL leaves 0.02 SOL for fees (`shieldable`). Max on USDC takes all of it.
+- C8. **Bad addresses:** `/pool/amm/` with a random key, the oracle pool's address, or a replaced pool shows a "not a curve pool" or "replaced" state, not a crash.
+- C9. **Phone width** (390×844): the Curve pools list and the pool page have no page-level sideways scroll and no clipped columns (as #19 found on the oracle table).
+
+**Create (`/pool/create`)**
+- C10. **Form checks**, read-only: a same-mint pair, an unknown mint, an empty side and a fee tier other than 5, 30 or 100 bps are refused. The price preview follows the deposit ratio. For SOL/USDC at 30 bps it finds the existing test pool, so the next index or replacement shows correctly (`nextPoolIndex`).
+- C11. **Create a small pool** on a fee tier the test pool doesn't use (transaction, plus rent for the new accounts: measure first). It appears in the list with 1,000 shares locked for good and the creator lock shown.
+- C12. **Replacement** (transaction): creating on the same pair and fee as a pool in exit mode or emptied gives a new index. The old pool stays reachable and is marked replaced.
+
+**Trading (needs shield, swap and LP on curve pools in the app)**
+- C13. **Smoke test:** shield into the curve pool's ledger, then swap SOL → USDC. The swap stays pending until the keeper settles. The spot price moves only at settle, by the net flow. The private balance changes by the quoted amount.
+- C14. **Two swaps in one epoch**, one each way: both fill against the same epoch-start reserves, and the price at settle reflects only the net flow.
+- C15. **min_out refusal:** at 0.5% slippage, move the price first from a second wallet or tab. The circuit refuses, nothing moves, and the UI says why rather than giving a generic error.
+- C16. **Flow-cap refusal on chain:** an over-cap amount that gets past the UI (set the input directly) is refused by the circuit.
+- C17. **Unshield before settle** is blocked with the "settle first" note, as #13 is on the oracle pool.
+- C18. **Keeper:** with `POOL_KEEPER_CURVE_POOLS` set, the dev agent's keeper settles the curve pool, and the pool page's epoch moves on without a reload.
+
+**Liquidity**
+- C19. **Two-sided add:** the second side fills itself in at the reserve ratio, the shares received match `provide_amm`, and a lopsided entry is refused or corrected.
+- C20. **Remove:** each side is paid out pro rata. The creator can't remove inside the creator lock.
+- C21. **Exit mode** (throwaway pool only): the creator lock still holds, swaps are refused, and LPs can still remove.
+
+**Across pools and the agent**
+- C22. **Pools stay apart:** after curve pool trades, the oracle pool's private balance, the ledger caps and the agent approval card are unchanged.
+- C23. **Two-pool hooks:** switching between the two pools never shows one pool's balances, epoch or pending swap on the other (the app's single-pool hooks are getting a pool parameter, so this is where it could break).
+- C24. **Agent on a curve pool**, if planned: an over-cap or min_out refusal comes back with its own reason code in `recent_outcomes`, like the oracle pool refusals.
+
+Order: C1–C10 cost nothing and can run as soon as the pool page is finished. C13 is the smoke test; C15, C16 and C20 are the likeliest to find real bugs.
 
 ## Steps (done; kept as the record)
 

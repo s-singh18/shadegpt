@@ -42,3 +42,19 @@ export function minOutFor(out: bigint, slippageBps: number): bigint {
   const m = (out * BigInt(10_000 - slippageBps)) / 10_000n;
   return m > 0n ? m : 1n;
 }
+
+/**
+ * The other side of a two-sided add at the pool's ratio: `amount` of one token matched by
+ * ceil(amount · reserveOther / reserveThis), so the offer never falls short of what the mint needs
+ * (the circuit takes only what it needs and leaves the rest shielded). Null on an empty reserve.
+ */
+export function pairedAmount(amount: bigint, reserveThis: bigint, reserveOther: bigint): bigint | null {
+  if (reserveThis <= 0n || reserveOther <= 0n || amount <= 0n) return null;
+  return (amount * reserveOther + reserveThis - 1n) / reserveThis;
+}
+
+/** `pct` percent of `shares`, rounded down; refuses a percentage outside (0, 100]. */
+export function sharesFraction(shares: bigint, pct: number): bigint {
+  if (!Number.isInteger(pct) || pct <= 0 || pct > 100) throw new Error("percentage out of range");
+  return (shares * BigInt(pct)) / 100n;
+}

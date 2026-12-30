@@ -37,7 +37,7 @@ import { sha3_256 } from "@noble/hashes/sha3";
 import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
-import { MIN_LOCKED_SHARES, initShares, lpAdd, lpRemove, quoteSwap, spotPrice } from "../../../packages/shared/src/amm";
+import { MIN_LOCKED_SHARES, curveSpotPrice, initShares, lpAdd, lpRemove, pricingReserves, quoteSwap, spotPrice } from "../../../packages/shared/src/amm";
 
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
 const CIRCUITS = ["deposit_v2", "settle_epoch_v2", "withdraw_v2", "swap_amm_v4", "provide_amm_v4"] as const;
@@ -61,7 +61,14 @@ interface User {
   bal: { quote: bigint; base: bigint; shares: bigint };
 }
 
+interface Pair {
+  base: PublicKey;
+  quote: PublicKey;
+  lpBase: PublicKey;
+  lpQuote: PublicKey;
+}
 interface CurvePool {
+  pair: Pair;
   pool: PublicKey;
   config: PublicKey;
   slot: PublicKey;
@@ -120,7 +127,21 @@ interface CurvePool {
 
   // ---- pools ----
 
-  function addresses(feeBps: bigint, index: bigint): CurvePool {
+  const mainPair = (): Pair => ({ base: baseMint, quote: quoteMint, lpBase, lpQuote });
+
+  async function newPair(): Promise<Pair> {
+    const base = await createMint(conn, lp, lp.publicKey, null, 9, undefined, { commitment: "confirmed" });
+    const quote = await createMint(conn, lp, lp.publicKey, null, 6, undefined, { commitment: "confirmed" });
+    const ata = async (mint: PublicKey, n: bigint) => {
+      const a = (await getOrCreateAssociatedTokenAccount(conn, lp, mint, lp.publicKey, false, "confirmed")).address;
+      await mintTo(conn, lp, mint, a, lp, n, [], { commitment: "confirmed" });
+      return a;
+    };
+    return { base, quote, lpBase: await ata(base, 1_000n * SOL), lpQuote: await ata(quote, 100_000n * USDC) };
+  }
+
+  function addresses(feeBps: bigint, index: bigint, pair: Pair = mainPair()): CurvePool {
+    const { base: baseMint, quote: quoteMint } = pair;
     const fee = Buffer.alloc(2);
     fee.writeUInt16LE(Number(feeBps));
     const idx = Buffer.alloc(8);
@@ -130,6 +151,7 @@ interface CurvePool {
     const [slot] = PublicKey.findProgramAddressSync([Buffer.from("amm_slot"), baseMint.toBuffer(), quoteMint.toBuffer(), fee], program.programId);
     const pda = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool.toBuffer(), mint.toBuffer()], program.programId)[0];
     return {
+      pair,
       pool,
       config,
       slot,
@@ -141,8 +163,8 @@ interface CurvePool {
     };
   }
 
-  const createPool = (feeBps: bigint, index: bigint, base: bigint, quote: bigint, lockSecs: number, prevPool: PublicKey | null = null) => {
-    const p = addresses(feeBps, index);
+  const createPool = (feeBps: bigint, index: bigint, base: bigint, quote: bigint, lockSecs: number, prevPool: PublicKey | null = null, range: [bigint, bigint] = [0n, 0n], pair: Pair = mainPair()) => {
+    const p = addresses(feeBps, index, pair);
     return program.methods
       .initAmmPool(
         {
@@ -152,12 +174,14 @@ interface CurvePool {
           lpExitDelaySlots: new anchor.BN(LP_EXIT_DELAY_SLOTS),
           maxFlowBps: Number(MAX_FLOW_BPS),
           creatorLockSecs: new anchor.BN(lockSecs),
+          priceMin: new anchor.BN(range[0].toString()),
+          priceMax: new anchor.BN(range[1].toString()),
         },
         new anchor.BN(index.toString()),
         new anchor.BN(base.toString()),
         new anchor.BN(quote.toString()),
       )
-      .accountsPartial({ creator: lp.publicKey, baseMint, quoteMint, prevPool, creatorBase: lpBase, creatorQuote: lpQuote, slot: p.slot, pool: p.pool, ammConfig: p.config })
+      .accountsPartial({ creator: lp.publicKey, baseMint: pair.base, quoteMint: pair.quote, prevPool, creatorBase: pair.lpBase, creatorQuote: pair.lpQuote, slot: p.slot, pool: p.pool, ammConfig: p.config })
       .signers([lp])
       .rpc({ commitment: "confirmed" })
       .then(() => p);
@@ -200,7 +224,7 @@ interface CurvePool {
     };
     const [ledger] = PublicKey.findProgramAddressSync([Buffer.from("ledger"), p.pool.toBuffer(), kp.publicKey.toBuffer()], program.programId);
     await program.methods.initLedger(Array.from(pk)).accounts({ owner: kp.publicKey, pool: p.pool }).signers([kp]).rpc({ commitment: "confirmed" });
-    return { kp, pk, cipher: new RescueCipher(x25519.getSharedSecret(sk, mxePublicKey)), ledger, base: await ata(baseMint, base), quote: await ata(quoteMint, quote), bal: { quote: 0n, base: 0n, shares: 0n } };
+    return { kp, pk, cipher: new RescueCipher(x25519.getSharedSecret(sk, mxePublicKey)), ledger, base: await ata(p.pair.base, base), quote: await ata(p.pair.quote, quote), bal: { quote: 0n, base: 0n, shares: 0n } };
   }
 
   async function opening(u: User) {
@@ -414,6 +438,50 @@ interface CurvePool {
     await provideAmm(main, a, false, 0n, 0n, a.bal.shares + 1n);
     await expectBalances(a, false);
     await settleDue(main);
+  });
+
+  it("a ranged pool prices from its virtual reserves, refuses a buy past its real base, and stays inside its range", async () => {
+    // Phase B: 50 base / 3,000 quote in a 59–61 range, on a pair of its own (the main pair's fee tiers are taken).
+    const LO = 59_000_000n;
+    const HI = 61_000_000n;
+    const pair = await newPair();
+    await expectFail(() => createPool(30n, 0n, 50n * SOL, 3_000n * USDC, 0, null, [HI, LO], pair), "BadParams");
+    await expectFail(() => createPool(30n, 0n, 50n * SOL, 3_000n * USDC, 0, null, [LO, LO + LO / 200n], pair), "BadParams");
+    const ranged = await createPool(30n, 0n, 50n * SOL, 3_000n * USDC, 0, null, [LO, HI], pair);
+    const pricing0 = pricingReserves(50n * SOL, 3_000n * USDC, LO, HI, BASE_SCALE)!;
+    const p0 = await fetchPool(ranged);
+    const init = initShares(50n * SOL, 3_000n * USDC, pricing0)!;
+    expect(BigInt(p0.totalShares.toString())).to.equal(init.totalShares);
+    expect(BigInt(p0.price.toString())).to.equal(curveSpotPrice(50n * SOL, 3_000n * USDC, LO, HI, BASE_SCALE));
+    await settle(ranged, "settle_epoch (seed, ranged)");
+
+    const u = await newUser(ranged, 5_000n * USDC, 0n);
+    await deposit(ranged, u, false, 4_000n * USDC);
+    await expectBalances(u);
+
+    // 60 quote buys about 2% more base than at full range: the fill is amm.ts's on the pricing reserves.
+    const R = { ...pricing0, feeBps: 30n, maxFlowBps: MAX_FLOW_BPS, minOut: 0n };
+    const buy = quoteSwap({ ...R, buyBase: true, amount: 60n * USDC, prevIn: 0n });
+    expect(buy.out).to.equal(996_972_311n);
+    await swapAmm(ranged, u, true, 60n * USDC, 0n, "swap_amm (ranged)");
+    u.bal.quote -= 60n * USDC;
+    u.bal.base += buy.out;
+    await expectBalances(u);
+
+    // 3,100 more is far under the flow cap (10% of the pricing reserve) but would take more base
+    // than the pool really holds, past the range's top: refused, nothing changes.
+    const past = quoteSwap({ ...R, buyBase: true, amount: 3_100n * USDC, prevIn: 60n * USDC });
+    expect(past.ok, "the curve alone would fill it").to.equal(true);
+    expect(past.out + buy.out > 50n * SOL).to.equal(true);
+    await swapAmm(ranged, u, true, 3_100n * USDC, 0n, "swap_amm (past the range)");
+    await expectBalances(u, false);
+
+    await settleDue(ranged);
+    const t = await tokens(ranged);
+    expect([t.reserveBase, t.reserveQuote]).to.deep.equal([50n * SOL - buy.out, 3_060n * USDC]);
+    const price = BigInt((await fetchPool(ranged)).price.toString());
+    expect(price).to.equal(curveSpotPrice(t.reserveBase, t.reserveQuote, LO, HI, BASE_SCALE));
+    expect(price > BigInt(p0.price.toString()) && price <= HI, "moved up, inside the range").to.equal(true);
   });
 
   it("the creator's liquidity stays locked until lock_until, then comes out pro rata, never the locked shares", async () => {

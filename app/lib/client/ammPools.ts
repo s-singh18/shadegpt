@@ -14,6 +14,7 @@ import {
   ammSlotAddress,
   compDefAddress,
   curvePoolIndex,
+  curvePoolRange,
   decodeAmmConfig,
   decodeAmmSlot,
   decodeLedger,
@@ -24,7 +25,7 @@ import {
   mxeAddress,
 } from "@shade/shared/shadePool";
 import { WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
-import { MIN_LOCKED_SHARES } from "@shade/shared/amm";
+import { MIN_LOCKED_SHARES, type PricingReserves, pricingReserves } from "@shade/shared/amm";
 import { address, getBase58Decoder } from "@solana/kit";
 import { rpc } from "./solana";
 import { SHADE_POOL } from "./shadePool";
@@ -43,6 +44,10 @@ export interface CurvePool {
   mxeKey: Uint8Array | null;
   /** Every circuit a curve pool runs is registered on this cluster. */
   compDefsReady: boolean;
+  /** The pool-wide price range (pool price units); both 0 is full range. */
+  range: { priceMin: bigint; priceMax: bigint };
+  /** What swaps are priced from: the reserves plus the range's offsets. null: the pool can't be priced. */
+  pricing: PricingReserves | null;
 }
 
 /** The circuits a curve pool needs: shield, unshield and settle are shared with the oracle pool. */
@@ -113,6 +118,7 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
       const s = data[n + i];
       const t = (k: number) => tokenAmount(data[2 * n + 4 * i + k] ?? null);
       const slotState: AmmSlotState | null = s ? decodeAmmSlot(s) : null;
+      const range = curvePoolRange(p.state);
       return {
         address: p.address,
         state: p.state,
@@ -124,6 +130,8 @@ async function withDetails(pools: { address: string; state: PoolState }[]): Prom
         slot,
         mxeKey,
         compDefsReady,
+        range,
+        pricing: pricingReserves(t(0), t(1), range.priceMin, range.priceMax, p.state.baseScale),
       };
     })
     .sort((a, b) => (a.state.baseMint + a.state.quoteMint + a.state.feeBps).localeCompare(b.state.baseMint + b.state.quoteMint + b.state.feeBps) || Number(b.index - a.index));

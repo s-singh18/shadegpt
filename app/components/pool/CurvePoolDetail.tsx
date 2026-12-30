@@ -12,7 +12,7 @@ import { type CurvePool, readCurvePool } from "@/lib/client/ammPools";
 import { useCurvePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL, explorerUrl } from "@/lib/client/solana";
-import { CurveBalanceCard, CurveSwapCard } from "./CurveTrade";
+import { CurveBalanceCard, CurveLiquidityCard, CurveSwapCard } from "./CurveTrade";
 import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
 import { Button, Card, ErrorNote, Loading, Pill, fmtUnits, useNow } from "../ui";
@@ -59,11 +59,10 @@ function Detail({ pool }: { pool: CurvePool }) {
           </Link>
         }
       >
-        A private x·y=k pool. Orders are sealed and fill inside Arcium&apos;s MPC against the reserves as they stood at the epoch&apos;s start; only the epoch&apos;s net moves the price.
+        A private x·y=k pool{pool.range.priceMin === 0n ? "" : ", its liquidity concentrated in a price range"}. Orders are sealed and fill inside Arcium&apos;s MPC against the reserves as they stood at the epoch&apos;s start; only the epoch&apos;s net moves the price.
       </PageTitle>
       <PreviewNote>
-        {SOLANA_CLUSTER} only. Curve pools are new and have had no external audit. Shield and swap here are live on {SOLANA_CLUSTER} with test funds; adding liquidity to a
-        curve pool from the app comes next.
+        {SOLANA_CLUSTER} only. Curve pools are new and have had no external audit. Shield, swap and liquidity here are live on {SOLANA_CLUSTER} with test funds only.
       </PreviewNote>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="grid gap-5">
@@ -85,6 +84,19 @@ function Detail({ pool }: { pool: CurvePool }) {
               <dd className="sm:col-span-3">
                 {fmtUnits(human(pool.custody.base, bd))} {base} · {fmtUnits(human(pool.custody.quote, qd))} {quote}
               </dd>
+              <dt className="text-xs text-faint">Range</dt>
+              <dd className="sm:col-span-3">
+                {pool.range.priceMin === 0n ? (
+                  "Full range"
+                ) : (
+                  <>
+                    {fmtUnits(human(pool.range.priceMin, qd))} – {fmtUnits(human(pool.range.priceMax, qd))} {quote}
+                    {pool.reserves.base === 0n || pool.reserves.quote === 0n ? (
+                      <Pill tone="warn">at its {pool.reserves.base === 0n ? "top" : "bottom"}</Pill>
+                    ) : null}
+                  </>
+                )}
+              </dd>
               <dt className="text-xs text-faint">Fee</dt>
               <dd className="sm:col-span-3">{s.feeBps / 100}%</dd>
               <dt className="text-xs text-faint">Status</dt>
@@ -100,6 +112,7 @@ function Detail({ pool }: { pool: CurvePool }) {
             </dl>
           </Card>
           <CurveSwapCard pool={pool} pair={pair} />
+          <CurveLiquidityCard pool={pool} pair={pair} />
         </div>
         <div className="grid content-start gap-5">
           <CurveBalanceCard pool={pool} pair={pair} />
