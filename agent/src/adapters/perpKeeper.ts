@@ -262,7 +262,9 @@ export class LiquidationKeeper {
     const due = new Map<string, Known>();
     for (const k of this.known) {
       if (due.size >= COLLECT_PER_TICK) break;
-      if (!payoutSettled(k.state, pool.state.epoch) || due.has(k.state.owner) || clock - (this.collectedAt.get(k.address) ?? -Infinity) < this.readEveryMs()) continue;
+      if (!payoutSettled(k.state, pool.state.epoch) || due.has(k.state.owner)) continue;
+      // Again only if the list was read long enough after the last try to show whether that one landed.
+      if (this.readAt - (this.collectedAt.get(k.address) ?? -Infinity) < this.retryMs()) continue;
       due.set(k.state.owner, k);
     }
     await Promise.all(

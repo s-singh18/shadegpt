@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { type PerpKeeperReport, LiquidationKeeper, type LiquidationKeeperOptions, startPerpKeeper } from "../src/adapters/perpKeeper";
 import { MockPerpKeeperVenue } from "../src/adapters/perpKeeperMock";
@@ -116,6 +116,27 @@ describe("LiquidationKeeper", () => {
     expect(await k.tick()).toEqual(report({ status: "exit-mode", collected: 2 }));
     expect([...venue.collected].sort()).toEqual(["a0", "a1", "b"]);
     expect(k.busy()).toBe(false);
+  });
+
+  it("doesn't collect a payout again from a list read before the first collect landed", async () => {
+    venue.open("a", long3x(10n));
+    Object.assign(venue.accounts.get("a")!.state, { payoutPending: true, payoutEpoch: 2n });
+    const k = keeper();
+    expect(await k.tick()).toEqual(report({})); // reads positions, now and every 10 s
+    venue.settle();
+    const stale = await venue.positions();
+    pass(8);
+    expect(await k.tick()).toEqual(report({ collected: 1 }));
+    // Landing takes about 3 s: the read 2 s later still shows the payout.
+    const positions = vi.spyOn(venue, "positions").mockResolvedValueOnce(stale);
+    pass(2);
+    expect(await k.tick()).toEqual(report({}));
+    expect(positions).toHaveBeenCalledTimes(1);
+    pass(8);
+    expect(await k.tick()).toEqual(report({}));
+    pass(2);
+    expect(await k.tick()).toEqual(report({}));
+    expect(venue.collected).toEqual(["a"]);
   });
 
   it("collects nothing with execution off, and doesn't recheck an account holding a payout", async () => {
