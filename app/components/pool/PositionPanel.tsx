@@ -9,6 +9,7 @@ import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
+import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { Button, ErrorNote, Loading, cx, fmtUnits, usd, useNow } from "../ui";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
 import { LpRisk } from "./LpRisk";
@@ -139,6 +140,8 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
     }
   };
 
+  const quiet = othersInEpoch(pool.address, s, ledger?.swapEpoch ?? null) === 0;
+  const sentEpoch = s.epoch;
   const send = (name: string, order: { add: boolean; isBase: boolean; amount: bigint }, success: string, progress: string) =>
     step(
       name,
@@ -163,7 +166,10 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       progress,
       undefined,
       postsPrice(pool) ? { beforeSend: postFreshPrice } : undefined,
-    );
+    ).then((ok) => {
+      if (ok) noteOrderSent(pool.address, sentEpoch);
+      return ok;
+    });
 
   const blocked = !ledger?.funded
     ? tab === "withdraw"
@@ -265,6 +271,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
         {over && <p className="text-xs text-warn">More than your private balance holds.</p>}
         {blocked && <p className="text-xs text-dim">{blocked}</p>}
         {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
+        {!busy && !blocked && !!amount && !!q && !over && quiet && <p className="text-xs text-warn">{quietEpochText("lp")}</p>}
         <Button
           className="w-full"
           loading={busy === "provide"}
@@ -329,6 +336,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       {shares === 0n && <p className="text-xs text-dim">You have nothing in the pool yet.</p>}
       {blocked && <p className="text-xs text-dim">{blocked}</p>}
       {!lastOk && <p className="text-xs text-warn">The pool&apos;s circuit refused your last request (balance, cap or liquidity). Nothing moved.</p>}
+      {!busy && !blocked && burn > 0n && !!q && quiet && <p className="text-xs text-warn">{quietEpochText("lp")}</p>}
       <Button
         className="w-full"
         loading={busy === "remove"}

@@ -9,6 +9,7 @@ import { postFreshPrice } from "@/lib/client/pyth";
 import { useWalletHoldings } from "@/lib/client/hooks";
 import { SHADE_POOL, holdsOf, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
+import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { Button, ErrorNote, cx, fmtUnits, useNow } from "../ui";
 import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
 import { amountText, swapFunding, walletSpendable } from "./funding";
@@ -127,6 +128,9 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
     disabled = true;
   }
 
+  // Only once the order is ready to send: its own epoch would settle as your order alone.
+  const quiet = !disabled && label === "Swap privately" && !!s && othersInEpoch(pool!.address, s, ledger?.swapEpoch ?? null) === 0;
+
   async function doSwap() {
     if (!SHADE_POOL || !s || !pool?.mxeKey || !key || !amount || !accountId) return;
     const cfg = SHADE_POOL;
@@ -136,6 +140,7 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
     // you approve and before the swap is sent, and the swap refreshes from it. refresh_price accepts
     // an update as new as the pool's, so including it is safe even if nothing newer gets posted.
     const posts = postsPrice(pool);
+    const sentEpoch = s.epoch;
     const ok = await step(
       "swap",
       async (offset) => {
@@ -151,7 +156,10 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
       undefined,
       posts ? { beforeSend: postFreshPrice } : undefined,
     );
-    if (ok) setText("");
+    if (ok) {
+      noteOrderSent(pool.address, sentEpoch);
+      setText("");
+    }
   }
 
   const fill = quote ? human(quote.amountOut, buy) : null;
@@ -217,6 +225,7 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
         {label}
       </Button>
       {hint && <p className="mt-2 text-center text-xs text-faint">{hint}</p>}
+      {quiet && <p className="mt-2 text-center text-xs text-warn">{quietEpochText("swap")}</p>}
       <ErrorNote error={error ?? unlockError} />
     </section>
   );

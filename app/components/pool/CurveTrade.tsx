@@ -21,6 +21,7 @@ import {
 import { address, createNoopSigner } from "@solana/kit";
 import { useEffect, useRef, useState } from "react";
 import { type CurvePool, curvePoolConfig, readCurveLedger } from "@/lib/client/ammPools";
+import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, type SentSwap, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, swapRefusalReason, unitsText } from "@/lib/client/curveTrade";
 import { pollKeys, useCurveLedger, useCurveWallet, useLedgerKey } from "@/lib/client/hooks";
 import { ledgerPublicKey, ledgerRentSol, openLedger } from "@/lib/client/shadePool";
@@ -397,6 +398,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
     const owner = t.accountId;
     const key = t.key;
     const mxe = pool.mxeKey;
+    const sentEpoch = s.epoch;
     t.willSend({
       kind: "swap",
       swap: {
@@ -429,6 +431,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
       "Sealing your order for the Arcium cluster…",
       t.idle,
     );
+    if (ok) noteOrderSent(pool.address, sentEpoch);
     if (ok && t.refused()) toast.push({ tone: "warn", title: "Swap refused: nothing moved", body: refusalText(t.sent) });
     else if (ok) setText("");
   }
@@ -483,6 +486,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
           </button>
         ))}
       </div>
+      {!disabled && othersInEpoch(pool.address, s, t.ledger?.swapEpoch ?? null) === 0 && <p className="mt-3 text-xs text-warn">{quietEpochText("swap")}</p>}
       <Button className="mt-4 w-full" loading={busy === "swap"} disabled={disabled} onClick={() => void swap()}>
         {label}
       </Button>
@@ -558,6 +562,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
     const owner = t.accountId;
     const key = t.key;
     const mxe = pool.mxeKey;
+    const sentEpoch = s.epoch;
     t.willSend({ kind: "lp" });
     const ok = await step(
       add ? "add" : "remove",
@@ -577,6 +582,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
       "Sealing your liquidity order for the Arcium cluster…",
       t.idle,
     );
+    if (ok) noteOrderSent(pool.address, sentEpoch);
     if (ok && t.refused()) toast.push({ tone: "warn", title: `${add ? "Add" : "Remove"} refused: nothing moved`, body: refusalText(t.sent) });
     else if (ok) {
       setTyped({ isBase: typed.isBase, text: "" });
@@ -667,6 +673,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
           brings {emptySide} back in.
         </p>
       )}
+      {!disabled && othersInEpoch(pool.address, s, t.ledger?.swapEpoch ?? null) === 0 && <p className="mt-3 text-xs text-warn">{quietEpochText("lp")}</p>}
       <Button variant="ghost" className="mt-3 w-full" loading={busy === "add" || busy === "remove"} disabled={disabled} onClick={() => void submit()}>
         {label}
       </Button>
