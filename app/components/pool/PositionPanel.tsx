@@ -154,7 +154,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       success,
       progress,
       undefined,
-      postsPrice(pool) ? { beforeSend: () => postFreshPrice(liquidityPrices(pool)), maxClaims: liquidityPrices(pool) === "perps" ? 1 : undefined } : undefined,
+      postsPrice(pool) ? { beforeSend: () => postFreshPrice(liquidityPrices(pool)) } : undefined,
     ).then((ok) => {
       if (ok) noteOrderSent(pool.address, sentEpoch);
       return ok;

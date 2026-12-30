@@ -102,7 +102,7 @@ Built and passing on localnet 2026-12-30; not on devnet yet. Before it, every po
 | `Balance` | `["balance", mint, owner]` | The encrypted amount, two openings (owner, agent) and the commitment |
 | `LpPosition` | `["lp", pool, owner]` | The encrypted shares of one pool |
 
-- **What stays true.** Hub custody of a mint equals what the balances of that mint add up to, once every open epoch has settled. A pool's tokens cross between the hub and its reserve only at its settle, as one net.
+- **What stays true.** Once every open epoch has settled, hub custody of a mint equals what the balances of that mint add up to, plus what can be claimed, plus perps payouts not collected yet. A pool's tokens cross between the hub and its reserve only at its settle, as one net.
 - **One unsettled pool at a time.** Until a pool settles, a balance records how much of it is still in that pool's reserve (`owed_in`) and how much it has spent that is still in the hub (`owed_out`). While it does, it can trade again in the same pool but not in another, and can't be withdrawn. This is what lets exit mode work out from one opening which account holds what, and keeps one pool's trouble away from the others. The wait is an epoch, about a minute.
 - **Newly public:** which pool an owner's order went to (it always was), and which pool each balance is waiting on.
 - **The delegate** has limits for the whole hub: at most 4 mints with a cap each (a mint not listed is zero) and at most 4 pools. Pools are listed because anyone can create a curve pool at any price, so an agent free to choose could be made to sell into a worthless one.
@@ -127,11 +127,11 @@ Weights: deposit 890 M ACU, withdraw 933 M, swap 1,725 M, provide 6,361 M, provi
 
 Both are one-way, and opening a balance makes it public. If other owners' inflow hasn't been opened yet, a pool's reserve can be short for the moment; `accept_shortfall` takes what is there instead of waiting.
 
-**Limits.** Perps still run on the older per-pool ledgers, so a pool with perps can't move yet. `HUB_STALL_SLOTS` is a constant because `init_hub` is open to anyone. The upgrade should happen while pools are idle, with `init_hub` sent right after.
+**Limits.** Perps can only be turned on for a pool on the hub, so an older pool moves first. `HUB_STALL_SLOTS` is a constant because `init_hub` is open to anyone. The upgrade should happen while pools are idle, with `init_hub` sent right after.
 
-## Perps (v3)
+## Perps (v5)
 
-Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an oracle pool's own reserve. **Built and passing on localnet 2026-12-29; not on devnet.** The spec is `packages/shared/src/perps.ts`, the program side `programs/shade_pool/src/perps.rs`, the suite `tests/shade_pool_perps.ts`.
+Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an oracle pool's own reserve. **On the hub since 2026-12-30: margin comes from the same private balance as every other pool. Localnet only; not on devnet.** The spec is `packages/shared/src/perps.ts`, the program side `programs/shade_pool/src/perps.rs`, the suite `tests/shade_pool_perps.ts`.
 
 **The LPs are the other side of every trade.** Once `init_perps` runs (the pool's `lp_authority`, once, for good), shares are worth the reserve *less what traders are owed*: traders' profits come out of it, their losses and fees go in. The Provide page says so above the Add form (`app/components/pool/LpRisk.tsx`). If users already hold shares, orders are refused for a day (`START_NOTICE_SECS`) and nothing is held back from them, so they can leave first; `PerpBook::starts_at` is public. The limits open at the first settle after that.
 
@@ -150,7 +150,15 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - **The keeper can read every position**: each one is also sealed to its key. `set_keeper` names a new one, which waits a day (`KEEPER_DELAY_SECS`) before anyone can `apply_keeper`. A new keeper can read an older position after the next order or check on it.
 - **Exit mode** makes a position public when its owner opens it.
 
-**Accounts.** `PerpBook` (`["perp_book", pool]`): the encrypted totals, parameters, prices, borrow indexes, limits, keeper. `PerpLedger` (`["perp", ledger, slot]`): one position, up to three per owner. `Pool` and `Ledger` keep their layout, so existing pools load unchanged. `swap`, `provide`, `settle_epoch`, `seed_liquidity`, `remove_liquidity`, `enter_exit_mode`, `exit_withdraw` and `exit_redeem` now also take the book's address, last. It is a PDA, so it can't be left out, and it is an empty account on a pool without perps. A client that already passes it works with the older program too, which ignores the extra account.
+**Accounts.** `PerpBook` (`["perp_book", pool]`): the encrypted totals, parameters, prices, borrow indexes, limits, keeper. `PerpLedger` (`["perp", pool, owner, slot]`): one position, up to three per owner and pool. `Pool` and `Ledger` keep their layout, so existing pools load unchanged. `swap`, `provide`, `settle_epoch`, `seed_liquidity`, `remove_liquidity`, `enter_exit_mode`, `exit_withdraw` and `exit_redeem` now also take the book's address, last. It is a PDA, so it can't be left out, and it is an empty account on a pool without perps. A client that already passes it works with the older program too, which ignores the extra account.
+
+**Payouts that wait in the position.** An order normally writes the owner's two balances. Two things can't:
+- **A liquidation**, because otherwise an owner could block it by keeping a request in flight, or a balance unsettled in a curve pool of their own.
+- **A close while a balance is settling in another pool.** The balance is that pool's until it settles. Opening and adding collateral are refused meanwhile, about a minute. Someone watching can tell that an order sent then was a close, if it went through.
+
+What they pay stays in the position's account, marked as a payout (size 0, long), so an order that was already queued can't open over it. After the pool's epoch settles, `collect` moves it into the balances. The keeper does that by itself and the owner can too; nobody can send it anywhere else. Until then that slot takes no orders. That a payout is waiting is public, its amount isn't.
+
+**Circuits.** `perp_v5`, `liquidate_v5`, `collect_v5`, and `settle_epoch_v3`, which didn't change. Weights: order 2,829 M ACU, liquidation 1,618 M, collect 1,370 M.
 
 **Safety controls**, all signed by the pool's `lp_authority`:
 - **Pause** (`set_perps_paused`) refuses new positions, at once. Closing, adding collateral and liquidation carry on. An order is sealed, so the program can't tell which ones open: it gives the circuit a cap of 0 for every market instead. An open sent while paused therefore comes back refused, with nothing charged.
@@ -165,15 +173,30 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 
 **Compute units.** Queuing an order or a liquidation takes about 160,000 to 185,000, close to the 200,000 an instruction gets by default, and the exact figure varies with the accounts' addresses. One order on localnet went over. Send `perpComputeLimitIx()` first in any transaction that queues a perps computation, as the app and the agent do.
 
+**Measured on localnet, 2026-12-30** (`perps-measurements.json`):
+
+| Step | Callback, bytes | Callback, CU | From sending to landed |
+|---|---|---|---|
+| Order (open, close or add) | 3,682 | 436,000 to 471,000 | 3.1 to 3.6 s |
+| Liquidation | 3,039 | 424,000 to 443,000 | 3.2 to 3.6 s |
+| Collect | 2,671 | 409,000 to 429,000 | 3.1 to 3.2 s |
+| Settle | 2,605 | 433,000 to 445,000 | 2.7 to 3.2 s |
+
+Orders sent together queue behind each other: of eight at once, the last landed after 22 s. The keeper service closed eight positions 23 s after the price moved, and paid them out 6.6 s after the settle.
+
+**Return each pair of balances as arrays, not as a struct.** Arcium's callback macro counts a struct holding several encrypted values as one, so the program cuts the result short and refuses it as badly signed. The test `results_are_the_size_the_program_reads` catches that without a localnet.
+
+**Transaction size.** An order takes 1,099 to 1,131 of the 1,232 bytes a transaction may have, and 1,207 with a new slot's account and one rent claim. Three price refreshes don't fit beside it, so the app's server copies the prices into the pool right after posting them (`app/lib/server/perpPrices.ts`).
+
 **What keeps the pool able to pay.** Orders in one epoch can't see each other, so each settle fixes, from the revealed totals, the most opens may lock (`open_cap_quote`) and what swaps and withdrawals must leave (`hold_quote`, `hold_base`). The swap and provide circuits are unchanged: they are told only the part of the reserve they may use. `settle_epoch` is refused on a pool with perps; `settle_perp_epoch` replaces it.
 
 **Liquidation.** `liquidate` rechecks at the oracle mid inside the circuit, and a healthy position is left as it was.
 - It is queued with priority 1 and everything else with 0, both fixed, so it goes ahead and can't be outbid.
-- **It doesn't wait for the owner's other requests.** Otherwise an owner who always kept one in flight could never be liquidated. A withdrawal could pay out a refund that is still in the reserve, so it is cancelled: nothing is paid, and the owner asks again. A withdrawal that can never land (its destination was closed) is cancelled the same way, though it still blocks that owner's own next request.
+- **Nothing the owner does can hold it up.** It never touches their balances or their one request in flight, and it doesn't hold those up either: what is left goes to the position's account.
 - **It accepts a price with up to 4 times the confidence interval that trades do** (`LIQ_CONF_X`), since a volatile market is when positions must still close. `refresh_perp_price` therefore stores wide prices, and takes market 0 too, for liquidations only.
-- The keeper may check at any time. Anyone else may too, once per `liq_cooldown_slots` for each position, since a check holds up the owner's withdrawals until it lands. They can't cancel a withdrawal younger than that.
+- The keeper may check at any time. Anyone else may too, once per `liq_cooldown_slots` for each position, since a check holds up the epoch's settle until it lands.
 
-**The liquidation keeper** (`agent/src/adapters/perpKeeper.ts`) runs in the agent's enclave with `CHAIN=solana MARKET=shadepool PERP_KEEPER=1`; it sends only with `EXECUTION_ENABLED=1`. The book must name its two public keys, which the agent prints at boot. Every 1.5 s it prices each position at the freshest of Hermes and the chain, posts new prices if the chain's don't show the same positions under water, and queues up to four liquidations, the largest position first. It holds back the epoch's settle meanwhile, because closing an epoch would stop traders adding collateral. It can waste fees or fail to act; it can't take funds or close a healthy position. `PoolKeeper` (`POOL_KEEPER=1`) settles perps pools with `settle_perp_epoch`.
+**The liquidation keeper** (`agent/src/adapters/perpKeeper.ts`) runs in the agent's enclave with `CHAIN=solana MARKET=shadepool PERP_KEEPER=1`; it sends only with `EXECUTION_ENABLED=1`. The book must name its two public keys, which the agent prints at boot. Every 1.5 s it prices each position at the freshest of Hermes and the chain, posts new prices if the chain's don't show the same positions under water, and queues up to four liquidations, the largest position first. It holds back the epoch's settle meanwhile, because closing an epoch would stop traders adding collateral. After the settle it collects what liquidations left, up to four a tick and one per owner at a time, also once the pool is in exit mode. It can waste fees or fail to act; it can't take funds or close a healthy position. `PoolKeeper` (`POOL_KEEPER=1`) settles perps pools with `settle_perp_epoch`.
 
 **Is it fast enough?** `scripts/perps-sim.ts` replays every minute of SOL, BTC and ETH since September 2020 and the worst days by the second ([results](perps-sim.json)). It takes about 20 s once the data is downloaded.
 - **The reserve always covered what it owed.** A late liquidation can't change that: each position's largest profit is locked when it opens, and a payout is never below zero. What the LPs lose is money they should have won, when a trader's loss passes their collateral.
@@ -191,10 +214,11 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - **LPs do badly in a strong rally whatever the keeper does.** With the pool filled to its limit by SOL, BTC and ETH longs all year, their shares ended 2021 at 4% of what simply holding the reserve would have been worth, and 2023 at 24%. In the other four years they ended between 6% behind and 30% ahead. The Provide page has to say this.
 - **Not modelled:** Pyth differing from Binance, a confidence too wide to liquidate on, a halted cluster, or devnet's slower one (at 5 s each, 50 SOL positions leave 3.1%).
 
-**Exit mode.** Prices and borrow freeze, and every price must be recent, or whoever enters could pick an old one to be paid at. After twice `stall_slots` that is waived, so a dead oracle can't trap everyone's money. `exit_perp` pays a position from the reserve, against its commitment.
+**Exit mode.** Prices and borrow freeze, and every price must be recent, or whoever enters could pick an old one to be paid at. After twice `stall_slots` that is waived, so a dead oracle can't trap everyone's money. A stalled liquidation is enough to enter (`exit_pool` with its `perp_ledger`). `exit_perp` pays a position from the reserve, against its commitment. `exit_payout` pays a payout nobody collected: from the hub if its epoch settled, which also works when the whole hub has exited, else from the reserve.
+- **Both of the owner's balances must be settled in this pool before the reserve pays them anything**, so that collateral still in the hub comes over first (`exit_settle_balance`). Send the two in one transaction: until the position is claimed, that collateral counts as the LPs'.
 - LP redemptions leave behind what the last revealed totals say positions are owed.
 - Those totals miss the epoch that never settled, so they can keep too much: a position closed or paid in it is still listed. After a second `lp_exit_delay_slots`, everything left belongs to the shares. **Owners must claim positions before then.**
-- **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window. It is paid from the reserve although its collateral is still in custody, which costs LPs that amount.
+- **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window.
 
 **Before mainnet:** liquidations still run one at a time. The limit of 100 positions a side keeps the queue to the table's 100 column, but it also ties the pool's size to its smallest position ($1M of caps means $10,000 at least), so a large pool needs several checks in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; settings can only be changed by script once perps are on (the app has a pause button, but no form for the rest); a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
 
@@ -311,7 +335,7 @@ ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=
 - **After a circuit change, refresh the preloaded buffer.**
   - `arcium localnet --skip-build` preloads `artifacts/<name>_raw_circuit_0.json` into the validator, and doesn't regenerate it from `build/`.
   - `uploadCircuit` skips a buffer account that "already exists with sufficient size" **without comparing contents**. A smaller new circuit would therefore run the old one. A larger one is re-uploaded over hundreds of transactions, and one timeout leaves a half-written buffer that the next run then skips.
-  - So after `arcium build`, stop the localnet and rewrite each changed artifact's `data` as its first 9 bytes (discriminator and bump) followed by the new `build/<name>.arcis`, then restart. Each unchanged artifact equals those 9 bytes followed by its `.arcis` exactly.
+  - So after `arcium build`, stop the localnet and run `scripts/drop-stale-circuits.py`. It deletes the copies that no longer match `build/`, and the next start writes them again. `scripts/perps-localnet.sh` does this by itself. An outdated copy that is larger than the new circuit fails setup with `InvalidComputationDefinition`.
 - **Measurements** go to `pool-measurements.json`. Each MPC step takes about 2.9 s. Queue transactions use 106k–144k CU, and callbacks 23k–26k CU, settle included, even though settle now makes up to two token transfers.
 
 Circuit weights (v2, 2026-12-25): deposit_v2 886 M ACU, swap_v2 1,295 M, provide_v2 5,492 M, settle_epoch_v2 237 M, withdraw_v2 928 M. v1 was deposit 877 M, swap 1,242 M, settle_epoch 188 M, withdraw 923 M. provide_v2's `.arcis` is 11.2 MB, over one raw-circuit account (10 MiB), so it registers in two chunks. Arcium's fee is 10,000 lamports plus 1 lamport per million ACU, about 0.00001 SOL per step.
@@ -368,25 +392,27 @@ solana program deploy target/devnet/shade_pool.so \
 
 Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README for the flags) to initialise the MXE. Keygen on the devnet cluster can take minutes; the test waits up to 5.
 
-### Perps on devnet: cost and order (worked out 2026-12-29, nothing deployed)
+### Perps on devnet: cost and order (measured again 2026-12-30, nothing deployed)
 
-Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with perps is 1,482,520.
+Hub and perps go up in one upgrade. This covers both.
+
+Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with the hub and perps is 2,070,784.
 
 | What | SOL | Paid by |
 |---|---|---|
-| Program growth, 364,960 bytes | 0.9398, locked | deployer `4SQP…DvPQ` |
-| Upload fees, about 1,470 transactions | about 0.007 | deployer |
-| Three perps circuits (`perp_v3`, `liquidate_v3`, `settle_epoch_v3`) | about 0.003, locked | deployer |
+| Program growth, 953,224 bytes | 2.4546, locked | deployer `4SQP…DvPQ` |
+| Upload fees, about 2,050 transactions | about 0.010 | deployer |
+| Four perps circuits (`perp_v5`, `liquidate_v5`, `collect_v5`, `settle_epoch_v3`) | about 0.004, locked | deployer |
 | `init_perps` | 0.003, locked | the pool's LP wallet |
-| **Total spent** | **about 0.95** | |
-| Upload buffer | 3.8179, returned when the upgrade lands | deployer |
+| **Total spent**, before the hub's own circuits and accounts | **about 2.47** | |
+| Upload buffer | 5.3327, returned when the upgrade lands | deployer |
 | Keeper's fee balance | about 0.05, a float | |
 
-- **The deployer needs about 4.8 SOL at the peak** and held 0.2423, so it has to be sent about 4.6 first; about 3.8 comes back.
+- **The deployer needs about 7.8 SOL at the peak**; about 5.3 comes back. It held 0.2423 on 2026-12-29.
 - **A trader pays** 0.002 SOL of rent the first time they use each of their three slots, then about 0.00002 an order. BTC's and ETH's Pyth push accounts already exist.
-- **A smaller build doesn't work.** Optimising for size (`opt-level = "s"`) would save 0.6 SOL, but `perp_v3_callback` and `liquidate_v3_callback` then need 4,288 bytes of stack against a limit of 4,096. On localnet the first order's callback reported success and saved nothing, which left the pool stuck. `scripts/check-stack.sh` catches this.
+- **A smaller build doesn't work.** Optimising for size (`opt-level = "s"`) would save 0.6 SOL, but the order and liquidation callbacks then needed 4,288 bytes of stack against a limit of 4,096. On localnet the first order's callback reported success and saved nothing, which left the pool stuck. `scripts/check-stack.sh` catches this.
 
-**Order:** publish `perp_v3`, `liquidate_v3` and `settle_epoch_v3` under the tag `shade-pool-circuits-v3`; upgrade the program; `scripts/devnet-comp-defs.ts` with the new IDL; start the agent with `PERP_KEEPER=1 POOL_KEEPER=1 EXECUTION_ENABLED=1` and fund the keeper; add liquidity; **Set up perps** in the app.
+**Order:** publish the `_v5` circuits (hub and perps) under the tag `shade-pool-circuits-v5` and `settle_epoch_v3` under `shade-pool-circuits-v3`; upgrade the program and send `init_hub` right after; `scripts/devnet-comp-defs.ts` with the new IDL; move the pool to the hub; start the agent with `PERP_KEEPER=1 POOL_KEEPER=1 EXECUTION_ENABLED=1` and fund the keeper; add liquidity; **Set up perps** in the app.
 
 **The app's pool (`7Fow…3fa6`) isn't ready for perps as it stands:**
 - It holds 0.648 SOL and 21.5 USDC, about $60. That fits one $30 SOL long and no $30 short. Add liquidity or lower the smallest position in the form.

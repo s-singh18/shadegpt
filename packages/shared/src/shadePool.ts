@@ -89,7 +89,7 @@ export const SHADE_POOL_CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "sett
 /** Curve pools' circuits (release shade-pool-circuits-v4). Kept apart: a cluster without them still runs oracle pools. */
 export const SHADE_POOL_AMM_CIRCUITS = ["swap_amm_v4", "provide_amm_v4"] as const;
 /** The perps circuits, on oracle pools only (shadePerps.ts). */
-export const SHADE_POOL_PERP_CIRCUITS = ["perp_v3", "liquidate_v3", "settle_epoch_v3"] as const;
+export const SHADE_POOL_PERP_CIRCUITS = ["perp_v5", "liquidate_v5", "collect_v5", "settle_epoch_v3"] as const;
 /** The hub's circuits (shadeHub.ts): one balance per mint for every pool. */
 export const SHADE_POOL_HUB_CIRCUITS = ["deposit_v5", "withdraw_v5", "swap_v5", "swap_amm_v5", "provide_v5", "provide_amm_v5"] as const;
 export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number] | (typeof SHADE_POOL_HUB_CIRCUITS)[number];

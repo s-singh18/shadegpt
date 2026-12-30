@@ -1,20 +1,21 @@
-// shade_pool v3: perps on an oracle pool. Localnet only: it stops the cluster's Docker nodes to force
-// exit mode, as the other suites do.
+// shade_pool perps: positions on an oracle pool, margined from the owner's hub balances. Localnet only: it
+// stops the cluster's Docker nodes to force both exit modes, as the other suites do.
 //
 // Every expected balance, position, limit and share value comes from packages/shared/src/perps.ts, the
-// spec the circuits and the program mirror, so each equality is all three agreeing to the base unit.
+// spec the circuits and the program mirror, so each equality is all three agreeing to the base unit. Every
+// settle also checks the hub's invariant: it holds exactly the balances and the payouts waiting to be collected.
 //
 //   ARCIUM_CLUSTER_OFFSET=0 ANCHOR_PROVIDER_URL=http://127.0.0.1:8899 ANCHOR_WALLET=~/.config/solana/id.json \
 //     npx ts-mocha -p ./tsconfig.json -t 3000000 tests/shade_pool_perps.ts
 import * as anchor from "@anchor-lang/core";
 import { Program } from "@anchor-lang/core";
-import { ComputeBudgetProgram, PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
-import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, createAccount, createCloseAccountInstruction } from "@solana/spl-token";
+import { ComputeBudgetProgram, PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction, TransactionInstruction } from "@solana/web3.js";
+import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
 import { execSync, spawn } from "child_process";
 import {
-  awaitComputationFinalization, getArciumEnv, getCompDefAccOffset, getArciumAccountBaseSeed, getArciumProgramId, getArciumProgram, RescueCipher, deserializeLE,
+  awaitComputationFinalization, createPacker, getArciumEnv, getCompDefAccOffset, getArciumAccountBaseSeed, getArciumProgramId, getArciumProgram, RescueCipher, deserializeLE,
   getMXEPublicKey, getMXEAccAddress, getMempoolAccAddress, getCompDefAccAddress, getExecutingPoolAccAddress, getComputationAccAddress, getClusterAccAddress,
   getLookupTableAddress, uploadCircuit, x25519,
 } from "@arcium-hq/client";
@@ -23,12 +24,13 @@ import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
 import * as P from "../../../packages/shared/src/perps";
-import { makePoolLegacy, prepareHub } from "./legacyPool";
+import { quoteSwap } from "../../../packages/shared/src/amm";
+import { prepareHub } from "./legacyPool";
 
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
 const CIRCUITS = {
-  deposit_v2: "initDepositCompDef", swap_v2: "initSwapCompDef", provide_v2: "initProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef", withdraw_v2: "initWithdrawCompDef",
-  perp_v3: "initPerpCompDef", liquidate_v3: "initLiquidateCompDef", settle_epoch_v3: "initSettlePerpEpochCompDef",
+  deposit_v5: "initHubDepositCompDef", withdraw_v5: "initHubWithdrawCompDef", swap_v5: "initHubSwapCompDef", provide_v5: "initHubProvideCompDef", swap_amm_v5: "initHubSwapAmmCompDef", settle_epoch_v2: "initSettleEpochCompDef",
+  perp_v5: "initPerpCompDef", liquidate_v5: "initLiquidateCompDef", collect_v5: "initCollectCompDef", settle_epoch_v3: "initSettlePerpEpochCompDef",
 } as const;
 type Circuit = keyof typeof CIRCUITS;
 const E9 = 1_000_000_000n;
@@ -41,7 +43,8 @@ const EPOCH_SLOTS = 5;
 const SHORT_STALL_SLOTS = 10;
 const STALL_SLOTS = 20;
 const COOLDOWN_SLOTS = 25;
-const LIQUIDATING = 1n << 63n;
+const HUB_STALL_SLOTS = 60;
+const CURVE_FLOW_BPS = 1_000n;
 const NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 
 /** The devnet defaults, with borrow fast enough to see within a test, and caps to fit these sizes and to hit. */
@@ -64,13 +67,33 @@ const programParams = (p: P.PerpParams) => ({
 });
 const cts = (x: number[][]) => x.map((c) => Uint8Array.from(c)) as any;
 
-interface User {
-  kp: Keypair; sk: Uint8Array; pk: Uint8Array; cipher: RescueCipher; ledger: PublicKey; base: PublicKey; quote: PublicKey;
-  bal: { quote: bigint; base: bigint; shares: bigint };
-  pos: P.Position[];
-}
+type Side = "quote" | "base";
+const SIDES: Side[] = ["quote", "base"];
+const uint = (width: number) => ({ Integer: { signed: false, width } }) as const;
+const balOpening = createPacker<any, any>([{ name: "amount", type: uint(64) }, { name: "owed_in", type: uint(64) }, { name: "owed_out", type: uint(64) }, { name: "salt", type: uint(128) }, { name: "ok", type: "Bool" }] as any, "BalOpening");
+const sharesOpening = createPacker<any, any>([{ name: "shares", type: uint(64) }, { name: "salt", type: uint(128) }, { name: "ok", type: "Bool" }] as any, "SharesOpening");
+const le16 = (n: bigint) => {
+  const x = Buffer.alloc(16);
+  x.writeBigUInt64LE(n & ((1n << 64n) - 1n), 0);
+  x.writeBigUInt64LE(n >> 64n, 8);
+  return x;
+};
+const sha3 = (u64s: bigint[], salt: bigint) => {
+  const msg = Buffer.alloc(8 * u64s.length);
+  u64s.forEach((v, i) => msg.writeBigUInt64LE(v, 8 * i));
+  return Buffer.from(sha3_256(Buffer.concat([msg, le16(salt)])));
+};
+/** What a slot holds after a close or a liquidation that couldn't pay the balances. */
+const payout = (quote: bigint, base: bigint): P.Position => ({ ...P.NO_POSITION, isLong: true, collateral: quote, entryPrice: base });
 
-(LOCALNET ? describe : describe.skip)("shade_pool perps (v3, localnet)", () => {
+interface User {
+  kp: Keypair; sk: Uint8Array; pk: Uint8Array; cipher: RescueCipher; holder: PublicKey; acc: Record<Side, PublicKey>; ata: Record<Side, PublicKey>;
+  /** The model: each balance, whether its last request went through, and each slot the same way. */
+  bal: Record<Side, bigint>; ok: Record<Side, boolean>; pos: P.Position[]; posOk: boolean[];
+}
+interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; reserveQuote: PublicKey }
+
+(LOCALNET ? describe : describe.skip)("shade_pool perps (v5, localnet)", () => {
   {
     const env = anchor.AnchorProvider.env();
     const opts = { commitment: "confirmed", preflightCommitment: "confirmed" } as const;
@@ -87,7 +110,14 @@ interface User {
   const stranger = Keypair.generate();
   let mxe: Uint8Array;
   let baseMint: PublicKey, quoteMint: PublicKey, lpBase: PublicKey, lpQuote: PublicKey;
-  let pool: PublicKey, book: PublicKey, custodyBase: PublicKey, custodyQuote: PublicKey, reserveBase: PublicKey, reserveQuote: PublicKey;
+  const pda = (...seeds: (string | Buffer | PublicKey)[]) =>
+    PublicKey.findProgramAddressSync(seeds.map((x) => (typeof x === "string" ? Buffer.from(x) : x instanceof PublicKey ? x.toBuffer() : x)), pid)[0];
+  const hub = pda("hub");
+  const mintOf = (x: Side) => (x === "base" ? baseMint : quoteMint);
+  const custody = (x: Side) => pda("hub_custody", mintOf(x));
+  const all: User[] = [];
+  let curve: Curve;
+  let pool: PublicKey, book: PublicKey, reserveBase: PublicKey, reserveQuote: PublicKey;
   let A: User, B: User, C: User, D: User, E: User;
   let next: { kp: Keypair; sk: Uint8Array };
   const timings: { step: string; seconds: number; cu?: number; queueCu?: number; bytes?: number }[] = [];
@@ -105,8 +135,10 @@ interface User {
 
   const fetchPool = () => program.account.pool.fetch(pool, "confirmed");
   const fetchBook = () => (program.account as any).perpBook.fetch(book, "confirmed");
-  const perpAddr = (u: User, slot = 0) => PublicKey.findProgramAddressSync([Buffer.from("perp"), u.ledger.toBuffer(), Buffer.from([slot])], pid)[0];
+  const perpAddr = (u: User, slot = 0) => pda("perp", pool, u.kp.publicKey, Buffer.from([slot]));
   const fetchPerp = (u: User, slot = 0) => (program.account as any).perpLedger.fetch(perpAddr(u, slot), "confirmed");
+  const fetchBal = (u: User, x: Side) => (program.account as any).balance.fetch(u.acc[x], "confirmed");
+  const fetchHolder = (u: User) => (program.account as any).holder.fetch(u.holder, "confirmed");
   const amount = async (a: PublicKey) => (await getAccount(conn, a, "confirmed")).amount;
 
   const arciumAccounts = (circuit: Circuit, o: anchor.BN) => ({
@@ -128,13 +160,16 @@ interface User {
     return { quote: at(b.indexQuote, b.utilQuoteBps), base: at(b.indexBase, b.utilBaseBps) };
   }
 
-  /** Queue one computation, run `queued` on its signature, and wait for the callback. */
-  async function mpc(label: string, build: (o: anchor.BN) => any, kp: Keypair, queued?: (sig: string) => Promise<void>) {
+  /**
+   * Queue one computation, run `queued` on its signature, and wait for the callback. A computation the
+   * cluster failed is an error here: the model has already moved on, so asking again would hide it.
+   */
+  async function mpc(label: string, build: (o: anchor.BN) => any, kp: Keypair, queued?: (sig: string) => Promise<void>, wantFailed = false) {
     const t0 = Date.now();
     const o = newOffset();
     // With preflight: a refusal must show its error, not time out waiting for a callback.
     // Queuing can pass the default 200,000 compute units, so the limit is raised, as the app does.
-    const sig = await send(build(o).preInstructions([ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 })]), kp);
+    const sig = await send((await build(o)).preInstructions([ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 })]), kp);
     await queued?.(sig);
     await awaitComputationFinalization(provider, o, pid, "confirmed", 120_000);
     const seconds = (Date.now() - t0) / 1000;
@@ -143,39 +178,90 @@ interface User {
     costs.push(callbackCost(o).then((c) => void Object.assign(t, c), () => {}));
     costs.push(conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).then((r) => void Object.assign(t, { queueCu: r?.meta?.computeUnitsConsumed }), () => {}));
     console.log(`  ⏱ ${label}: ${seconds.toFixed(2)} s`);
+    expect((await events(o)).some((e) => /Failed$/.test(e)), `${label}: the computation failed`).to.equal(wantFailed);
   }
+  /** Events of the callback that landed. */
+  async function events(o: anchor.BN): Promise<string[]> {
+    const sigs = (await conn.getSignaturesForAddress(getComputationAccAddress(clusterOffset, o), {}, "confirmed")).filter((x) => !x.err);
+    const parser = new anchor.EventParser(pid, program.coder);
+    const logs = await Promise.all(sigs.map(async (x) => (await rawTx(x.signature))?.meta.logMessages ?? []));
+    return logs.flatMap((l) => [...parser.parseLogs(l)].map((e) => e.name));
+  }
+  /** web3.js can't read the callbacks' version 1 transactions. */
+  const rawTx = async (sig: string) => (await (conn as any)._rpcRequest("getTransaction", [sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1, encoding: "base64" }])).result;
   /** The callback's cost and size. Both nodes submit it and the slower one fails, so take the one that landed. */
   async function callbackCost(o: anchor.BN): Promise<{ cu: number; bytes: number } | undefined> {
     const sigs = await conn.getSignaturesForAddress(getComputationAccAddress(clusterOffset, o), {}, "confirmed");
     const txs = await Promise.all(sigs.filter((s) => !s.err).map(async (s) => {
-      const r = (await (conn as any)._rpcRequest("getTransaction", [s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 1, encoding: "base64" }])).result;
+      const r = await rawTx(s.signature);
       return r && { cu: r.meta.computeUnitsConsumed as number, bytes: Buffer.from(r.transaction[0], "base64").length };
     }));
     return txs.filter(Boolean).reduce((x, y) => (!x || y.bytes > x.bytes ? y : x), undefined);
   }
 
   // ---- calls ----
-  const ledgerAccounts = (u: User) => ({ payer: u.kp.publicKey, pool, ledger: u.ledger });
   const seal = (u: User, values: bigint[]) => {
     const nonce = randomBytes(16);
     return [Array.from(u.pk), new anchor.BN(deserializeLE(nonce).toString()), u.cipher.encrypt(values, nonce).map((c) => Array.from(c))] as const;
   };
-  const depositIx = (u: User, n: bigint) => (o: anchor.BN) =>
-    methods.deposit(o, false, bn(n)).accountsPartial({ ...ledgerAccounts(u), source: u.quote, custody: custodyQuote, ...arciumAccounts("deposit_v2", o) });
-  const swapIx = (u: User, buyBase: boolean, n: bigint) => (o: anchor.BN) =>
-    methods.swap(o, ...seal(u, [buyBase ? 1n : 0n, n])).accountsPartial({ ...ledgerAccounts(u), reserveBase, reserveQuote, ...arciumAccounts("swap_v2", o) });
-  const provideIx = (u: User, add: boolean, n: bigint) => (o: anchor.BN) =>
-    methods.provide(o, ...seal(u, [add ? 1n : 0n, 0n, n])).accountsPartial({ ...ledgerAccounts(u), reserveBase, reserveQuote, ...arciumAccounts("provide_v2", o) });
-  const withdrawIx = (u: User, n: bigint, destination = u.quote) => (o: anchor.BN) =>
-    methods.withdraw(o, false, bn(n)).accountsPartial({ ...ledgerAccounts(u), destination, ...arciumAccounts("withdraw_v2", o) });
-  const perpIx = (u: User, values: bigint[], slot = 0, payer = u.kp) => (o: anchor.BN) =>
-    methods.perp(o, ...seal(u, values)).accountsPartial({ payer: payer.publicKey, pool, ledger: u.ledger, perpLedger: perpAddr(u, slot), perpBook: book, reserveBase, reserveQuote, ...arciumAccounts("perp_v3", o) });
+  /** The pool a balance is still unsettled in, when it isn't `here`. */
+  async function unsettled(u: User, x: Side, here?: PublicKey): Promise<PublicKey | null> {
+    const p: PublicKey = (await fetchBal(u, x)).unsettledPool;
+    return p.equals(PublicKey.default) || here?.equals(p) ? null : p;
+  }
+  const others = async (u: User, here: PublicKey) => ({ balanceQuote: u.acc.quote, balanceBase: u.acc.base, unsettledQuote: await unsettled(u, "quote", here), unsettledBase: await unsettled(u, "base", here) });
+  const depositIx = (u: User, n: bigint) => async (o: anchor.BN) =>
+    methods.hubDeposit(o, bn(n)).accountsPartial({ payer: u.kp.publicKey, hub, holder: u.holder, balance: u.acc.quote, source: u.ata.quote, custody: custody("quote"), unsettled: await unsettled(u, "quote"), ...arciumAccounts("deposit_v5", o) });
+  const withdrawIx = (u: User, n: bigint) => async (o: anchor.BN) =>
+    methods.hubWithdraw(o, bn(n)).accountsPartial({ payer: u.kp.publicKey, hub, holder: u.holder, balance: u.acc.quote, custody: custody("quote"), destination: u.ata.quote, unsettled: await unsettled(u, "quote"), ...arciumAccounts("withdraw_v5", o) });
+  const swapIx = (u: User, buyBase: boolean, n: bigint) => async (o: anchor.BN) =>
+    methods.hubSwap(o, ...seal(u, [buyBase ? 1n : 0n, n])).accountsPartial({ payer: u.kp.publicKey, pool, hub, holder: u.holder, ...(await others(u, pool)), reserveBase, reserveQuote, perpBook: book, ...arciumAccounts("swap_v5", o) });
+  const provideIx = (u: User, add: boolean, n: bigint) => async (o: anchor.BN) =>
+    methods.hubProvide(o, ...seal(u, [add ? 1n : 0n, 0n, n])).accountsPartial({ payer: u.kp.publicKey, pool, hub, holder: u.holder, lpPosition: lpAddr(u), ...(await others(u, pool)), reserveBase, reserveQuote, perpBook: book, ...arciumAccounts("provide_v5", o) });
+  const lpAddr = (u: User) => pda("lp", pool, u.kp.publicKey);
+  const perpIx = (u: User, values: bigint[], slot = 0, payer = u.kp, raw?: number[][]) => async (o: anchor.BN) => {
+    const [, nonce, sealed] = seal(u, values);
+    return methods.perp(o, nonce, raw ?? sealed).accountsPartial({ payer: payer.publicKey, pool, hub, holder: u.holder, perpLedger: perpAddr(u, slot), perpBook: book, ...(await others(u, pool)), reserveBase, reserveQuote, ...arciumAccounts("perp_v5", o) });
+  };
   const liquidateIx = (u: User, by: Keypair, slot = 0) => (o: anchor.BN) =>
-    methods.liquidate(o).accountsPartial({ payer: by.publicKey, pool, ledger: u.ledger, perpLedger: perpAddr(u, slot), perpBook: book, reserveBase, reserveQuote, ...arciumAccounts("liquidate_v3", o) });
+    methods.liquidate(o).accountsPartial({ payer: by.publicKey, pool, hub, holder: u.holder, perpLedger: perpAddr(u, slot), perpBook: book, reserveBase, reserveQuote, ...arciumAccounts("liquidate_v5", o) });
+  const collectIx = (u: User, by: Keypair, slot = 0) => async (o: anchor.BN) =>
+    methods.collect(o).accountsPartial({ payer: by.publicKey, pool, hub, holder: u.holder, perpLedger: perpAddr(u, slot), perpBook: book, ...(await others(u, pool)), ...arciumAccounts("collect_v5", o) });
   const liquidityIx = (add: boolean, isBase: boolean, n: bigint) =>
     (add ? methods.seedLiquidity(isBase, bn(n)) : methods.removeLiquidity(isBase, bn(n))).accountsPartial({ lpAuthority: lp.publicKey, pool, reserveBase, reserveQuote, lpToken: isBase ? lpBase : lpQuote });
 
-  const deposit = (u: User, n: bigint, label = "deposit") => mpc(label, depositIx(u, n), u.kp).then(() => void (u.bal.quote += n));
+  const both = (ok: boolean): Record<Side, boolean> => ({ quote: ok, base: ok });
+  const deposit = (u: User, n: bigint, label = "deposit") =>
+    mpc(label, depositIx(u, n), u.kp).then(() => {
+      u.bal.quote += n;
+      u.ok.quote = true;
+    });
+  async function withdraw(u: User, n: bigint, label: string) {
+    const had = await amount(u.ata.quote);
+    await mpc(label, withdrawIx(u, n), u.kp);
+    u.bal.quote -= n;
+    u.ok.quote = true;
+    expect((await amount(u.ata.quote)) - had, label).to.equal(n);
+  }
+  /** Buy SOL on the curve pool, which leaves both balances unsettled there. */
+  async function curveSwap(u: User, n: bigint) {
+    const at = { quote: await amount(curve.reserveQuote), base: await amount(curve.reserveBase) };
+    const { out } = quoteSwap({ priceQuote: at.quote, priceBase: at.base, feeBps: 30n, maxFlowBps: CURVE_FLOW_BPS, minOut: 0n, buyBase: true, amount: n, prevIn: curveIn });
+    await mpc("swap on the curve", async (o) =>
+      methods.hubSwapAmm(o, ...seal(u, [1n, n, 0n])).accountsPartial({ payer: u.kp.publicKey, pool: curve.pool, hub, holder: u.holder, ...(await others(u, curve.pool)), reserveBase: curve.reserveBase, reserveQuote: curve.reserveQuote, ammConfig: curve.config, ...arciumAccounts("swap_amm_v5", o) }), u.kp);
+    curveIn += n;
+    u.bal.quote -= n;
+    u.bal.base += out;
+    u.ok = both(true);
+  }
+  let curveIn = 0n;
+  async function settleCurve() {
+    const from = Number((await program.account.pool.fetch(curve.pool, "confirmed")).epochStartSlot);
+    while ((await conn.getSlot("confirmed")) <= from + EPOCH_SLOTS) await sleep(300);
+    await mpc("settle the curve", (o) => methods.settleEpoch(o).accountsPartial({ payer: lp.publicKey, pool: curve.pool, perpBook: pda("perp_book", curve.pool), ...arciumAccounts("settle_epoch_v2", o) }), lp);
+    curveIn = 0n;
+    await books();
+  }
 
   /** Open, with the model's verdict: the circuit must agree, in the openings, on refusals too. */
   async function open(label: string, u: User, market: number, isLong: boolean, size: bigint, collateral: bigint, want?: P.OpenRefusal, slot = 0, params_ = params) {
@@ -186,44 +272,82 @@ interface User {
       u.pos[slot] = r.position;
       side.flow = r.flow;
       side.book = r.book;
+      u.ok = both(want === undefined);
+      u.posOk[slot] = want === undefined;
     });
-    await check(u, want === undefined, slot);
+    await check(u, slot);
   }
-  async function close(label: string, u: User, slot = 0): Promise<P.CloseResult> {
+  /** `toSlot`: the owner's balances are unsettled in another pool, so the payout waits in the slot. */
+  async function close(label: string, u: User, slot = 0, toSlot = false): Promise<P.CloseResult> {
     let r!: P.CloseResult;
     await mpc(label, perpIx(u, [1n, 0n, 0n, 0n, 0n], slot), u.kp, async (sig) => {
       r = P.closePosition(u.pos[slot]!, side, quotes(), await indexesAt(sig), params);
       expect(r.ok, label).to.equal(true);
-      u.bal.quote += r.payout.quote;
-      u.bal.base += r.payout.base;
-      u.pos[slot] = P.NO_POSITION;
+      if (!toSlot) {
+        u.bal.quote += r.payout.quote;
+        u.bal.base += r.payout.base;
+        u.ok = both(true);
+      }
+      u.pos[slot] = toSlot ? payout(r.payout.quote, r.payout.base) : P.NO_POSITION;
+      u.posOk[slot] = true;
       side.flow = r.flow;
       side.book = r.book;
     });
-    await check(u, true, slot);
+    await check(u, slot);
+    expect((await fetchPerp(u, slot)).payoutPending).to.equal(toSlot);
     return r;
   }
-  /** The keeper (or `by`) checks a position. `settled` runs once the outcome is known, before the wait. */
+  async function add(label: string, u: User, n: bigint, slot = 0) {
+    await mpc(label, perpIx(u, [2n, 0n, 0n, 0n, n], slot), u.kp, async () => {
+      const r = P.addCollateral(u.pos[slot]!, side, n, u.bal.quote, params);
+      expect(r.ok, label).to.equal(true);
+      [u.pos[slot], side.flow, side.book] = [r.position, r.flow, r.book];
+      u.bal.quote -= n;
+      u.ok = both(true);
+      u.posOk[slot] = true;
+    });
+    await check(u, slot);
+  }
+  /** The keeper (or `by`) checks a position. What a liquidation leaves waits in the slot: the balances aren't touched. */
   async function liquidate(label: string, u: User, want: boolean, by = keeper.kp, slot = 0) {
     await mpc(label, liquidateIx(u, by, slot), by, async (sig) => {
       const r = P.liquidate(u.pos[slot]!, side, mids, await indexesAt(sig), params);
       expect(r.liquidated, label).to.equal(want);
       if (!r.liquidated) return;
-      u.bal.quote += r.refund.quote;
-      u.bal.base += r.refund.base;
-      u.pos[slot] = P.NO_POSITION;
+      u.pos[slot] = payout(r.refund.quote, r.refund.base);
+      u.posOk[slot] = true;
       side.flow = r.flow;
       side.book = r.book;
     });
   }
+  /** Model a payout reaching the balances. */
+  function collected(u: User, slot = 0) {
+    const { collateral, entryPrice } = u.pos[slot]!;
+    u.bal.quote += collateral;
+    u.bal.base += entryPrice;
+    u.ok = both(true);
+    u.pos[slot] = P.NO_POSITION;
+  }
+  async function collect(label: string, u: User, by = u.kp, slot = 0) {
+    await mpc(label, collectIx(u, by, slot), by);
+    collected(u, slot);
+    await check(u, slot);
+    await expectFail(async () => send(await collectIx(u, by, slot)(newOffset()), by), "NoPayout");
+  }
 
-  async function ledgerOpening(u: User) {
-    const l = await program.account.ledger.fetch(u.ledger, "confirmed");
-    const [quote, base, shares, salt, ok] = u.cipher.decrypt(cts(l.opening), nonceBytes(l.openingNonce));
-    const msg = Buffer.alloc(40);
-    [quote, base, shares, salt & ((1n << 64n) - 1n), salt >> 64n].forEach((n, i) => msg.writeBigUInt64LE(n, 8 * i));
-    expect(Buffer.from(l.commitment).equals(Buffer.from(sha3_256(msg))), "ledger commitment").to.equal(true);
-    return { quote, base, shares, salt, ok: ok === 1n, ledger: l };
+  /** null: never used, so empty. */
+  async function openBal(u: User, x: Side) {
+    const b = await fetchBal(u, x);
+    if (!b.funded) return null;
+    const o = balOpening.unpack(u.cipher.decrypt(cts(b.opening), nonceBytes(b.openingNonce)) as any) as { amount: bigint; owed_in: bigint; owed_out: bigint; salt: bigint; ok: boolean };
+    expect(Buffer.from(b.commitment).equals(sha3([o.amount, o.owed_in, o.owed_out], o.salt)), `${x} commitment`).to.equal(true);
+    return { ...o, account: b };
+  }
+  async function openShares(u: User) {
+    const l = await (program.account as any).lpPosition.fetch(lpAddr(u), "confirmed");
+    const o = sharesOpening.unpack(u.cipher.decrypt(cts(l.opening), nonceBytes(l.openingNonce)) as any) as { shares: bigint; salt: bigint; ok: boolean };
+    expect(Buffer.from(l.commitment).equals(sha3([o.shares], o.salt)), "shares commitment").to.equal(true);
+    return o;
   }
   async function positionOpening(u: User, slot = 0) {
     const p = await fetchPerp(u, slot);
@@ -232,12 +356,45 @@ interface User {
     expect(Buffer.from(p.commitment).equals(Buffer.from(P.positionCommitment(pos, o[6]!))), "position commitment").to.equal(true);
     return { pos, salt: o[6]!, ok: o[7] === 1n, account: p };
   }
-  /** The owner's balance and position equal the model, and both commitments open. */
-  async function check(u: User, ok = true, slot = 0) {
-    const [l, p] = await Promise.all([ledgerOpening(u), positionOpening(u, slot)]);
-    expect([l.quote, l.base, l.shares, l.ok], "balance").to.deep.equal([u.bal.quote, u.bal.base, u.bal.shares, ok]);
-    expect(p.pos, "position").to.deep.equal(u.pos[slot]);
-    expect(p.ok).to.equal(ok);
+  /** The owner's balances and one slot equal the model, and every commitment opens. */
+  async function check(u: User, slot = 0) {
+    const [q, b, p] = await Promise.all([openBal(u, "quote"), openBal(u, "base"), fetchPerp(u, slot)]);
+    for (const [x, o] of [["quote", q], ["base", b]] as const) expect(o ? [o.amount, o.ok] : [0n, true], `${x} balance`).to.deep.equal([u.bal[x], o ? u.ok[x] : true]);
+    if (!p.used) return expect(u.pos[slot], "an unused slot").to.deep.equal(P.NO_POSITION);
+    const o = await positionOpening(u, slot);
+    expect(o.pos, "position").to.deep.equal(u.pos[slot]);
+    expect(o.ok, "position ok").to.equal(u.posOk[slot]);
+  }
+
+  /**
+   * The hub's one invariant, to the base unit, at any moment no request is in flight: it holds the balances
+   * (less what an unsettled epoch still owes them, plus what they still owe it), what can be claimed, and
+   * settled payouts nobody has collected.
+   */
+  async function books() {
+    const epochs = new Map<string, bigint>();
+    for (const k of [pool, curve.pool]) epochs.set(k.toBase58(), big((await program.account.pool.fetch(k, "confirmed")).epoch));
+    const parts = await Promise.all(all.map(async (u) => {
+      const sum: Record<Side, bigint> = { quote: 0n, base: 0n };
+      for (const x of SIDES) {
+        const o = await openBal(u, x);
+        const b = o?.account ?? (await fetchBal(u, x));
+        sum[x] += big(b.claimable) + big(b.pendingDeposit);
+        if (!o || b.exited) continue;
+        const open = !b.unsettledPool.equals(PublicKey.default) && epochs.get(b.unsettledPool.toBase58())! < big(b.unsettledEpoch);
+        sum[x] += o.amount - (open ? o.owed_in - o.owed_out : 0n);
+      }
+      for (const slot of [0, 1]) {
+        if (!(await conn.getAccountInfo(perpAddr(u, slot), "confirmed"))) continue;
+        const l = await fetchPerp(u, slot);
+        if (!l.payoutPending || l.exited || big(l.payoutEpoch) > epochs.get(pool.toBase58())!) continue;
+        const { pos } = await positionOpening(u, slot);
+        sum.quote += pos.collateral;
+        sum.base += pos.entryPrice;
+      }
+      return sum;
+    }));
+    for (const x of SIDES) expect(await amount(custody(x)), `hub ${x} custody`).to.equal(parts.reduce((n, y) => n + y[x], 0n));
   }
 
   /** Settle and compare everything public with the model. */
@@ -257,6 +414,7 @@ interface User {
     );
     await checkLimits(b);
     expect(big(p.shareValueE9), "share value").to.equal((nav() * E9) / big(p.totalShares));
+    await books();
     return p;
   }
   async function checkLimits(b?: any) {
@@ -281,16 +439,20 @@ interface User {
     const sk = x25519.utils.randomSecretKey();
     const pk = x25519.getPublicKey(sk);
     await fund([kp]);
-    const ata = async (mint: PublicKey) => (await getOrCreateAssociatedTokenAccount(conn, lp, mint, kp.publicKey, false, "confirmed")).address;
-    const [base, q] = await Promise.all([ata(baseMint), ata(quoteMint)]);
-    await mintTo(conn, lp, quoteMint, q, lp, quote, [], { commitment: "confirmed" });
-    const [ledger] = PublicKey.findProgramAddressSync([Buffer.from("ledger"), pool.toBuffer(), kp.publicKey.toBuffer()], pid);
-    await send(methods.initLedger(Array.from(pk)).accounts({ owner: kp.publicKey, pool }), kp);
-    return { kp, sk, pk, cipher: new RescueCipher(x25519.getSharedSecret(sk, mxe)), ledger, base, quote: q, bal: { quote: 0n, base: 0n, shares: 0n }, pos: [P.NO_POSITION, P.NO_POSITION] };
+    const at = async (mint: PublicKey) => (await getOrCreateAssociatedTokenAccount(conn, lp, mint, kp.publicKey, false, "confirmed")).address;
+    const ata = { base: await at(baseMint), quote: await at(quoteMint) };
+    await mintTo(conn, lp, quoteMint, ata.quote, lp, quote, [], { commitment: "confirmed" });
+    const acc = { base: pda("balance", baseMint, kp.publicKey), quote: pda("balance", quoteMint, kp.publicKey) };
+    const holder = pda("holder", kp.publicKey);
+    const initBalance = (x: Side) => methods.initBalance().accountsPartial({ owner: kp.publicKey, mint: mintOf(x), balance: acc[x] }).instruction();
+    await send(methods.initHolder(Array.from(pk)).accountsPartial({ owner: kp.publicKey, holder }).postInstructions([await initBalance("base"), await initBalance("quote")]), kp);
+    const u: User = { kp, sk, pk, cipher: new RescueCipher(x25519.getSharedSecret(sk, mxe)), holder, acc, ata, bal: { quote: 0n, base: 0n }, ok: both(true), pos: [P.NO_POSITION, P.NO_POSITION], posOk: [true, true] };
+    all.push(u);
+    return u;
   }
   const fund = (kps: Keypair[]) =>
     sendAndConfirmTransaction(conn, new Transaction().add(...kps.map((k) => SystemProgram.transfer({ fromPubkey: lp.publicKey, toPubkey: k.publicKey, lamports: 500_000_000 }))), [lp], { commitment: "confirmed" });
-  const initPerpLedger = (u: User, slot: number) => send(methods.initPerpLedger(slot).accountsPartial({ owner: u.kp.publicKey, pool, perpBook: book, ledger: u.ledger, perpLedger: perpAddr(u, slot) }), u.kp);
+  const initPerpLedger = (u: User, slot: number) => send(methods.initPerpLedger(slot).accountsPartial({ owner: u.kp.publicKey, pool, perpBook: book, holder: u.holder, perpLedger: perpAddr(u, slot) }), u.kp);
 
   after(async () => {
     await Promise.all(costs);
@@ -319,8 +481,7 @@ interface User {
     await Promise.all([mintTo(conn, lp, baseMint, lpBase, lp, 1_000n * E9, [], { commitment: "confirmed" }), mintTo(conn, lp, quoteMint, lpQuote, lp, 100_000n * U, [], { commitment: "confirmed" }), fund([keeper.kp, stranger])]);
     [pool] = PublicKey.findProgramAddressSync([Buffer.from("pool_v2"), baseMint.toBuffer(), quoteMint.toBuffer()], pid);
     [book] = PublicKey.findProgramAddressSync([Buffer.from("perp_book"), pool.toBuffer()], pid);
-    const pda = (seed: string, m: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool.toBuffer(), m.toBuffer()], pid)[0];
-    [custodyBase, custodyQuote, reserveBase, reserveQuote] = [pda("custody", baseMint), pda("custody", quoteMint), pda("reserve", baseMint), pda("reserve", quoteMint)];
+    [reserveBase, reserveQuote] = [pda("reserve", pool, baseMint), pda("reserve", pool, quoteMint)];
     await prepareHub(program, lp, [baseMint, quoteMint]);
     await send(
       methods.initPool({
@@ -329,7 +490,6 @@ interface User {
       }).accounts({ payer: lp.publicKey, baseMint, quoteMint }),
       lp,
     );
-    await makePoolLegacy(program, lp, pool, baseMint, quoteMint);
     await send(methods.setPrice(bn(mids[0]!), Number(CONF_BPS)).accountsPartial({ priceAuthority: lp.publicKey, pool }), lp);
     await send(liquidityIx(true, true, 200n * E9), lp);
     await send(liquidityIx(true, false, 20_000n * U), lp);
@@ -339,7 +499,7 @@ interface User {
     const init = (over: object = {}, by = lp) =>
       send(methods.initPerps(args(over), keeper.kp.publicKey, Array.from(x25519.getPublicKey(keeper.sk))).accountsPartial({ lpAuthority: by.publicKey, pool, perpBook: book, reserveBase, reserveQuote }), by);
     await expectFail(() => init(), "NotSeeded");
-    const settleV2 = (o: anchor.BN) => methods.settleEpoch(o).accountsPartial({ payer: lp.publicKey, pool, ...arciumAccounts("settle_epoch_v2", o) });
+    const settleV2 = (o: anchor.BN) => methods.settleEpoch(o).accountsPartial({ payer: lp.publicKey, pool, perpBook: book, ...arciumAccounts("settle_epoch_v2", o) });
     await mpc("settle_epoch (seeds the flow)", settleV2, lp);
     await expectFail(() => init({ maxUtilizationBps: 9_900 }), "BadParams");
     await expectFail(() => init({ minValue: bn(148n * U) }), "BadParams"); // the caps would fit 101 of the smallest
@@ -354,17 +514,38 @@ interface User {
     await expectFail(() => send(settleV2(newOffset()), lp), "UsePerpSettle");
     await setPrices(100n, 100_000n, 4_000n);
 
+    // A second pool on the same hub, for balances that are busy elsewhere.
+    const fee = Buffer.from([30, 0]);
+    const at = pda("amm_v1", baseMint, quoteMint, fee, Buffer.alloc(8));
+    curve = { pool: at, config: pda("amm", at), reserveBase: pda("reserve", at, baseMint), reserveQuote: pda("reserve", at, quoteMint) };
+    await send(
+      methods.initAmmPool({ feeBps: 30, epochSlots: bn(EPOCH_SLOTS), stallSlots: bn(STALL_SLOTS), lpExitDelaySlots: bn(STALL_SLOTS), maxFlowBps: Number(CURVE_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(100n * E9), bn(10_000n * U))
+        .accountsPartial({ creator: lp.publicKey, baseMint, quoteMint, prevPool: null, creatorBase: lpBase, creatorQuote: lpQuote, slot: pda("amm_slot", baseMint, quoteMint, fee), pool: curve.pool, ammConfig: curve.config }),
+      lp,
+    );
+    await settleCurve();
+
     [A, B, C, D, E] = (await Promise.all([1, 2, 3, 4, 5].map(() => newUser(20_000n * U)))) as [User, User, User, User, User];
     await Promise.all([...[A, B, C, D].map((u) => initPerpLedger(u, 0)), initPerpLedger(D, 1)]);
     await expectFail(() => initPerpLedger(A, 3), "BadParams");
     await Promise.all([A, B, C, D, E].map((u) => deposit(u, 10_000n * U)));
+    await books();
+  });
+
+  it("lets go of everything when the cluster can't compute an order, the pool's first one included", async () => {
+    const before = [await fetchBal(A, "quote"), await fetchPerp(A)];
+    // Not field elements, so the nodes can't run it.
+    await mpc("open SOL long (can't be computed)", perpIx(A, [], 0, A.kp, Array(5).fill(Array(32).fill(255))), A.kp, async () => void expect(big((await fetchBook()).seedingSince) > 0n).to.equal(true), true);
+    expect([await fetchBal(A, "quote"), await fetchPerp(A)]).to.deep.equal(before);
+    const b = await fetchBook();
+    expect([b.seeded, big(b.seedingSince), (await fetchPool()).swapsPending, big((await fetchHolder(A)).pendingSince)]).to.deep.equal([false, 0n, 0, 0n]);
   });
 
   it("opens positions in all three markets, and refuses, unchanged, what breaks a limit", async () => {
     // The first order writes the encrypted book, so nothing may run beside it.
     const first = open("open SOL long (first)", A, SOL, true, 20n * E9, 800n * U);
     while (big((await fetchBook()).seedingSince) === 0n) await sleep(100);
-    await expectFail(() => send(perpIx(B, [0n, 1n, 0n, E9 / 50n, 800n * U])(newOffset()), B.kp), "Pending");
+    await expectFail(async () => send(await perpIx(B, [0n, 1n, 0n, E9 / 50n, 800n * U])(newOffset()), B.kp), "Pending");
     await first;
     await Promise.all([open("open BTC short (2 at once)", B, BTC, false, E9 / 50n, 800n * U), open("open ETH long (2 at once)", C, ETH, true, E9, 1_500n * U)]);
 
@@ -374,36 +555,35 @@ interface User {
     await open("refused: over utilization", D, BTC, true, (39n * E9) / 1_000n, 3_500n * U, "utilization");
 
     // Humans first: the delegate can't trade perps, whatever its caps.
-    await send(methods.setDelegate(stranger.publicKey, Array.from(A.pk), bn(1_000_000n * U), bn(1_000_000n * U), 10, true).accountsPartial({ owner: A.kp.publicKey, ledger: A.ledger }), A.kp);
-    await expectFail(() => send(perpIx(A, [1n, 0n, 0n, 0n, 0n], 0, stranger)(newOffset()), stranger), "NotAuthorized");
-    await send(methods.revokeDelegate().accountsPartial({ owner: A.kp.publicKey, ledger: A.ledger }), A.kp);
+    const none = PublicKey.default;
+    const caps = [{ mint: quoteMint, maxIn: bn(1_000_000n * U) }, { mint: baseMint, maxIn: bn(1_000_000n * U) }, { mint: none, maxIn: bn(0) }, { mint: none, maxIn: bn(0) }];
+    await send(methods.setHolderDelegate(stranger.publicKey, Array.from(A.pk), { caps, pools: [pool, none, none, none], maxTradesPerDay: 10, canProvide: true }).accountsPartial({ owner: A.kp.publicKey, holder: A.holder }), A.kp);
+    await expectFail(async () => send(await perpIx(A, [1n, 0n, 0n, 0n, 0n], 0, stranger)(newOffset()), stranger), "NotAuthorized");
+    await send(methods.revokeHolderDelegate().accountsPartial({ owner: A.kp.publicKey, holder: A.holder }), A.kp);
   });
 
   it("adds collateral, and never lets swaps or LPs take what perps may need", async () => {
-    await mpc("add collateral", perpIx(C, [2n, 0n, 0n, 0n, 100n * U]), C.kp, async () => {
-      const r = P.addCollateral(C.pos[0]!, side, 100n * U, C.bal.quote, params);
-      expect(r.ok).to.equal(true);
-      [C.pos[0], side.flow, side.book] = [r.position, r.flow, r.book];
-      C.bal.quote -= 100n * U;
-    });
-    await check(C);
+    await add("add collateral", C, 100n * U);
 
     // 85% utilization plus buffer is held: 40 of the 200 SOL is free.
     await mpc("swap refused: 80 SOL out", swapIx(D, true, 8_000n * U), D.kp);
-    expect((await ledgerOpening(D)).ok).to.equal(false);
+    D.ok = both(false);
+    await check(D);
     await mpc("swap: 30 SOL out", swapIx(D, true, 3_000n * U), D.kp);
     const got = (3_000n * U * E9) / swapAsk();
     D.bal.quote -= 3_000n * U;
     D.bal.base += got;
     side.flow = { ...side.flow, quoteIn: side.flow.quoteIn + 3_000n * U, baseOut: side.flow.baseOut + got };
-    await check(D, true).catch(async () => expect((await ledgerOpening(D)).base).to.equal(D.bal.base)); // D's position slot last held a refusal
+    D.ok = both(true);
+    await check(D); // the slot still shows its own last order, which was refused
 
     const shares = big((await fetchPool()).totalShares);
     const minted = (5_000n * U * shares) / nav();
+    await send(methods.initLpPosition().accountsPartial({ owner: E.kp.publicKey, pool, lpPosition: lpAddr(E) }), E.kp);
     await mpc("provide 5,000 USDC", provideIx(E, true, 5_000n * U), E.kp);
-    E.bal = { ...E.bal, quote: E.bal.quote - 5_000n * U, shares: minted };
+    E.bal.quote -= 5_000n * U;
     side.flow = { ...side.flow, quoteIn: side.flow.quoteIn + 5_000n * U };
-    expect((await ledgerOpening(E)).shares).to.equal(minted);
+    expect((await openShares(E)).shares).to.equal(minted);
     await expectFail(() => send(liquidityIx(false, false, 1n * U), lp), "EpochOpen");
     await settle("settle (book revealed)");
 
@@ -415,10 +595,10 @@ interface User {
     side.reserves.quote -= 100n * U;
     await checkLimits();
 
-    const all = E.bal.shares;
-    await mpc("withdrawal refused: all of E's shares", provideIx(E, false, all), E.kp);
-    const o = await ledgerOpening(E);
-    expect([o.ok, o.shares], "more than the free USDC").to.deep.equal([false, all]);
+    await mpc("withdrawal refused: all of E's shares", provideIx(E, false, minted), E.kp);
+    E.ok = both(false);
+    const o = await openShares(E);
+    expect([o.ok, o.shares], "more than the free USDC").to.deep.equal([false, minted]);
   });
 
   it("pays a SOL long its profit in SOL, at the LPs' expense", async () => {
@@ -435,69 +615,104 @@ interface User {
 
   it("leaves a healthy position as it was, and lets a stranger check only now and then", async () => {
     const before = await fetchPerp(B);
-    const epoch = big((await program.account.ledger.fetch(B.ledger, "confirmed")).swapEpoch);
     const check1 = liquidate("liquidate: healthy", B, false);
     while (big((await fetchPerp(B)).liquidatingSince) === 0n) await sleep(100);
-    expect(big((await program.account.ledger.fetch(B.ledger, "confirmed")).swapEpoch)).to.equal(LIQUIDATING);
-    await expectFail(() => send(withdrawIx(B, U)(newOffset()), B.kp), "Unsettled");
+    // A check doesn't tie up the owner's money.
+    await withdraw(B, 10n * U, "withdraw beside a check");
     await check1;
     const after = await fetchPerp(B);
     expect([after.posNonce, after.commitment, after.openingNonce].map(String)).to.deep.equal([before.posNonce, before.commitment, before.openingNonce].map(String));
-    expect(big((await program.account.ledger.fetch(B.ledger, "confirmed")).swapEpoch), "free to withdraw again").to.equal(epoch);
     await expectFail(() => send(liquidateIx(B, stranger)(newOffset()), stranger), "LiquidationCooldown");
     await settle();
   });
 
-  it("liquidates an owner who keeps requests in flight to dodge it", async () => {
+  it("one shield, two pools: while a balance settles elsewhere you can close, and collect, but not open", async () => {
+    await open("open SOL long", A, SOL, true, 5n * E9, 300n * U);
+    await settle();
+    await curveSwap(A, 200n * U);
+    const before = await openBal(A, "quote");
+    for (const [label, order, slot] of [["refused: open while settling elsewhere", [0n, 0n, 1n, 5n * E9, 300n * U], 1], ["refused: add while settling elsewhere", [2n, 0n, 0n, 0n, 50n * U], 0]] as const) {
+      if (slot === 1) await initPerpLedger(A, 1);
+      await mpc(label, perpIx(A, [...order], slot), A.kp);
+      A.posOk[slot] = false;
+      await check(A, slot);
+    }
+    const r = await close("close while settling elsewhere", A, 0, true);
+    expect(r.payout.quote > 0n).to.equal(true);
+    expect((await openBal(A, "quote"))!.salt, "the balance wasn't touched").to.equal(before!.salt);
+
+    await expectFail(async () => send(await perpIx(A, [0n, 0n, 1n, 5n * E9, 300n * U])(newOffset()), A.kp), "PayoutPending");
+    await expectFail(async () => send(await collectIx(A, A.kp)(newOffset()), A.kp), "Unsettled");
+    await settle();
+    await expectFail(async () => send(await collectIx(A, stranger)(newOffset()), stranger), "NotAuthorized");
+    // The curve's epoch still hasn't settled: the payout arrives all the same, and what is owed there stays.
+    const owed = (await openBal(A, "quote"))!.owed_out;
+    await collect("collect while settling elsewhere", A);
+    expect((await openBal(A, "quote"))!.owed_out).to.equal(owed);
+    await books();
+    await settleCurve();
+    await open("open in the slot again", A, SOL, true, 5n * E9, 300n * U);
+    await close("close into the balance", A);
+    await settle();
+  });
+
+  it("liquidates whatever the owner is doing, pays into the position, and collects after the settle", async () => {
     await initPerpLedger(E, 0);
     await open("open ETH short", C, ETH, false, E9 / 2n, 800n * U);
     for (const u of [D, E]) await open("open BTC short", u, BTC, false, E9 / 100n, 400n * U);
+    await open("open SOL short", D, SOL, false, 10n * E9, 500n * U, undefined, 1);
     await settle();
     const before = big((await fetchPool()).shareValueE9);
-    await setPrices(130n, 140_000n, 5_500n); // every short is under water
+    await curveSwap(E, 100n * U);
+    await setPrices(172n, 140_000n, 5_500n); // every short is under water
 
-    // Requests in flight don't stop it: both land, and neither loses the other's change.
+    // Beside a swap, a deposit and a withdrawal: both land each time, and neither loses the other's change.
+    const inFlight = async (u: User) => {
+      while (big((await fetchHolder(u)).pendingSince) === 0n) await sleep(50);
+    };
     const spend = 50n * U;
-    const s = mpc("swap (dodging)", swapIx(B, true, spend), B.kp);
-    while (big((await program.account.ledger.fetch(B.ledger, "confirmed")).pendingSince) === 0n) await sleep(50);
+    const s = mpc("swap (in flight)", swapIx(B, true, spend), B.kp);
+    await inFlight(B);
     await liquidate("liquidate beside the owner's swap", B, true);
     await s;
     const got = (spend * E9) / swapAsk();
     B.bal.quote -= spend;
     B.bal.base += got;
+    B.ok = both(true);
     side.flow = { ...side.flow, quoteIn: side.flow.quoteIn + spend, baseOut: side.flow.baseOut + got };
-    const d = mpc("deposit (dodging)", depositIx(C, 100n * U), C.kp);
-    while (big((await program.account.ledger.fetch(C.ledger, "confirmed")).pendingSince) === 0n) await sleep(50);
+    const d = deposit(C, 100n * U, "deposit (in flight)");
+    await inFlight(C);
     await liquidate("liquidate beside the owner's deposit", C, true);
     await d;
-    C.bal.quote += 100n * U;
-    for (const u of [B, C]) await check(u);
-    const ledger = async (u: User) => {
-      const l = await program.account.ledger.fetch(u.ledger, "confirmed");
-      return { withdraw: big(l.pendingWithdraw), since: big(l.pendingSince), swapEpoch: big(l.swapEpoch) };
-    };
-    const unsettled = big((await fetchPool()).epoch) + 1n;
-    expect(await ledger(B)).to.deep.equal({ withdraw: 0n, since: 0n, swapEpoch: unsettled });
-
-    // A withdrawal could pay out a refund still in the reserve, so the keeper cancels it: nothing is paid.
-    const had = await amount(D.quote);
-    await send(withdrawIx(D, U)(newOffset()), D.kp);
+    const w = withdraw(D, 20n * U, "withdraw (in flight)");
+    await inFlight(D);
     await liquidate("liquidate beside the owner's withdrawal", D, true);
-    for (let i = 0; i < 150 && (await ledger(D)).since !== 0n; i++) await sleep(200);
-    expect(await ledger(D)).to.deep.equal({ withdraw: 0n, since: 0n, swapEpoch: unsettled });
-    expect(await amount(D.quote), "cancelled").to.equal(had);
-    await check(D);
+    await w;
+    // Its balances are unsettled in the curve pool, which the owner could keep up for ever.
+    await liquidate("liquidate while settling elsewhere", E, true);
+    for (const u of [B, C, D, E]) await check(u);
 
-    // Nor does one that can never land, because its destination is closed in the same transaction.
-    const gone = await createAccount(conn, E.kp, quoteMint, E.kp.publicKey, Keypair.generate(), { commitment: "confirmed" });
-    await send(withdrawIx(E, U, gone)(newOffset()).postInstructions([createCloseAccountInstruction(gone, E.kp.publicKey, E.kp.publicKey)]), E.kp);
-    await expectFail(() => send(liquidateIx(E, stranger)(newOffset()), stranger), "Pending");
-    await liquidate("liquidate beside a withdrawal that can't land", E, true);
-    await check(E);
-    expect((await ledger(E)).withdraw).to.equal(0n);
+    // An open sent before the liquidation landed runs after it, and must not replace the payout.
+    const l = liquidate("liquidate, an open racing it", D, true, keeper.kp, 1);
+    while (big((await fetchPerp(D, 1)).liquidatingSince) === 0n) await sleep(50);
+    await mpc("refused: open over a payout", perpIx(D, [0n, 0n, 1n, 5n * E9, 300n * U], 1), D.kp);
+    await l;
+    D.ok = both(false);
+    D.posOk[1] = false;
+    await check(D, 1);
+    expect((await fetchPerp(D, 1)).payoutPending).to.equal(true);
+    expect([B, C, D, E].map((u) => u.pos[0]!.collateral > 0n), "something was left to pay").to.include(true);
+
+    await expectFail(async () => send(await collectIx(B, keeper.kp)(newOffset()), keeper.kp), "Unsettled");
+    await expectFail(() => send(liquidateIx(B, keeper.kp)(newOffset()), keeper.kp), "PayoutPending");
     await settle();
     expect(side.book, "nothing left open").to.deep.equal(P.emptyBook(params));
     expect(big((await fetchPool()).shareValueE9) > before, "traders lost, so shares are worth more").to.equal(true);
+    await collect("collect, by the owner", B);
+    await Promise.all([collect("collect, by the keeper", C, keeper.kp), collect("collect, by the keeper", E, keeper.kp)]);
+    await collect("collect slot 0", D, keeper.kp);
+    await collect("collect slot 1", D, keeper.kp, 1);
+    await settleCurve();
   });
 
   it("hands over to a new keeper after a wait, which can then read open positions", async () => {
@@ -528,13 +743,7 @@ interface User {
     await open("open ETH short", B, ETH, false, E9 / 4n, 500n * U);
     await pause(true);
     await open("refused: paused", C, BTC, true, E9 / 100n, 500n * U, "market-cap", 0, P.pausedParams(params));
-    await mpc("add collateral while paused", perpIx(B, [2n, 0n, 0n, 0n, 50n * U]), B.kp, async () => {
-      const r = P.addCollateral(B.pos[0]!, side, 50n * U, B.bal.quote, params);
-      expect(r.ok).to.equal(true);
-      [B.pos[0], side.flow, side.book] = [r.position, r.flow, r.book];
-      B.bal.quote -= 50n * U;
-    });
-    await check(B);
+    await add("add collateral while paused", B, 50n * U);
     await close("close while paused", B);
     await pause(false);
 
@@ -572,7 +781,7 @@ interface User {
     await checkLimits();
   });
 
-  it("the agent's keeper finds and closes a crowd by itself, and leaves the healthy one", async () => {
+  it("the agent's keeper closes a crowd by itself, leaves the healthy one, and pays the crowd after the settle", async () => {
     // Its own process and code (agent/src/adapters/perpKeeper.ts), knowing only the pool and its two keys.
     const crowd = await Promise.all(Array.from({ length: 8 }, () => newUser(1_000n * U)));
     await Promise.all(crowd.map((u) => initPerpLedger(u, 0)));
@@ -588,6 +797,7 @@ interface User {
     });
     service.stdout.on("data", (d) => out.push(String(d)));
     service.stderr.on("data", (d) => out.push(String(d)));
+    const queuedAt: number[] = [];
     try {
       for (let i = 0; i < 100 && out.length === 0; i++) await sleep(200);
       expect(out.join(""), "running").to.include("perp keeper: ok, 0 liquidations sent");
@@ -603,33 +813,52 @@ interface User {
       const seconds = (Date.now() - t0) / 1000;
       timings.push({ step: "keeper service: 8 liquidations, from the price moving", seconds });
       console.log(`  ⏱ 8 liquidations by the service: ${seconds.toFixed(2)} s from the price moving`);
+      for (const u of crowd) {
+        // Newest first: the callback, then the transaction that queued it.
+        const [, queued] = (await conn.getSignaturesForAddress(perpAddr(u), {}, "confirmed")).filter((s) => !s.err);
+        queuedAt.push(queued!.slot);
+        const r = P.liquidate(u.pos[0]!, side, mids, await indexesAt(queued!.signature), params);
+        expect(r.liquidated).to.equal(true);
+        u.pos[0] = payout(r.refund.quote, r.refund.base);
+        side.flow = r.flow;
+        side.book = r.book;
+        await check(u);
+      }
+      await settle();
+      const t1 = Date.now();
+      while ((await Promise.all(crowd.map((u) => fetchPerp(u)))).some((p) => p.payoutPending)) {
+        if (Date.now() - t1 > 120_000) throw new Error(`payouts still waiting after 2 minutes:\n${out.join("")}`);
+        await sleep(250);
+      }
+      timings.push({ step: "keeper service: 8 payouts collected, from the settle", seconds: (Date.now() - t1) / 1000 });
+      for (const u of crowd) {
+        collected(u);
+        await check(u);
+      }
+      await books();
     } finally {
       service.kill();
-    }
-    const queuedAt: number[] = [];
-    for (const u of crowd) {
-      // Newest first: the callback, then the transaction that queued it.
-      const [, queued] = (await conn.getSignaturesForAddress(perpAddr(u), {}, "confirmed")).filter((s) => !s.err);
-      queuedAt.push(queued!.slot);
-      const r = P.liquidate(u.pos[0]!, side, mids, await indexesAt(queued!.signature), params);
-      expect(r.liquidated).to.equal(true);
-      u.bal.quote += r.refund.quote;
-      u.bal.base += r.refund.base;
-      u.pos[0] = P.NO_POSITION;
-      side.flow = r.flow;
-      side.book = r.book;
-      await check(u);
     }
     expect(Math.max(...queuedAt.slice(4)) <= Math.min(...queuedAt.slice(0, 4)), "the largest four were queued first").to.equal(true);
     expect((await positionOpening(A)).pos, "A's 2x position is untouched").to.deep.equal(A.pos[0]);
     await setPrices(100n, 100_000n, 4_000n);
-    await settle();
   });
 
   it("exit mode: owners close positions from their openings, before and after LPs redeem", async () => {
-    await Promise.all([open("open BTC short", D, BTC, false, E9 / 50n, 900n * U)]);
+    await open("open BTC short", D, BTC, false, E9 / 50n, 1_200n * U);
+    await open("open BTC short", E, BTC, false, E9 / 100n, 350n * U);
+    for (const u of [B, C]) await open("open ETH short", u, ETH, false, (3n * E9) / 10n, 420n * U);
     await settle();
+    await setPrices(100n, 100_000n, 5_040n);
+    for (const u of [B, C]) await liquidate("liquidate, never collected", u, true, next.kp);
+    await settle();
+    // The epoch that never settles: E's payout and two new positions. The settle before showed E's short open.
+    await setPrices(100n, 127_000n, 5_040n);
+    await liquidate("liquidate, never settled", E, true, next.kp);
+    for (const u of [B, C, E]) expect(u.pos[0]!.collateral > 0n, "a payout worth having").to.equal(true);
     await open("open ETH long, never settled", D, ETH, true, E9 / 4n, 500n * U, undefined, 1);
+    await initPerpLedger(B, 1);
+    await open("open ETH long, never settled", B, ETH, true, E9 / 4n, 500n * U, undefined, 1);
     await open("refused: A's slot is in use, never settled", A, SOL, true, E9, 100n * U, "has-position");
     await setPrices(120n, 110_000n, 4_200n);
 
@@ -640,7 +869,7 @@ interface User {
       await waitSlots(COOLDOWN_SLOTS);
       await send(liquidateIx(A, stranger)(newOffset()), stranger);
     });
-    const enter = () => methods.enterExitMode().accountsPartial({ caller: stranger.publicKey, pool, ledger: null, perpBook: book, perpLedger: perpAddr(A) }).signers([stranger]).rpc({ commitment: "confirmed" });
+    const enter = () => methods.exitPool().accountsPartial({ caller: stranger.publicKey, hub, pool, holder: null, ledger: null, perpBook: book, perpLedger: perpAddr(A) }).signers([stranger]).rpc({ commitment: "confirmed" });
     await expectFail(enter, "NotStalled");
     await waitSlots(SHORT_STALL_SLOTS + 1);
     await expectFail(enter, "NotStalled"); // the period the pool was created with no longer counts
@@ -650,37 +879,70 @@ interface User {
     expect([big(b.indexQuote), big(b.indexBase)], "borrow stops at the exit").to.deep.equal([idx.quote, idx.base]);
     await expectFail(() => send(methods.setPerpPrice(BTC, bn(1), 0).accountsPartial({ priceAuthority: lp.publicKey, pool, perpBook: book }), lp), "ExitMode");
 
-    const exitPerp = async (u: User, slot: number, over: Partial<P.Position> = {}) => {
+    const paidFrom = { reserveBase, reserveQuote };
+    const exitPerp = async (u: User, slot: number, over: Partial<P.Position> = {}, before: TransactionInstruction[] = []) => {
       const { pos, salt } = await positionOpening(u, slot);
       const x = { ...pos, ...over };
       return send(
         methods.exitPerp({ market: x.market, isLong: x.isLong, size: bn(x.size), entryPrice: bn(x.entryPrice), collateral: bn(x.collateral), borrowIndex: bn(x.borrowIndexAtOpen) }, bn(salt))
-          .accountsPartial({ owner: u.kp.publicKey, pool, perpBook: book, perpLedger: perpAddr(u, slot), reserveBase, reserveQuote, ownerBase: u.base, ownerQuote: u.quote }),
+          .accountsPartial({ owner: u.kp.publicKey, pool, perpBook: book, perpLedger: perpAddr(u, slot), balanceQuote: u.acc.quote, balanceBase: u.acc.base, ...paidFrom, ownerBase: u.ata.base, ownerQuote: u.ata.quote })
+          .preInstructions(before),
         u.kp,
       );
     };
-    const paid = async (u: User, slot: number) => {
-      const before = [await amount(u.quote), await amount(u.base)];
-      await exitPerp(u, slot);
+    const wallet = async (u: User) => [await amount(u.ata.quote), await amount(u.ata.base)] as const;
+    const paid = async (u: User, slot: number, before: TransactionInstruction[] = []) => {
+      const had = await wallet(u);
+      await exitPerp(u, slot, {}, before);
       const want = P.exitPayout(u.pos[slot]!, mids, idx, params);
-      expect([(await amount(u.quote)) - before[0]!, (await amount(u.base)) - before[1]!], "exit payout").to.deep.equal([want.quote, want.base]);
+      const has = await wallet(u);
+      expect([has[0] - had[0], has[1] - had[1]], "exit payout").to.deep.equal([want.quote, want.base]);
       return want;
     };
+    const exitPayout = async (u: User, over: { quote?: bigint } = {}) => {
+      const { pos, salt } = await positionOpening(u);
+      return send(
+        methods.exitPayout(bn(over.quote ?? pos.collateral), bn(pos.entryPrice), bn(salt))
+          .accountsPartial({ owner: u.kp.publicKey, hub, pool, perpLedger: perpAddr(u), balanceQuote: u.acc.quote, balanceBase: u.acc.base, custodyBase: custody("base"), custodyQuote: custody("quote"), ...paidFrom, ownerBase: u.ata.base, ownerQuote: u.ata.quote }),
+        u.kp,
+      );
+    };
+    /** Takes a payout publicly, once. Resolves with what the hub and the reserve paid of it. */
+    const takePayout = async (u: User) => {
+      const [had, h, r] = [await wallet(u), await amount(custody("quote")), await amount(reserveQuote)];
+      await exitPayout(u);
+      expect((await wallet(u))[0] - had[0], "payout").to.equal(u.pos[0]!.collateral);
+      await expectFail(() => exitPayout(u), "NoPayout");
+      return { hub: h - (await amount(custody("quote"))), reserve: r - (await amount(reserveQuote)) };
+    };
+    const exitArgs = (o: any) => ({ amount: bn(o.amount), owedIn: bn(o.owed_in), owedOut: bn(o.owed_out), salt: bn(o.salt) });
+    const settleBalance = async (u: User, x: Side) =>
+      methods.exitSettleBalance(exitArgs(await openBal(u, x))).accountsPartial({ owner: u.kp.publicKey, hub, pool, balance: u.acc[x], custody: custody(x), reserve: x === "base" ? reserveBase : reserveQuote }).instruction() as Promise<TransactionInstruction>;
+    const settleBalances = async (u: User) => [await settleBalance(u, "quote"), await settleBalance(u, "base")];
+
+    // From an epoch that never settled, the collateral is still in the hub: it comes over first, in the same
+    // transaction, or the LPs would be paying.
+    await expectFail(() => exitPerp(A, 0), "Unsettled");
+    await sendAndConfirmTransaction(conn, new Transaction().add(...(await settleBalances(A))), [A.kp], { commitment: "confirmed" });
     await expectFail(() => exitPerp(A, 0, { collateral: 1_000_000n * U }), "BadOpening");
     expect((await paid(A, 0)).base > 0n, "a SOL long's gain is paid in SOL").to.equal(true);
     await expectFail(() => exitPerp(A, 0), "AlreadyExited");
-    await paid(D, 1);
+    await expectFail(() => exitPerp(D, 1), "Unsettled");
+    await paid(D, 1, await settleBalances(D));
+    await expectFail(() => exitPayout(D), "NoPayout");
 
-    const exitAccounts = (u: User) => ({ owner: u.kp.publicKey, pool, ledger: u.ledger, custodyBase, custodyQuote, reserveBase, reserveQuote, ownerBase: u.base, ownerQuote: u.quote });
-    for (const u of [A, B, C, D, E]) {
-      const o = await ledgerOpening(u);
-      await send(methods.exitWithdraw(bn(o.quote), bn(o.base), bn(o.shares), bn(o.salt)).accountsPartial(exitAccounts(u)), u.kp);
-    }
+    // Payouts: one settled, from the hub, while a collect for it is in flight; one that never settled, from the reserve.
+    const late = newOffset();
+    await send(await collectIx(B, next.kp)(late), next.kp);
+    await expectFail(() => exitPayout(B, { quote: B.pos[0]!.collateral + 1n }), "BadOpening");
+    expect(await takePayout(B)).to.deep.equal({ hub: B.pos[0]!.collateral, reserve: 0n });
+    expect(await takePayout(E)).to.deep.equal({ hub: 0n, reserve: E.pos[0]!.collateral });
 
     // D's settled BTC short is still unclaimed when shares are redeemed: its money must stay behind.
     await waitSlots(STALL_SLOTS + 1);
-    await send(methods.exitRedeem(false).accountsPartial(exitAccounts(E)), E.kp);
-    // A's is too, though it was paid: its refused order hid from the program that the settle had shown it.
+    const sh = await openShares(E);
+    await send(methods.exitRedeemPosition(bn(sh.shares), bn(sh.salt), false).accountsPartial({ owner: E.kp.publicKey, pool, lpPosition: lpAddr(E), balanceQuote: E.acc.quote, balanceBase: E.acc.base, reserveBase, reserveQuote, ownerBase: E.ata.base, ownerQuote: E.ata.quote, perpBook: book }), E.kp);
+    // So are A's and E's, though both were paid: each changed after the last settle, which had shown them open.
     const rest = revealed;
     const owed = P.exitOwed(rest, mids, params);
     const p = await fetchPool();
@@ -691,7 +953,7 @@ interface User {
     if (rq > owed.quote) await send(liquidityIx(false, false, rq - owed.quote), lp);
     await paid(D, 0);
     const left = (await fetchBook()).revealed.map((m: any) => [m.longSize, m.shortSize].map(big));
-    expect(left, "only A's is still listed").to.deep.equal([[A.pos[0]!.size, 0n], [0n, 0n], [0n, 0n]]);
+    expect(left, "only A's and E's are still listed").to.deep.equal([[A.pos[0]!.size, 0n], [0n, E9 / 100n], [0n, 0n]]);
 
     // After a second window what was kept for it goes back to the shares: nothing is stranded.
     const heldBase = await amount(reserveBase);
@@ -702,6 +964,35 @@ interface User {
     if (last > 0n) await send(liquidityIx(false, false, last), lp);
     await send(liquidityIx(false, true, heldBase - 1_000n), lp);
     expect([await amount(reserveQuote), await amount(reserveBase)]).to.deep.equal([0n, 1_000n]);
+
+    // The cluster is back and answers the late collect, by success or failure: B is not paid again.
+    execSync(`docker start ${NODES.join(" ")}`, { stdio: "ignore" });
+    await awaitComputationFinalization(provider, late, pid, "confirmed", 180_000);
+    expect(big((await fetchHolder(B)).pendingSince), "released").to.equal(0n);
+    expect((await openBal(B, "quote"))!.amount, "not credited too").to.equal(B.bal.quote);
+
+    // Then it goes for good, and the whole hub exits. C's payout was never collected, and B still holds a
+    // position from the epoch that never settled.
+    execSync(`docker stop ${NODES.join(" ")}`, { stdio: "ignore" });
+    await send(await depositIx(D, 7n * U)(newOffset()), D.kp);
+    const exitHub = () => methods.exitHub().accountsPartial({ caller: stranger.publicKey, hub, holder: D.holder }).signers([stranger]).rpc({ commitment: "confirmed" });
+    await expectFail(exitHub, "NotStalled");
+    await waitSlots(HUB_STALL_SLOTS + 2);
+    await exitHub();
+    await expectFail(async () => send(await collectIx(C, C.kp)(newOffset()), C.kp), "ExitMode");
+    expect(await takePayout(C)).to.deep.equal({ hub: C.pos[0]!.collateral, reserve: 0n });
+    for (const u of all)
+      for (const x of SIDES) {
+        const o = await openBal(u, x);
+        if (!o) continue;
+        const [had, from] = [await amount(u.ata[x]), await unsettled(u, x)];
+        const reserve = from && (from.equals(pool) ? { base: reserveBase, quote: reserveQuote } : { base: curve.reserveBase, quote: curve.reserveQuote })[x];
+        await send(methods.exitWithdrawBalance(exitArgs(o), false).accountsPartial({ owner: u.kp.publicKey, hub, balance: u.acc[x], custody: custody(x), destination: u.ata[x], unsettled: from, reserve }), u.kp);
+        expect((await amount(u.ata[x])) - had, "a balance, paid once and in full").to.equal(u.bal[x] + (u === D && x === "quote" ? 7n * U : 0n));
+      }
+    expect([await amount(custody("quote")), await amount(custody("base"))], "the hub is empty").to.deep.equal([0n, 0n]);
+    // Withdrawing moved B's collateral to the reserve, which pays the position.
+    await paid(B, 1);
   });
 
   async function waitSlots(n: number) {

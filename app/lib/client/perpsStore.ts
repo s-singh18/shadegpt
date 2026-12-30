@@ -55,10 +55,11 @@ async function act(fn: (s: SampleState, mids: bigint[], now: number) => { state:
   set(r.state);
   return r.refusal ? REFUSAL_TEXT[r.refusal] : null;
 }
-const actions: Pick<PerpsView, "open" | "close" | "add"> = {
+const actions: Pick<PerpsView, "open" | "close" | "add" | "collect"> = {
   open: (o) => act((s, m, now) => openSample(s, o, m, now)),
   close: (id) => act((s, m, now) => closeSample(s, id, m, now)),
   add: (id, amount) => act((s, _m, now) => addSample(s, id, amount, now)),
+  collect: async () => null, // sample closes pay straight into the balance
 };
 
 /** The sample account, or null until the first prices arrive. */
@@ -67,6 +68,6 @@ export function useSampleView(): PerpsView | null {
   if (!s || !mids) return null;
   return {
     live: false, params: PERP_PARAMS, mids, quotes: quotesOf(mids), idx: s.idx, side: poolSide(s), usdc: s.usdc,
-    positions: s.positions, history: s.history, full: s.positions.length >= MAX_POSITIONS, blocked: null, busy: null, paused: false, indicative: false, ...actions,
+    positions: s.positions, payouts: [], elsewhere: false, history: s.history, full: s.positions.length >= MAX_POSITIONS, blocked: null, busy: null, paused: false, indicative: false, ...actions,
   };
 }

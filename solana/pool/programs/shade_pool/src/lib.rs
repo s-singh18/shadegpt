@@ -46,9 +46,10 @@ const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("withdraw_v2");
 // v4: constant-product curve pools (v3 is perps). Spec: packages/shared/src/amm.ts.
 const COMP_DEF_OFFSET_SWAP_AMM: u32 = comp_def_offset("swap_amm_v4");
 const COMP_DEF_OFFSET_PROVIDE_AMM: u32 = comp_def_offset("provide_amm_v4");
-// v3: perps (perps.rs). Spec: packages/shared/src/perps.ts.
-const COMP_DEF_OFFSET_PERP: u32 = comp_def_offset("perp_v3");
-const COMP_DEF_OFFSET_LIQUIDATE: u32 = comp_def_offset("liquidate_v3");
+// Perps (perps.rs): v5 since margin comes from the hub; the settle is still v3. Spec: packages/shared/src/perps.ts.
+const COMP_DEF_OFFSET_PERP: u32 = comp_def_offset("perp_v5");
+const COMP_DEF_OFFSET_LIQUIDATE: u32 = comp_def_offset("liquidate_v5");
+const COMP_DEF_OFFSET_COLLECT: u32 = comp_def_offset("collect_v5");
 const COMP_DEF_OFFSET_SETTLE_PERP_EPOCH: u32 = comp_def_offset("settle_epoch_v3");
 
 // v5: the hub (hub.rs).
@@ -173,10 +174,13 @@ pub mod shade_pool {
         init_computation_def(ctx.accounts, circuit!("provide_amm_v4"))
     }
     pub fn init_perp_comp_def(ctx: Context<InitPerpCompDef>) -> Result<()> {
-        init_computation_def(ctx.accounts, circuit!("perp_v3"))
+        init_computation_def(ctx.accounts, circuit!("perp_v5"))
     }
     pub fn init_liquidate_comp_def(ctx: Context<InitLiquidateCompDef>) -> Result<()> {
-        init_computation_def(ctx.accounts, circuit!("liquidate_v3"))
+        init_computation_def(ctx.accounts, circuit!("liquidate_v5"))
+    }
+    pub fn init_collect_comp_def(ctx: Context<InitCollectCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("collect_v5"))
     }
     pub fn init_settle_perp_epoch_comp_def(ctx: Context<InitSettlePerpEpochCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, circuit!("settle_epoch_v3"))
@@ -1056,7 +1060,7 @@ pub mod shade_pool {
         finish_settle(&mut a.pool, &net, (o.field_0.nonce, o.field_0.ciphertexts), rb, rq, 0)
     }
 
-    // ---- perps (v3, perps.rs) ------------------------------------------------------------------
+    // ---- perps (perps.rs) --- ------------------------------------------------------------------
 
     /// `lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,
     /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight. Raises the
@@ -1065,7 +1069,7 @@ pub mod shade_pool {
         params.check()?;
         let pool = &ctx.accounts.pool;
         pool.require_oracle_pool()?;
-        pool.require_legacy()?; // Positions still margin from a legacy ledger.
+        require!(pool.on_hub(), PoolError::NotOnHub); // Margin comes from hub balances.
         require!(!pool.exit_mode, PoolError::ExitMode);
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.between_epochs() && !pool.closing, PoolError::EpochOpen);
@@ -1184,47 +1188,77 @@ pub mod shade_pool {
         let pl = &mut ctx.accounts.perp_ledger;
         pl.pool = ctx.accounts.pool.key();
         pl.owner = ctx.accounts.owner.key();
-        pl.ledger = ctx.accounts.ledger.key();
+        pl.holder = ctx.accounts.holder.key();
         pl.slot = slot;
         pl.bump = ctx.bumps.perp_ledger;
         Ok(())
     }
 
     /// Queue an encrypted perps order (kind, market, is_long, size, collateral): open, close, or add
-    /// collateral. The owner only. What it does, and in which market, stays hidden; a refusal changes
-    /// nothing and shows only in the owner's openings. Needs a fresh price in every market.
-    pub fn perp(ctx: Context<Perp>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 5]) -> Result<()> {
-        let args = perps::start_perp(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+    /// collateral, sealed to the owner's own key. The owner only. What it does, and in which market, stays
+    /// hidden; a refusal changes nothing and shows only in the owner's openings. Needs a fresh price in
+    /// every market.
+    ///
+    /// While a balance is settling in another pool, only a close can go through. It is then recognisable as
+    /// one, and pays into the position's account, for `collect`.
+    pub fn perp(ctx: Context<Perp>, computation_offset: u64, order_nonce: u128, order_cts: [[u8; 32]; 5]) -> Result<()> {
+        let args = perps::start_perp(ctx.accounts, order_nonce, &order_cts)?;
         let a = ctx.accounts;
         a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
-        let written = [writable(a.ledger.key()), writable(a.perp_ledger.key()), writable(a.pool.key()), writable(a.perp_book.key())];
-        let callback = PerpV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        let written = [
+            writable(a.hub.key()),
+            writable(a.holder.key()),
+            writable(a.balance_quote.key()),
+            writable(a.balance_base.key()),
+            writable(a.pool.key()),
+            writable(a.perp_ledger.key()),
+            writable(a.perp_book.key()),
+        ];
+        let callback = PerpV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
         queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
     }
 
-    #[arcium_callback(encrypted_ix = "perp_v3")]
-    pub fn perp_v3_callback(ctx: Context<PerpV3Callback>, output: SignedComputationOutputs<PerpV3Output>) -> Result<()> {
-        let raw = output.verify_output_raw(&ctx.accounts.cluster_account, &ctx.accounts.computation_account).map_err(|_| PoolError::AbortedComputation)?;
-        perps::finish_perp(ctx.accounts, &raw)
+    #[arcium_callback(encrypted_ix = "perp_v5")]
+    pub fn perp_v5_callback(ctx: Context<PerpV5Callback>, output: SignedComputationOutputs<PerpV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        perps::finish_perp(ctx.accounts, raw.as_deref())
     }
 
     /// Check a position at the oracle mid and close it if it is underwater. The keeper calls it when its
     /// own copy says so; anyone may, as a backstop, once per `liq_cooldown_slots`. A healthy position is
-    /// left as it was. Queued ahead of everything else on the pool: every other computation here has
-    /// priority 0, fixed, so no trader can outbid a liquidation.
+    /// left as it was. What is left for the owner waits in the position's account, for `collect`. Queued
+    /// ahead of everything else on the pool: every other computation here has priority 0, fixed, so no
+    /// trader can outbid a liquidation.
     pub fn liquidate(ctx: Context<Liquidate>, computation_offset: u64) -> Result<()> {
         let args = perps::start_liquidation(ctx.accounts)?;
         let a = ctx.accounts;
         a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
-        let written = [writable(a.ledger.key()), writable(a.perp_ledger.key()), writable(a.pool.key()), writable(a.perp_book.key())];
-        let callback = LiquidateV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        let written = [writable(a.hub.key()), writable(a.pool.key()), writable(a.perp_ledger.key()), writable(a.perp_book.key())];
+        let callback = LiquidateV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
         queue_computation(a, computation_offset, args, vec![callback], 1, 1, 0)
     }
 
-    #[arcium_callback(encrypted_ix = "liquidate_v3")]
-    pub fn liquidate_v3_callback(ctx: Context<LiquidateV3Callback>, output: SignedComputationOutputs<LiquidateV3Output>) -> Result<()> {
-        let raw = output.verify_output_raw(&ctx.accounts.cluster_account, &ctx.accounts.computation_account).map_err(|_| PoolError::AbortedComputation)?;
-        perps::finish_liquidation(ctx.accounts, &raw)
+    #[arcium_callback(encrypted_ix = "liquidate_v5")]
+    pub fn liquidate_v5_callback(ctx: Context<LiquidateV5Callback>, output: SignedComputationOutputs<LiquidateV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        perps::finish_liquidation(ctx.accounts, raw.as_deref())
+    }
+
+    /// Move a payout, left in a position's account by a liquidation or a close, to its owner's balances. By
+    /// the owner or the keeper, once the payout's epoch has settled. The amount stays hidden.
+    pub fn collect(ctx: Context<Collect>, computation_offset: u64) -> Result<()> {
+        let args = perps::start_collect(ctx.accounts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance_quote.key()), writable(a.balance_base.key()), writable(a.perp_ledger.key())];
+        let callback = CollectV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "collect_v5")]
+    pub fn collect_v5_callback(ctx: Context<CollectV5Callback>, output: SignedComputationOutputs<CollectV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        perps::finish_collect(ctx.accounts, raw.as_deref())
     }
 
     /// `settle_epoch` for a pool with perps: the same net, plus every market's total open interest, which
@@ -1279,6 +1313,12 @@ pub mod shade_pool {
     /// frozen prices, from the reserve. LP redemptions keep back what the revealed positions are owed.
     pub fn exit_perp(ctx: Context<ExitPerp>, position: Position, salt: u128) -> Result<()> {
         ctx.accounts.close(&position, salt)
+    }
+
+    /// Pool or hub exit mode: the owner opens a payout nobody collected, and is paid it from where its
+    /// tokens are: the hub once its epoch settled, else the reserve.
+    pub fn exit_payout(ctx: Context<ExitPayout>, quote: u64, base: u64, salt: u128) -> Result<()> {
+        ctx.accounts.pay(quote, base, salt)
     }
 
     // ---- withdraw ------------------------------------------------------------------------------
@@ -1347,14 +1387,6 @@ pub mod shade_pool {
             require_keys_eq!(ctx.accounts.destination.key(), l.pending_withdraw_to, PoolError::WrongAccount);
             (l.pending_withdraw_base, l.pending_withdraw)
         };
-        if amount == 0 {
-            // Cancelled by a liquidation queued after it, which reads the balance as if this never ran.
-            ctx.accounts.pool.last_callback_slot = Clock::get()?.slot;
-            let l = &mut ctx.accounts.ledger;
-            l.clear_pending();
-            emit!(Withdrawn { ledger: l.key(), ok: false, is_base, amount });
-            return Ok(());
-        }
         let ok = o.field_4;
         if ok {
             let signer = ctx.accounts.pool.signer();
@@ -1389,16 +1421,12 @@ pub mod shade_pool {
         let pool = &mut ctx.accounts.pool;
         pool.require_legacy()?; // `exit_pool` is a hub pool's.
         require!(!pool.exit_mode, PoolError::ExitMode);
-        let since = match (&ctx.accounts.ledger, &ctx.accounts.perp_ledger) {
-            (Some(l), _) => {
+        let since = match &ctx.accounts.ledger {
+            Some(l) => {
                 require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
                 l.pending_since
             }
-            (None, Some(pl)) => {
-                require_keys_eq!(pl.pool, pool.key(), PoolError::WrongAccount);
-                pl.liquidating_since
-            }
-            (None, None) => pool.settle_stalled(now)?,
+            None => pool.settle_stalled(now)?,
         };
         hub::stalled(since, now, pool.stall_slots, pool.last_callback_slot)?;
         pool.exit_mode = true;
@@ -3004,8 +3032,6 @@ pub struct EnterExitMode<'info> {
     /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
     #[account(mut, seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
     pub perp_book: UncheckedAccount<'info>,
-    /// Instead of `ledger`: a position whose liquidation never landed.
-    pub perp_ledger: Option<Box<Account<'info, PerpLedger>>>,
 }
 
 #[derive(Accounts)]
@@ -3542,6 +3568,10 @@ pub enum PoolError {
     UsersHoldShares,
     #[msg("That balance has nothing left unsettled in this pool")]
     NothingToSettle,
+    #[msg("This position account holds a payout that must be collected first")]
+    PayoutPending,
+    #[msg("This position account holds no payout")]
+    NoPayout,
 }
 
 // ---- tests ---------------------------------------------------------------------------------------

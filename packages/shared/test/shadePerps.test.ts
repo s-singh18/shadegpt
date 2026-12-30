@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import { getAddressEncoder, address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
 import { serializeLE } from "../src/arcium/cryptography";
 import { DEVNET_PERP_PARAMS, type Position, positionCommitment } from "../src/perps";
-import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, PERP_FEED_IDS, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, pythPushAccount, quoteSwap, refreshPriceIx, x25519PublicKey } from "../src/shadePool";
+import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, PERP_FEED_IDS, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, pythPushAccount, quoteSwap, x25519PublicKey } from "../src/shadePool";
 import {
   PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, initPerpsIx, liquidateIx, liquidationMids, perpHolds, perpComputeLimitIx, perpIx, readPositionOpening,
-  applyPerpParamsIx, refreshPerpPriceIx, setPerpParamsIx, setPerpsPausedIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
+  applyPerpParamsIx, collectIx, exitPayoutIx, payoutOf, payoutSettled, refreshPerpPriceIx, setPerpParamsIx, setPerpsPausedIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
 } from "../src/shadePerps";
+import { exitPoolIx, initBalanceIx } from "../src/shadeHub";
 import idl from "./fixtures/shade_pool.idl.json";
 
 /**
@@ -74,9 +75,18 @@ describe("shade_pool perps accounts", () => {
     const l = decodePerpLedger(data);
     expect([l.keeperCopy.nonce, le(l.keeperCopy.ciphertexts[0]!), le(l.keeperCopy.ciphertexts[1]!), le(l.keeperKey)]).toEqual(["keeper_nonce", "keeper_copy[0]", "keeper_copy[1]", "keeper_key"].map(at));
     expect([l.opening.nonce, ...l.opening.ciphertexts.map(le), le(l.commitment)]).toEqual(["opening_nonce", ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `opening[${i}]`), "commitment"].map(at));
-    expect([BigInt(l.slot), l.epoch, l.liquidatingSince, l.lastCheckSlot]).toEqual(["slot", "epoch", "liquidating_since", "last_check_slot"].map(at));
-    expect([l.used, l.exited]).toEqual([true, true]);
+    expect([BigInt(l.slot), l.epoch, l.liquidatingSince, l.lastCheckSlot, l.payoutEpoch]).toEqual(["slot", "epoch", "liquidating_since", "last_check_slot", "payout_epoch"].map(at));
+    expect([l.used, l.payoutPending, l.exited]).toEqual([true, true, true]);
     expect(le(data.slice(PERP_LEDGER_POOL_OFFSET, PERP_LEDGER_POOL_OFFSET + 32))).toBe(at("pool"));
+  });
+
+  it("tells a payout from an empty slot, even when nothing was left to pay", () => {
+    const empty = { market: 0, isLong: false, size: 0n, entryPrice: 0n, collateral: 0n, borrowIndexAtOpen: 0n };
+    expect(payoutOf(empty)).toBeNull();
+    expect(payoutOf({ ...empty, isLong: true })).toEqual({ quote: 0n, base: 0n });
+    expect(payoutOf({ ...empty, isLong: true, collateral: 5n, entryPrice: 6n })).toEqual({ quote: 5n, base: 6n });
+    expect(payoutOf({ ...empty, isLong: true, size: 1n, collateral: 5n })).toBeNull();
+    expect([payoutSettled({ payoutPending: true, payoutEpoch: 3n }, 2n), payoutSettled({ payoutPending: true, payoutEpoch: 3n }, 3n), payoutSettled({ payoutPending: false, payoutEpoch: 0n }, 3n)]).toEqual([false, true, false]);
   });
 
   it("unpacks a position as @arcium-hq/client's packer packs it", () => {
@@ -116,12 +126,18 @@ describe("shade_pool perps instructions", () => {
   const cfg = { programId: DEVNET_SHADE_POOL_PROGRAM_ID, clusterOffset: 456, baseMint: key(0), quoteMint: key(1) };
   it("match the IDL's accounts, roles and discriminators", async () => {
     const base = { cfg, payer: key(0), pool: key(1), offset: 258n };
+    const poolState = { baseMint: key(0), quoteMint: key(1), reserveBase: key(4), reserveQuote: key(5), priceSource: 0 };
+    const balances = { quote: { unsettledPool: key(3) }, base: { unsettledPool: key(1) } };
+    const exit = { programId: cfg.programId, owner: key(0), pool: key(1), poolState, perpLedger: key(3), ownerBase: key(4), ownerQuote: key(5) };
     const ixs = {
-      liquidate: await liquidateIx({ ...base, ledger: key(2), perpLedger: key(3), reserveBase: key(4), reserveQuote: key(5) }),
+      liquidate: await liquidateIx({ ...base, owner: key(2), perpLedger: key(3), reserveBase: key(4), reserveQuote: key(5) }),
       settle_perp_epoch: await settlePerpEpochIx(base),
-      init_perp_ledger: await initPerpLedgerIx({ programId: cfg.programId, owner: key(0), pool: key(1), ledger: key(2), slot: 2 }),
-      perp: await perpIx({ cfg, owner: key(0), pool: key(1), offset: 258n, ledger: key(2), slot: 2, reserveBase: key(4), reserveQuote: key(5), order: { pubkey: new Uint8Array(32).fill(7), nonce: 9n, ciphertexts: [1, 2, 3, 4, 5].map((n) => new Uint8Array(32).fill(n)) } }),
-      exit_perp: await exitPerpIx({ programId: cfg.programId, owner: key(0), pool: key(1), perpLedger: key(3), reserveBase: key(4), reserveQuote: key(5), ownerBase: key(4), ownerQuote: key(5), opening: { position: { market: 2, isLong: true, size: 3n, entryPrice: 4n, collateral: 5n, borrowIndexAtOpen: 6n }, salt: 7n } }),
+      init_perp_ledger: await initPerpLedgerIx({ programId: cfg.programId, owner: key(0), pool: key(1), slot: 2 }),
+      perp: await perpIx({ cfg, owner: key(0), pool: key(1), offset: 258n, poolState, balances, slot: 2, order: { pubkey: new Uint8Array(32).fill(7), nonce: 9n, ciphertexts: [1, 2, 3, 4, 5].map((n) => new Uint8Array(32).fill(n)) } }),
+      exit_perp: await exitPerpIx({ ...exit, opening: { position: { market: 2, isLong: true, size: 3n, entryPrice: 4n, collateral: 5n, borrowIndexAtOpen: 6n }, salt: 7n } }),
+      collect: await collectIx({ ...base, owner: key(2), poolState, balances, perpLedger: key(3) }),
+      exit_payout: await exitPayoutIx({ ...exit, payout: { quote: 3n, base: 4n }, salt: 7n }),
+      exit_pool: await exitPoolIx({ programId: cfg.programId, caller: key(0), pool: key(1), perpLedger: key(3) }),
       refresh_perp_price: await refreshPerpPriceIx({ programId: cfg.programId, pool: key(1), priceUpdate: key(2), market: 2 }),
     };
     for (const [name, ix] of Object.entries(ixs)) {
@@ -134,8 +150,12 @@ describe("shade_pool perps instructions", () => {
     expect(Array.from(ixs.refresh_perp_price.data!.slice(8))).toEqual([2]);
     expect(Array.from(ixs.init_perp_ledger.data!.slice(8))).toEqual([2]);
     const n = (v: number, size: number) => Array.from(serializeLE(BigInt(v), size));
-    expect(Array.from(ixs.perp.data!.slice(8))).toEqual([...n(258, 8), ...Array(32).fill(7), ...n(9, 16), ...[1, 2, 3, 4, 5].flatMap((x) => Array(32).fill(x))]);
+    expect(Array.from(ixs.perp.data!.slice(8))).toEqual([...n(258, 8), ...n(9, 16), ...[1, 2, 3, 4, 5].flatMap((x) => Array(32).fill(x))]);
     expect(Array.from(ixs.exit_perp.data!.slice(8))).toEqual([2, 1, ...n(3, 8), ...n(4, 8), ...n(5, 8), ...n(6, 8), ...n(7, 16)]);
+    expect(Array.from(ixs.exit_payout.data!.slice(8))).toEqual([...n(3, 8), ...n(4, 8), ...n(7, 16)]);
+    // The other pool a balance is unsettled in goes along; this one, or none, is the program id.
+    const at = (name: "perp" | "collect", account: string) => ixs[name].accounts![(idl.instructions as { name: string; accounts: { name: string }[] }[]).find((i) => i.name === name)!.accounts.findIndex((a) => a.name === account)]!.address;
+    for (const name of ["perp", "collect"] as const) expect([at(name, "unsettled_quote"), at(name, "unsettled_base")]).toEqual([key(3), cfg.programId]);
   });
 
   it("manage a pool: pause, announce settings, apply them", async () => {
@@ -168,20 +188,17 @@ describe("shade_pool perps instructions", () => {
   });
 
   /** A legacy or v0 transaction may be 1,232 bytes. */
-  it("fits a new slot's account, its order and three rent claims in one transaction, or one claim with the price refreshes", async () => {
+  it("fits an order beside a new slot's account or a rent claim, with both balances unsettled in other pools", async () => {
     const a = (n: number) => String(address(["SysvarC1ock11111111111111111111111111111111", "SysvarRent111111111111111111111111111111111", "Vote111111111111111111111111111111111111111", "Stake11111111111111111111111111111111111111", "Config1111111111111111111111111111111111111"][n]!));
-    const size = async (claims: number, refresh: boolean) => {
+    const MINT = "So11111111111111111111111111111111111111112";
+    const size = async (claims: number, newSlot: boolean, others: string[], newBalance = false) => {
+      const poolState = { baseMint: MINT, quoteMint: a(1), reserveBase: a(3), reserveQuote: a(4), priceSource: 0 };
       const ixs = [
         perpComputeLimitIx(),
-        ...(refresh
-          ? [
-              refreshPriceIx({ programId: cfg.programId, pool: a(1), priceUpdate: await pythPushAccount(PERP_FEED_IDS[0]!), reserveBase: a(3), reserveQuote: a(4) }),
-              ...(await Promise.all([1, 2].map(async (market) => refreshPerpPriceIx({ programId: cfg.programId, pool: a(1), market, priceUpdate: await pythPushAccount(PERP_FEED_IDS[market]!) })))),
-            ]
-          : []),
         ...(await Promise.all(Array.from({ length: claims }, (_, i) => claimComputationRentIx({ payer: a(0), clusterOffset: 456, offset: BigInt(i + 1) })))),
-        await initPerpLedgerIx({ programId: cfg.programId, owner: a(0), pool: a(1), ledger: a(2), slot: 0 }),
-        await perpIx({ cfg, owner: a(0), pool: a(1), ledger: a(2), slot: 0, reserveBase: a(3), reserveQuote: a(4), offset: 99n, order: encryptPerpOrder(new Uint8Array(32).fill(1), x25519PublicKey(new Uint8Array(32).fill(2)), { kind: "close" }) }),
+        ...(newBalance ? [await initBalanceIx({ programId: cfg.programId, owner: a(0), mint: MINT })] : []),
+        ...(newSlot ? [await initPerpLedgerIx({ programId: cfg.programId, owner: a(0), pool: a(1), slot: 0 })] : []),
+        await perpIx({ cfg, owner: a(0), pool: a(1), poolState, balances: { quote: { unsettledPool: others[0]! }, base: { unsettledPool: others[1]! } }, slot: 0, offset: 99n, order: encryptPerpOrder(new Uint8Array(32).fill(1), x25519PublicKey(new Uint8Array(32).fill(2)), { kind: "close" }) }),
       ];
       const tx = pipe(
         createTransactionMessage({ version: 0 }),
@@ -191,8 +208,11 @@ describe("shade_pool perps instructions", () => {
       );
       return getTransactionEncoder().encode(compileTransaction(tx)).length;
     };
-    expect(await size(3, false)).toBeLessThanOrEqual(1_232);
-    expect(await size(1, true)).toBeLessThanOrEqual(1_232);
+    const two = [String(await pythPushAccount(PERP_FEED_IDS[1]!)), String(await pythPushAccount(PERP_FEED_IDS[2]!))];
+// The browser sends one claim with an order, and none when it also opens the SOL balance.
+    expect(await size(1, true, two)).toBeLessThanOrEqual(1_232);
+    expect(await size(0, true, two, true)).toBeLessThanOrEqual(1_232);
+    expect(await size(2, true, two), "if this ever fits, the browser could send more claims").toBeGreaterThan(1_232);
   });
 });
 

@@ -33,7 +33,7 @@ const pass = (secs: number, sol?: bigint) => {
   venue.time += BigInt(secs);
   if (sol !== undefined) feed[0] = venue.oracle[0] = sol * U;
 };
-const report = (r: Partial<PerpKeeperReport>): PerpKeeperReport => ({ status: "ok", sent: 0, waiting: 0, resealed: 0, failed: 0, ...r });
+const report = (r: Partial<PerpKeeperReport>): PerpKeeperReport => ({ status: "ok", sent: 0, waiting: 0, resealed: 0, collected: 0, failed: 0, ...r });
 /** A 3x SOL long of `sol` coins opened at $100: under water below about $74.1. */
 const long3x = (sol: bigint) => ({ size: sol * E9, collateral: (sol * 100n * U * 10n) / 30n + 1n });
 
@@ -82,19 +82,47 @@ describe("LiquidationKeeper", () => {
     expect(venue.queued.length).toBe(10);
   });
 
-  it("checks one position per owner at a time, as the program demands", async () => {
-    venue.open("a0", long3x(10n), { ledger: "L" });
-    venue.open("a1", long3x(20n), { ledger: "L" });
+  it("closes one owner's positions together, since a liquidation doesn't touch their balances", async () => {
+    venue.open("a0", long3x(10n), { owner: "O" });
+    venue.open("a1", long3x(20n), { owner: "O" });
     venue.open("b", long3x(5n));
     const k = keeper();
     await k.tick();
     pass(12, 69n);
     await k.tick();
-    expect(venue.queued).toEqual(["a1", "b"]);
-    venue.land();
-    pass(2);
+    expect(venue.queued).toEqual(["a1", "a0", "b"]);
+  });
+
+  it("moves payouts to the balances once the epoch settles, one per owner at a time", async () => {
+    venue.open("a0", long3x(10n), { owner: "O" });
+    venue.open("a1", long3x(20n), { owner: "O" });
+    venue.open("b", long3x(5n), { owner: "P" });
+    const k = keeper();
     await k.tick();
-    expect(venue.queued).toEqual(["a1", "b", "a0"]);
+    pass(12, 69n);
+    await k.tick();
+    for (let i = 0; i < 3; i++) venue.land();
+    pass(12);
+    expect(await k.tick()).toEqual(report({}));
+    expect(venue.collected, "not before the settle").toEqual([]);
+    venue.settle();
+    venue.busyOwners.add("P");
+    pass(12);
+    expect(await k.tick()).toEqual(report({ collected: 1 }));
+    venue.busyOwners.clear();
+    // The pool stopping doesn't strand what settled before it.
+    venue.pool.state.exitMode = true;
+    pass(12);
+    expect(await k.tick()).toEqual(report({ status: "exit-mode", collected: 2 }));
+    expect([...venue.collected].sort()).toEqual(["a0", "a1", "b"]);
+    expect(k.busy()).toBe(false);
+  });
+
+  it("collects nothing with execution off, and doesn't recheck an account holding a payout", async () => {
+    venue.open("a", long3x(10n), { sealTo: x25519.getPublicKey(x25519.utils.randomSecretKey()) });
+    Object.assign(venue.accounts.get("a")!.state, { payoutPending: true, payoutEpoch: 1n });
+    expect(await keeper({ executionEnabled: false }).tick()).toEqual(report({ collected: 1 }));
+    expect([venue.collected, venue.queued]).toEqual([[], []]);
   });
 
   it("asks for copies sealed to an old keeper, and then acts on them", async () => {
@@ -239,6 +267,6 @@ describe("LiquidationKeeper", () => {
     stop();
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.length).toBeLessThanOrEqual(3);
-    for (const l of lines) expect(l).toMatch(/^perp keeper: [a-z-]+, \d+ liquidations sent, \d+ waiting, \d+ resealed, \d+ failed$/);
+    for (const l of lines) expect(l).toMatch(/^perp keeper: [a-z-]+, \d+ liquidations sent, \d+ waiting, \d+ resealed, \d+ collected, \d+ failed$/);
   });
 });

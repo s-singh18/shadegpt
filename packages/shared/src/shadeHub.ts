@@ -232,9 +232,9 @@ export const sharesOpeningMatches = (o: SharesOpening, commitment: Uint8Array) =
 
 // ---- instructions -------------------------------------------------------------------------------
 
-type Unsettled = Pick<BalanceState, "unsettledPool"> | null;
+export type Unsettled = Pick<BalanceState, "unsettledPool"> | null;
 /** Anchor reads an absent optional account as the program id. */
-const optional = (programId: string, key: string | null | undefined, role = R) => (key ? meta(key, role) : meta(programId, R));
+export const optional = (programId: string, key: string | null | undefined, role = R) => (key ? meta(key, role) : meta(programId, R));
 
 export async function initHubIx(p: { programId: string; payer: string }): Promise<Instruction> {
   return { programAddress: address(p.programId), accounts: [meta(p.payer, WS), meta(await hubAddress(p.programId), W), meta(SYSTEM_PROGRAM, R)], data: ixDiscriminator("init_hub") };
@@ -401,12 +401,12 @@ export async function migratePoolToHubIx(p: { programId: string; lpAuthority: st
 
 // ---- exit mode ----------------------------------------------------------------------------------
 
-/** Anyone: a hub pool into exit mode, when `holder`'s order there (or, without one, its settle) stalled. */
-export async function exitPoolIx(p: { programId: string; caller: string; pool: string; holder?: string; ledger?: string }): Promise<Instruction> {
+/** Anyone: a hub pool into exit mode, when `holder`'s order there, a liquidation of `perpLedger`, or (with neither) its settle stalled. */
+export async function exitPoolIx(p: { programId: string; caller: string; pool: string; holder?: string; ledger?: string; perpLedger?: string }): Promise<Instruction> {
   const id = p.programId;
   return {
     programAddress: address(id),
-    accounts: [meta(p.caller, RS), meta(await hubAddress(id), R), meta(p.pool, W), optional(id, p.holder), optional(id, p.ledger), meta(await perpBookAddress(id, p.pool), W)],
+    accounts: [meta(p.caller, RS), meta(await hubAddress(id), R), meta(p.pool, W), optional(id, p.holder), optional(id, p.ledger), optional(id, p.perpLedger), meta(await perpBookAddress(id, p.pool), W)],
     data: ixDiscriminator("exit_pool"),
   };
 }

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { type PerpSymbol, fmtPrice } from "@/lib/perps/markets";
-import { type PerpsView, REFUSAL_TEXT, previewOn, refusalText, sliderMaxX100 } from "@/lib/perps/view";
+import { ELSEWHERE, type PerpsView, REFUSAL_TEXT, previewOn, refusalText, sliderMaxX100 } from "@/lib/perps/view";
 import { human, parseAmount } from "../swap/common";
 import { Button, ErrorNote, Pill, cx, fmtUnits } from "../ui";
 
@@ -38,7 +38,7 @@ export function OrderPanel({ market, symbol, view, gate, onOpened }: { market: n
   const p = collateral ? previewOn(view, order) : null;
   const { full } = view;
   const closed = params.markets[market]!.maxSideValueQuote === 0n;
-  const refusal = gate ? null : (view.blocked ?? (closed ? refusalText("market-cap", params, market, view.paused) : full ? REFUSAL_TEXT.slots : p?.refusal ? refusalText(p.refusal, params, market) : null));
+  const refusal = gate ? null : (view.blocked ?? (view.elsewhere ? ELSEWHERE : closed ? refusalText("market-cap", params, market, view.paused) : full ? REFUSAL_TEXT.slots : p?.refusal ? refusalText(p.refusal, params, market) : null));
   const opening = view.busy === "open";
 
   // The fee comes on top of the collateral, so Max leaves room for it, at a slightly worse price.
@@ -155,7 +155,7 @@ export function OrderPanel({ market, symbol, view, gate, onOpened }: { market: n
           {gate.hint && <p className="mt-2 text-xs text-dim">{gate.hint}</p>}
         </>
       ) : (
-        <Button className="mt-4 w-full py-3" variant={isLong ? "good" : "danger"} loading={opening} disabled={!p?.ok || full || closed || !!view.blocked || !!view.busy} onClick={() => void submit()}>
+        <Button className="mt-4 w-full py-3" variant={isLong ? "good" : "danger"} loading={opening} disabled={!p?.ok || full || closed || view.elsewhere || !!view.blocked || !!view.busy} onClick={() => void submit()}>
           {opening ? "Order landing…" : collateral ? `Open ${live ? "" : "sample "}${isLong ? "long" : "short"}` : "Enter an amount"}
         </Button>
       )}

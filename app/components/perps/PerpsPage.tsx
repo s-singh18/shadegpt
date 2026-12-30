@@ -58,11 +58,11 @@ function LivePerps() {
   else if (!key) gate = { label: "Unlock private balance", loading: unlocking, onClick: () => void unlock(), hint: "One signature opens your balance and positions in this tab. It costs nothing." };
   else if (unreadable || perps.unreadable) gate = { label: "Can't read this balance", hint: "It was opened with a different key." };
   else if (!ledgerLoaded) gate = { label: "Reading your balance…", loading: true };
-  else if (!ledger?.funded || (view.usdc === 0n && view.positions.length === 0))
+  else if (!ledger?.funded || (view.usdc === 0n && view.positions.length === 0 && view.payouts.length === 0))
     gate = { label: "Shield USDC to start", hint: "Collateral comes from your private USDC balance.", onClick: () => shield.current?.scrollIntoView({ block: "center" }) };
 
   const notes = [
-    perps.liquidated > 0 && `${perps.liquidated === 1 ? "A position of yours was" : `${perps.liquidated} positions of yours were`} liquidated. Anything left of the collateral is in your private balance.`,
+    perps.liquidated > 0 && `${perps.liquidated === 1 ? "A position of yours was" : `${perps.liquidated} positions of yours were`} liquidated. Anything left of the collateral ${view.payouts.length ? "is listed under your positions until it moves to" : "is in"} your private balance.`,
     perps.refused && "The pool refused a recent order of yours. It changed nothing.",
   ].filter((x) => x !== false);
 

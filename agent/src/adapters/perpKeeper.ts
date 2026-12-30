@@ -2,8 +2,8 @@
 //
 // Positions are encrypted on chain. Each one is also sealed to this enclave's keeper key, so the keeper
 // can tell which are under water and call `liquidate` for those only. It can't take anything: the circuit
-// rechecks each position at the prices stored on chain, leaves a healthy one as it was, and pays the
-// refund to the owner. So a wrong or hostile keeper can waste fees, or fail to act, and nothing else.
+// rechecks each position at the prices stored on chain, leaves a healthy one as it was, and what is left of
+// a closed one can only go to its owner. So a wrong or hostile keeper can waste fees, or fail to act, and nothing else.
 // Anyone may call `liquidate` too, without being able to see which positions need it.
 //
 // Every tick:
@@ -12,6 +12,10 @@
 //   3. price them at the freshest of Hermes and the chain
 //   4. if the chain's prices don't show the same positions under water, post fresh ones
 //   5. queue liquidations, the largest position first, a few at a time
+//
+// What a liquidation leaves waits in the position's own account, so that nothing the owner does with their
+// balances can block it. Once the pool's epoch settles, the keeper also moves it into those balances
+// (`collect`). The owner can do that too, and nobody can send it anywhere else.
 //
 // Largest first because the cluster runs one computation at a time on a pool, about 3 s each. What a
 // late liquidation can lose grows with the position's size, and a flood of tiny positions must not
@@ -29,8 +33,10 @@ import {
   liquidateIx,
   perpComputeLimitIx,
   applyPerpParamsIx,
+  collectIx,
   liquidationMids,
   openKeeperCopy,
+  payoutSettled,
   refreshPerpPriceIx,
 } from "@shade/shared/shadePerps";
 import { ledgerCipher, perpBookAddress, randomComputationOffset, x25519PublicKey } from "@shade/shared/shadePool";
@@ -60,6 +66,8 @@ export interface PerpKeeperVenue {
   applyParams(signerSecret: Uint8Array, pool: PoolView): Promise<void>;
   /** Queue one liquidation check. */
   liquidate(signerSecret: Uint8Array, pool: PoolView, target: PerpAccount): Promise<{ offset: bigint }>;
+  /** Queue moving a settled payout into its owner's balances. Null: the owner has a request in flight, so not now. */
+  collect(signerSecret: Uint8Array, pool: PoolView, target: PerpAccount): Promise<{ offset: bigint } | null>;
   claimRent(signerSecret: Uint8Array, offset: bigint): Promise<boolean>;
 }
 
@@ -105,7 +113,16 @@ export class RpcPerpKeeperVenue extends RpcShadePoolVenue implements PerpKeeperV
     const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
     const offset = randomComputationOffset();
     const { reserveBase, reserveQuote } = pool.state;
-    await this.send(signerSecret, [perpComputeLimitIx(), await liquidateIx({ cfg: this.cfg, payer: signer.address, pool: pool.address, ledger: target.state.ledger, perpLedger: target.address, reserveBase, reserveQuote, offset })]);
+    await this.send(signerSecret, [perpComputeLimitIx(), await liquidateIx({ cfg: this.cfg, payer: signer.address, pool: pool.address, owner: target.state.owner, perpLedger: target.address, reserveBase, reserveQuote, offset })]);
+    return { offset };
+  }
+
+  async collect(signerSecret: Uint8Array, pool: PoolView, target: PerpAccount) {
+    const account = await this.ledger(target.state.owner);
+    if (!account?.hub || account.pendingSince !== 0n) return null;
+    const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
+    const offset = randomComputationOffset();
+    await this.send(signerSecret, [perpComputeLimitIx(), await collectIx({ cfg: this.cfg, payer: signer.address, owner: target.state.owner, pool: pool.address, poolState: pool.state, balances: account.hub, perpLedger: target.address, offset })]);
     return { offset };
   }
 }
@@ -138,6 +155,8 @@ export interface PerpKeeperReport {
   waiting: number;
   /** Position accounts sealed to another key, asked to be sealed to this one. */
   resealed: number;
+  /** Payouts sent on to their owners' balances. */
+  collected: number;
   failed: number;
 }
 
@@ -146,6 +165,8 @@ const PRICE_MARGIN_SECS = 5n;
 const MAX_HOLD_MS = 10 * 60_000;
 /** Rent from this many computations is worth claiming even while liquidating: each one locks up SOL. */
 const CLAIM_WHILE_BUSY = 10;
+/** Payouts moved per tick, so that sending them never holds up the next look at the positions for long. */
+const COLLECT_PER_TICK = 4;
 
 interface Known extends PerpAccount {
   /** Null: this keeper can't read it. */
@@ -165,6 +186,8 @@ export class LiquidationKeeper {
   private appliedAt = -Infinity;
   /** When each position was last sent, by address. */
   private readonly sentAt = new Map<string, number>();
+  /** The same for payouts. */
+  private readonly collectedAt = new Map<string, number>();
   private readonly unclaimed: bigint[] = [];
   private busyNow = false;
   private busySince = 0;
@@ -187,7 +210,7 @@ export class LiquidationKeeper {
   }
 
   async tick(): Promise<PerpKeeperReport> {
-    const report: PerpKeeperReport = { status: "ok", sent: 0, waiting: 0, resealed: 0, failed: 0 };
+    const report: PerpKeeperReport = { status: "ok", sent: 0, waiting: 0, resealed: 0, collected: 0, failed: 0 };
     let held = false;
     try {
       held = await this.run(report);
@@ -210,8 +233,13 @@ export class LiquidationKeeper {
       return false;
     };
     if (!view) return stop("no-perps");
-    if (view.pool.state.exitMode) return stop("exit-mode");
     if (view.book.keeper !== this.signer || hex(view.book.keeperX25519) !== this.sealKey) return stop("not-keeper");
+    if (view.pool.state.exitMode) {
+      // Nothing else runs on the pool, but payouts settled before it stopped can still go to the balances.
+      if (view.book.seeded && clock - this.readAt >= this.readEveryMs()) await this.read(view.pool.address, clock);
+      await this.collect(view.pool, clock, report);
+      return stop("exit-mode");
+    }
     // Anyone may apply a change once its day is up; this makes sure someone does.
     if (view.book.next && this.venue.now() >= view.book.next.at && this.opts.executionEnabled && clock - this.appliedAt >= this.retryMs()) {
       this.appliedAt = clock;
@@ -224,11 +252,44 @@ export class LiquidationKeeper {
     }
     if (!view.book.seeded) return false;
 
-    if (this.busyNow || clock - this.readAt >= (this.opts.positionsEveryMs ?? 10_000)) await this.read(view.pool.address, clock);
+    if (this.busyNow || clock - this.readAt >= this.readEveryMs()) await this.read(view.pool.address, clock);
+    const [outstanding] = await Promise.all([this.liquidate(view, clock, report), this.collect(view.pool, clock, report)]);
+    return outstanding;
+  }
+
+  /** Move settled payouts into their owners' balances, one per owner at a time: it takes the owner's one request. */
+  private async collect(pool: PoolView, clock: number, report: PerpKeeperReport): Promise<void> {
+    const due = new Map<string, Known>();
+    for (const k of this.known) {
+      if (due.size >= COLLECT_PER_TICK) break;
+      if (!payoutSettled(k.state, pool.state.epoch) || due.has(k.state.owner) || clock - (this.collectedAt.get(k.address) ?? -Infinity) < this.readEveryMs()) continue;
+      due.set(k.state.owner, k);
+    }
+    await Promise.all(
+      [...due.values()].map(async (k) => {
+        if (this.opts.executionEnabled) {
+          this.collectedAt.set(k.address, clock);
+          try {
+            const sent = await this.venue.collect(this.keys.signer, pool, k);
+            if (!sent) return;
+            this.unclaimed.push(sent.offset);
+          } catch {
+            report.failed += 1;
+            return;
+          }
+        }
+        report.collected += 1;
+      }),
+    );
+  }
+
+  /** Returns whether liquidations are outstanding. */
+  private async liquidate(view: { pool: PoolView; book: PerpBookState }, clock: number, report: PerpKeeperReport): Promise<boolean> {
 
     const feed = this.opts.feed ? await this.opts.feed(view.book.feedIds).catch(() => null) : null;
     const wanted = this.underWater(view, this.freshest(view, feed));
-    const unreadable = this.known.filter((k) => !k.position);
+    // The program refuses to check an account that holds a payout.
+    const unreadable = this.known.filter((k) => !k.position && !k.state.payoutPending && k.state.liquidatingSince === 0n);
     const inFlight = await this.inFlight();
     const outstanding = wanted.length > 0 || inFlight > 0;
     report.waiting = wanted.length;
@@ -239,7 +300,7 @@ export class LiquidationKeeper {
 
     // What the chain would decide on is its own stored prices. Post when they miss someone, or are too old.
     let mids = liquidationMids(view.book, view.pool.state, this.venue.now(), PRICE_MARGIN_SECS);
-    const missed = () => !mids || wanted.some((k) => !this.isUnder(view!, k, mids!));
+    const missed = () => !mids || wanted.some((k) => !this.isUnder(view, k, mids!));
     if (this.opts.executionEnabled && this.opts.feed && missed() && clock - this.refreshedAt >= this.retryMs()) {
       this.refreshedAt = clock;
       try {
@@ -262,13 +323,10 @@ export class LiquidationKeeper {
     // Unreadable positions may be under water too, so they go next: a check seals them to this keeper.
     const due = this.underWater(view, mids);
     const room = Math.max(0, (this.opts.maxInFlight ?? 4) - inFlight);
-    // One per owner at a time: the program refuses a second while the first is in flight.
-    const busyLedgers = new Set(this.known.filter((k) => k.state.liquidatingSince !== 0n).map((k) => k.state.ledger));
     const batch: Known[] = [];
     for (const k of [...due, ...unreadable]) {
       if (batch.length >= room) break;
-      if (busyLedgers.has(k.state.ledger) || clock - (this.sentAt.get(k.address) ?? -Infinity) < this.retryMs()) continue;
-      busyLedgers.add(k.state.ledger);
+      if (clock - (this.sentAt.get(k.address) ?? -Infinity) < this.retryMs()) continue;
       batch.push(k);
     }
     const { pool } = view;
@@ -290,6 +348,10 @@ export class LiquidationKeeper {
     report.waiting = Math.max(0, Math.max(due.length, wanted.length) - report.sent);
     if (this.unclaimed.length >= CLAIM_WHILE_BUSY) await this.claim();
     return outstanding || batch.length > 0;
+  }
+
+  private readEveryMs(): number {
+    return this.opts.positionsEveryMs ?? 10_000;
   }
 
   private retryMs(): number {
@@ -317,7 +379,7 @@ export class LiquidationKeeper {
     this.known = known;
     this.readAt = clock;
     const live = new Set(this.known.map((k) => k.address));
-    for (const a of this.sentAt.keys()) if (!live.has(a)) this.sentAt.delete(a);
+    for (const sent of [this.sentAt, this.collectedAt]) for (const a of sent.keys()) if (!live.has(a)) sent.delete(a);
   }
 
   /** Liquidations in flight, leaving out any stuck so long that waiting for it would stop the rest. */
@@ -370,7 +432,7 @@ export function startPerpKeeper(keeper: Pick<LiquidationKeeper, "tick">, log: (m
   let last = "";
   const run = async () => {
     const r = await keeper.tick();
-    const line = `perp keeper: ${r.status}, ${r.sent} liquidations sent, ${r.waiting} waiting, ${r.resealed} resealed, ${r.failed} failed`;
+    const line = `perp keeper: ${r.status}, ${r.sent} liquidations sent, ${r.waiting} waiting, ${r.resealed} resealed, ${r.collected} collected, ${r.failed} failed`;
     // Quiet ticks repeat, so only a change is logged.
     if (line !== last) log(line);
     last = line;

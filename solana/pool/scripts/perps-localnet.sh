@@ -29,6 +29,7 @@ done
 RUNNING=$(docker ps --format '{{.Names}}') || { echo "Docker isn't running."; exit 1; }
 if echo "$RUNNING" | grep -q arx; then echo "Arcium nodes are already running, so another localnet is up."; exit 1; fi
 
+scripts/drop-stale-circuits.py || exit 1
 RUN=target/perps-localnet; mkdir -p $RUN; rm -f $RUN/state.json $RUN/stdin
 cp Anchor.toml $RUN/Anchor.toml # `arcium localnet` rewrites it
 mkfifo $RUN/stdin; sleep 1000000 > $RUN/stdin & HOLD=$!

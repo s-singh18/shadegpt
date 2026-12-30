@@ -13,6 +13,15 @@ export interface OpenedPosition {
   checking?: boolean;
 }
 
+/** What a close or a liquidation paid, waiting in the position's account to be moved into the balances. */
+export interface WaitingPayout {
+  id: number;
+  quote: bigint;
+  base: bigint;
+  /** The epoch it is from has settled, so it can be moved now. */
+  ready: boolean;
+}
+
 export interface HistoryRow {
   id: number;
   at: number;
@@ -48,6 +57,7 @@ export interface PerpsView {
   /** Private USDC. null while locked or unread. */
   usdc: bigint | null;
   positions: OpenedPosition[];
+  payouts: WaitingPayout[];
   history: HistoryRow[];
   /** The pool's operator has stopped new positions. Closing and adding collateral still work. */
   paused: boolean;
@@ -57,12 +67,15 @@ export interface PerpsView {
   full: boolean;
   /** Why no order can go out now, or null. */
   blocked: string | null;
-  /** The action running: "open", "add:<id>" or "close:<id>". */
+  /** Your balance is settling in another pool: until it has, you can only close. */
+  elsewhere: boolean;
+  /** The action running: "open", "add:<id>", "close:<id>" or "collect:<id>". */
   busy: string | null;
   /** Each resolves with what went wrong, or null. */
   open(o: OrderInput): Promise<string | null>;
   add(id: number, amount: bigint): Promise<string | null>;
   close(id: number): Promise<string | null>;
+  collect(id: number): Promise<string | null>;
 }
 
 export const previewOn = (v: Pick<PerpsView, "params" | "quotes" | "idx" | "side" | "usdc">, o: OrderInput): OpenPreview =>
@@ -85,6 +98,8 @@ export function refusalText(r: Refusal, p: Pick<PerpParams, "minValueQuote" | "m
   return REFUSAL_TEXT[r];
 }
 
+export const ELSEWHERE = "Your balance is settling in another pool, which takes about a minute. Until then you can close a position, but not open one or add collateral.";
+
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   delegate: "Agents can't open positions yet.",
   market: "This market isn't open.",
@@ -96,6 +111,6 @@ export const REFUSAL_TEXT: Record<Refusal, string> = {
   "market-cap": "This side of the market is at its limit. Try a smaller size.",
   utilization: "The pool can't back a position that size right now. Try a smaller one.",
   overflow: "That amount is too large.",
-  slots: `You can hold ${MAX_POSITIONS} positions at once. Close one first.`,
+  slots: `You can hold ${MAX_POSITIONS} positions at once, counting any whose payout is still waiting to be moved.`,
   "no-position": "That position is already closed.",
 };
