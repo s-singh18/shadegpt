@@ -7,8 +7,9 @@ import { useCurvePools } from "@/lib/client/hooks";
 import { SHADE_POOLS } from "@/lib/client/pools";
 import { SOLANA_CLUSTER } from "@/lib/client/solana";
 import { PreviewNote } from "../game";
-import { Card, Loading, Pill, fmtUnits, usd } from "../ui";
+import { Card, Loading, Pill, fmtUnits, usd, useNow } from "../ui";
 import { human, usePrivateBalance } from "../swap/common";
+import { MIN_LOCKED_SHARES } from "@shade/shared/amm";
 import { mintLabel } from "./CurvePoolDetail";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
@@ -101,6 +102,7 @@ export function PoolsTable() {
 /** Pools anyone created by depositing both sides, priced by their reserves (x·y=k), found on chain. */
 function CurvePoolsCard() {
   const { data, error } = useCurvePools();
+  const now = useNow(60_000);
   // Replaced pools stay reachable by address for exits; the list shows the live one per pair and fee.
   const pools = (data ?? []).filter((p) => p.current || p.state.exitMode);
   return (
@@ -152,7 +154,14 @@ function CurvePoolsCard() {
                       {fmtUnits(Number(p.reserves.quote) / 10 ** s.quoteDecimals)} {q}
                     </span>
                   </td>
-                  <td className="py-3 pl-3 text-right">{s.exitMode ? <Pill tone="bad">exit mode</Pill> : !s.flowSeeded ? <Pill tone="warn">starting</Pill> : <Pill tone="good">live</Pill>}</td>
+                  <td className="py-3 pl-3 text-right">
+                    {s.exitMode ? <Pill tone="bad">exit mode</Pill> : !s.flowSeeded ? <Pill tone="warn">starting</Pill> : <Pill tone="good">live</Pill>}
+                    {p.config && Number(p.config.lockUntil) * 1000 > now && (
+                      <span className="mt-1 block text-xs text-faint" title={`Creator's liquidity locked until ${new Date(Number(p.config.lockUntil) * 1000).toLocaleString()}`}>
+                        locked to {new Date(Number(p.config.lockUntil) * 1000).toLocaleDateString()}
+                      </span>
+                    )}
+                  </td>
                 </tr>
               );
             })}
@@ -160,7 +169,8 @@ function CurvePoolsCard() {
         </table>
       )}
       <p className="mt-3 text-xs text-faint">
-        Anyone can open one for any pair. Swaps fill along the curve against the reserves at the epoch&apos;s start, sealed like the pool above; each epoch&apos;s net moves the price.
+        Anyone can open one for any pair. Swaps fill along the curve against the reserves at the epoch&apos;s start, sealed like the pool above; each epoch&apos;s net moves the price. Each pool
+        keeps {MIN_LOCKED_SHARES.toLocaleString()} of its shares locked for good, and its creator&apos;s liquidity stays until the lock they chose ends.
       </p>
     </Card>
   );

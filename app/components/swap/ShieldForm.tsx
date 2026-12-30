@@ -101,7 +101,7 @@ export interface ShieldAsk {
 
 const SIDES = ["USDC", "SOL"] as const;
 
-function ShieldIcon({ className }: { className?: string }) {
+export function ShieldIcon({ className }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 24 24" className={cx("size-4 shrink-0", className)} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
       <path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z" />
@@ -110,7 +110,7 @@ function ShieldIcon({ className }: { className?: string }) {
   );
 }
 
-function WalletIcon({ className }: { className?: string }) {
+export function WalletIcon({ className }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 24 24" className={cx("size-4 shrink-0", className)} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
       <path d="M4 7h16v12H4zM4 7l11-3v3" />

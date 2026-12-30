@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lpAdd } from "@shade/shared/amm";
-import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
+import { SOL_FEE_RESERVE_LAMPORTS, createRentLamports, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, swapRefusalReason, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
   it("parses amounts at any mint's decimals, rounding down", () => {
@@ -83,17 +83,27 @@ describe("curve trade helpers", () => {
   it("refuses a pool the wallet can't fund, keeping rent and the fee reserve back from native SOL", () => {
     const W = "So11111111111111111111111111111111111111112";
     const T = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
-    const extra = CREATE_RENT_LAMPORTS + SOL_FEE_RESERVE_LAMPORTS;
+    const rent = 7_632_300n;
+    const extra = rent + SOL_FEE_RESERVE_LAMPORTS;
     const solUsdc = (held: { base: bigint; quote: bigint; sol: bigint }) =>
-      createShortfall({ baseMint: W, quoteMint: T, baseAmount: 1_000_000_000n, quoteAmount: 60_000_000n, held, wsolMint: W });
+      createShortfall({ baseMint: W, quoteMint: T, baseAmount: 1_000_000_000n, quoteAmount: 60_000_000n, held, wsolMint: W, rent });
     expect(solUsdc({ base: 5_000_000_000n, quote: 0n, sol: 5_000_000_000n })).toEqual({ token: "quote" });
     expect(solUsdc({ base: 0n, quote: 60_000_000n, sol: 1_000_000_000n + extra })).toBeNull();
     expect(solUsdc({ base: 0n, quote: 60_000_000n, sol: 1_000_000_000n + extra - 1n })).toEqual({ token: "sol", needed: 1_000_000_000n + extra });
     // Two SPL tokens: each from its account, and SOL only for rent and fees.
-    const spl = (held: { base: bigint; quote: bigint; sol: bigint }) => createShortfall({ baseMint: "A", quoteMint: "B", baseAmount: 5n, quoteAmount: 7n, held, wsolMint: W });
+    const spl = (held: { base: bigint; quote: bigint; sol: bigint }) => createShortfall({ baseMint: "A", quoteMint: "B", baseAmount: 5n, quoteAmount: 7n, held, wsolMint: W, rent });
     expect(spl({ base: 4n, quote: 7n, sol: extra })).toEqual({ token: "base" });
     expect(spl({ base: 5n, quote: 7n, sol: extra })).toBeNull();
     expect(spl({ base: 5n, quote: 7n, sol: extra - 1n })).toEqual({ token: "sol", needed: extra });
+  });
+
+  it("adds up a create's rent from the chain's rate, with the slot only for a pair and fee's first pool", () => {
+    // Devnet's rent on 2026-12-30: (bytes + 128) × 2,575 lamports, as the 2iHi… create paid.
+    const at = (bytes: number) => BigInt((bytes + 128) * 2575);
+    const rent = { pool: at(1202), config: at(91), token: at(165), slot: at(115) };
+    expect(rent).toEqual({ pool: 3_424_750n, config: 563_925n, token: 754_475n, slot: 625_725n });
+    expect(createRentLamports(rent, true)).toBe(7_632_300n);
+    expect(createRentLamports(rent, false)).toBe(7_006_575n);
   });
 
   it("measures the opening price against Pyth SOL/USD, for SOL and USDC either way round", () => {
@@ -114,5 +124,16 @@ describe("curve trade helpers", () => {
     expect(gap(W, U, 120, null)).toBeNull();
     expect(gap(W, U, 120, { price: 120, publishTime: now - MARKET_MAX_AGE_SECS - 1 })).toBeNull();
     expect(gap(W, U, 0)).toBeNull();
+  });
+
+  it("names the likely reason for a refused swap from what was sent (C15, C16 on devnet)", () => {
+    const sell = { buyBase: false, feeBps: 30n, maxFlowBps: 1000n, ordersBefore: 1 };
+    // C15: 0.002 SOL into 0.05 SOL / 2.949 USDC at 0.5%: a little earlier flow breaks the minimum long before the cap.
+    expect(swapRefusalReason({ ...sell, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBe("min_out");
+    // C16: 0.005 SOL into 0.052 SOL at 3%: the cap (0.0052) leaves room for only 0.0002 of earlier flow.
+    expect(swapRefusalReason({ ...sell, amount: 5_000_000n, minOut: 238_442n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
+    // Over the cap on its own, and nothing earlier in the epoch.
+    expect(swapRefusalReason({ ...sell, amount: 6_000_000n, minOut: 1n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
+    expect(swapRefusalReason({ ...sell, ordersBefore: 0, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBeNull();
   });
 });

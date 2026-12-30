@@ -28,6 +28,7 @@ import { WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
 import { MIN_LOCKED_SHARES, type PricingReserves, pricingReserves } from "@shade/shared/amm";
 import { address, getBase58Decoder } from "@solana/kit";
 import { rpc } from "./solana";
+import { CREATE_ACCOUNT_BYTES, type CreateRent } from "./curveTrade";
 import { SHADE_POOL } from "./shadePool";
 
 export interface CurvePool {
@@ -186,6 +187,16 @@ export async function nextPoolIndex(baseMint: string, quoteMint: string, feeBps:
   if (!slot) return { ok: true, index: 0n };
   if (await isLive(slot.currentPool)) return { ok: false, reason: `A pool at this fee already runs for this pair (${slot.currentPool.slice(0, 4)}…). Add to it, or pick another fee.` };
   return { ok: true, index: slot.currentIndex + 1n, prevPool: slot.currentPool };
+}
+
+let createRent: Promise<CreateRent> | null = null;
+/** Rent for each account a new pool opens. Asked of the chain, once per tab, because the network's rate changes. */
+export function readCreateRent(): Promise<CreateRent> {
+  const of = (bytes: number) => rpc.getMinimumBalanceForRentExemption(BigInt(bytes)).send();
+  const b = CREATE_ACCOUNT_BYTES;
+  createRent ??= Promise.all([of(b.pool), of(b.config), of(b.token), of(b.slot)]).then(([pool, config, token, slot]) => ({ pool, config, token, slot }));
+  createRent.catch(() => (createRent = null)); // ask again next time
+  return createRent;
 }
 
 /** A mint's decimals (byte 44 of an SPL mint account), or null when the address isn't a mint. */

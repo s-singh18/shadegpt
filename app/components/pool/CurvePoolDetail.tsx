@@ -220,9 +220,9 @@ function CreatorPanel({ pool, base, quote, bd, qd }: { pool: CurvePool; base: st
       "Liquidity returned to your wallet",
     );
   return (
-    <Card title="Your liquidity" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
+    <Card title="Your creator liquidity" flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
-        <dt>Your shares</dt>
+        <dt>Creator shares</dt>
         <dd className="text-right">{mine.toString()}</dd>
         <dt>Locked forever</dt>
         <dd className="text-right">{MIN_LOCKED_SHARES.toString()}</dd>
