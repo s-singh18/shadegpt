@@ -92,8 +92,8 @@ export function useShadeAction(reloadKeys?: string[]) {
       { success, reload, errorToast: false },
     ).then(finish);
 
-  /** An MPC step on your ledger: waits until the encrypted result lands. */
-  const step = (name: string, build: (offset: bigint) => Promise<Instruction[]>, success: string, pending: string, done?: () => Promise<boolean>, opts?: StepOptions) =>
+  /** An MPC step on your ledger: waits until the encrypted result lands. `success` as a function is read once it has (null: no toast). */
+  const step = (name: string, build: (offset: bigint) => Promise<Instruction[]>, success: string | (() => string | null), pending: string, done?: () => Promise<boolean>, opts?: StepOptions) =>
     run(
       name,
       async () => {
@@ -101,7 +101,7 @@ export function useShadeAction(reloadKeys?: string[]) {
         const wallet = await requireWallet();
         return runStep(wallet, build, done ?? ledgerIdle(wallet.accountId), opts);
       },
-      { success, pending, reload, errorToast: false },
+      { success: typeof success === "function" ? () => success() : success, pending, reload, errorToast: false },
     ).then(finish);
 
   return { send, step, busy, error, setError };

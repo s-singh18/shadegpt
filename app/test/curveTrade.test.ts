@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lpAdd } from "@shade/shared/amm";
-import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
+import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, swapRefusalReason, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
   it("parses amounts at any mint's decimals, rounding down", () => {
@@ -114,5 +114,16 @@ describe("curve trade helpers", () => {
     expect(gap(W, U, 120, null)).toBeNull();
     expect(gap(W, U, 120, { price: 120, publishTime: now - MARKET_MAX_AGE_SECS - 1 })).toBeNull();
     expect(gap(W, U, 0)).toBeNull();
+  });
+
+  it("names the likely reason for a refused swap from what was sent (C15, C16 on devnet)", () => {
+    const sell = { buyBase: false, feeBps: 30n, maxFlowBps: 1000n, ordersBefore: 1 };
+    // C15: 0.002 SOL into 0.05 SOL / 2.949 USDC at 0.5%: a little earlier flow breaks the minimum long before the cap.
+    expect(swapRefusalReason({ ...sell, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBe("min_out");
+    // C16: 0.005 SOL into 0.052 SOL at 3%: the cap (0.0052) leaves room for only 0.0002 of earlier flow.
+    expect(swapRefusalReason({ ...sell, amount: 5_000_000n, minOut: 238_442n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
+    // Over the cap on its own, and nothing earlier in the epoch.
+    expect(swapRefusalReason({ ...sell, amount: 6_000_000n, minOut: 1n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
+    expect(swapRefusalReason({ ...sell, ordersBefore: 0, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBeNull();
   });
 });

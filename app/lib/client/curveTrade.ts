@@ -1,6 +1,7 @@
 // Pure helpers for trading on a curve pool from the browser: units for any mint's decimals, what a
 // wallet can shield, and the minimum fill a sealed order carries. No chain access here, so it's tested
 // on its own (test/curveTrade.test.ts).
+import { quoteSwap } from "@shade/shared/amm";
 
 /** SOL left in the wallet for fees and computation rent when shielding SOL. */
 export const SOL_FEE_RESERVE_LAMPORTS = 20_000_000n;
@@ -117,4 +118,46 @@ export function openingPriceGap(p: {
   const market =
     p.baseMint === p.wsolMint && p.quoteMint === p.usdcMint ? s.price : p.baseMint === p.usdcMint && p.quoteMint === p.wsolMint ? 1 / s.price : null;
   return market === null ? null : { market, gapPct: (p.price / market - 1) * 100 };
+}
+
+/** A swap as sent, kept so a refusal can be explained afterwards. */
+export interface SentSwap {
+  buyBase: boolean;
+  amount: bigint;
+  minOut: bigint;
+  /** The pool's pricing reserves when it was sent (amm.ts `pricingReserves`, or the real ones at full range). */
+  priceBase: bigint;
+  priceQuote: bigint;
+  feeBps: bigint;
+  maxFlowBps: bigint;
+  /** Orders already in the epoch when it was sent (either side). */
+  ordersBefore: number;
+}
+
+/**
+ * Why the circuit most likely refused a swap the app had quoted as fine. The circuit says only
+ * that it refused, and the app quotes as if no earlier order this epoch were on your side. So a
+ * refusal means some earlier flow on your side: at least `capAt` of it puts the epoch over its
+ * flow cap, at least `minAt` pushes the fill below the minimum. The circuit checks the cap first,
+ * so whichever needs less earlier flow is the reason, except that past both it reads as the cap.
+ * Null when nothing was in the epoch before it (the quote was exact, so the reason is unknown).
+ */
+export function swapRefusalReason(o: SentSwap): "flow_cap" | "min_out" | null {
+  if (o.ordersBefore === 0) return null;
+  const BPS = 10_000n;
+  const rIn = o.buyBase ? o.priceQuote : o.priceBase;
+  const capRoom = (rIn * o.maxFlowBps) / BPS;
+  const capAt = capRoom > o.amount ? capRoom - o.amount + 1n : 0n;
+  const fill = (prevIn: bigint) =>
+    quoteSwap({ buyBase: o.buyBase, amount: o.amount, minOut: 0n, priceBase: o.priceBase, priceQuote: o.priceQuote, prevIn, feeBps: o.feeBps, maxFlowBps: BPS }).out;
+  // The least earlier flow that leaves the fill under the minimum: the fill only falls as it grows.
+  let lo = 0n;
+  let hi = capAt;
+  if (fill(hi) >= o.minOut) return "flow_cap";
+  while (lo < hi) {
+    const mid = (lo + hi) / 2n;
+    if (fill(mid) < o.minOut) hi = mid;
+    else lo = mid + 1n;
+  }
+  return lo < capAt ? "min_out" : "flow_cap";
 }

@@ -19,13 +19,15 @@ import {
   withdrawToWalletIxs,
 } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type CurvePool, curvePoolConfig, readCurveLedger } from "@/lib/client/ammPools";
-import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "@/lib/client/curveTrade";
+import { DEFAULT_SLIPPAGE_BPS, SLIPPAGE_BPS, type SentSwap, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, swapRefusalReason, unitsText } from "@/lib/client/curveTrade";
 import { pollKeys, useCurveLedger, useCurveWallet, useLedgerKey } from "@/lib/client/hooks";
 import { ledgerPublicKey, ledgerRentSol, openLedger } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
+import { toast } from "@/lib/client/toast";
 import { Button, Card, ErrorNote, cx, fmtUnits } from "../ui";
+import { ShieldIcon, WalletIcon } from "../swap/ShieldForm";
 import { useShadeAction, useUnlock } from "../swap/common";
 
 const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
@@ -39,6 +41,13 @@ export interface Pair {
   qd: number;
 }
 
+/**
+ * The last request this tab sent on each pool, so a refusal can be told apart by kind (and a swap's
+ * explained): the circuit records only that the last request on your ledger was refused.
+ */
+type Sent = { kind: "swap"; swap: SentSwap } | { kind: "lp" | "move" };
+const lastSent = new Map<string, Sent>();
+
 /** Your ledger on this pool, opened in this tab, and everything the two cards share. */
 function useCurveTrade(pool: CurvePool) {
   const { accountId } = useApp();
@@ -47,6 +56,8 @@ function useCurveTrade(pool: CurvePool) {
   const key = useLedgerKey();
   const l = ledger.data;
   const opened = l && key && pool.mxeKey ? openLedger(l, key, pool.mxeKey) : null;
+  // How the last step this tab waited on came out: false when the circuit refused it.
+  const outcome = useRef<boolean | null>(null);
   const reload = accountId
     ? [pollKeys.curvePool(pool.address), pollKeys.curveLedger(pool.address, accountId), pollKeys.curveWallet(pool.address, accountId)]
     : [pollKeys.curvePool(pool.address)];
@@ -66,8 +77,22 @@ function useCurveTrade(pool: CurvePool) {
     wallet: wallet.data,
     ready: !!pool.mxeKey && pool.compDefsReady && s.flowSeeded && !s.exitMode,
     pending: !!l && l.pendingSince !== 0n,
-    /** The ledger is idle again: what each MPC step waits for. */
-    idle: async () => (await readCurveLedger(pool.address, accountId!))?.pendingSince === 0n,
+    /** The last request this tab sent on this pool, if any: read when used, so a toast sees the order it follows. */
+    get sent(): Sent | null {
+      return lastSent.get(pool.address) ?? null;
+    },
+    /** Note what is about to be sent, before the wallet opens. */
+    willSend: (x: Sent) => lastSent.set(pool.address, x),
+    /** The ledger is idle again: what each MPC step waits for. Notes whether the circuit refused the step. */
+    idle: async () => {
+      const now = await readCurveLedger(pool.address, accountId!);
+      if (now?.pendingSince !== 0n) return false;
+      const o = key && pool.mxeKey ? openLedger(now, key, pool.mxeKey) : null;
+      outcome.current = o?.verified ? o.ok : null;
+      return true;
+    },
+    /** The step just waited on was refused by the circuit (nothing moved). */
+    refused: () => outcome.current === false,
   };
 }
 
@@ -80,34 +105,96 @@ function notReady(pool: CurvePool): string | null {
   return null;
 }
 
+/** What to say about a refused request, from what this tab last sent (the circuit gives no reason). */
+function refusalText(sent: Sent | null): string {
+  if (sent?.kind === "swap") {
+    const why = swapRefusalReason(sent.swap);
+    if (why === "min_out") return "The circuit refused your last swap: earlier orders on your side this epoch pushed the fill below your minimum. Nothing moved. Allow more slippage, or wait for the next epoch.";
+    if (why === "flow_cap") return "The circuit refused your last swap: with earlier orders on your side, this epoch went over its flow cap. Nothing moved. Try a smaller order, or wait for the next epoch.";
+    return "The circuit refused your last swap: below your minimum fill, over this epoch's flow cap, past the pool's price range, or more than your balance. Nothing moved.";
+  }
+  if (sent?.kind === "lp") return "The circuit refused your last liquidity order: more than your shielded balance or shares, or too small. Nothing moved.";
+  return "The pool's circuit refused your last request. Nothing moved.";
+}
+
 /** Your private balance in this pool, and moving funds between it and your wallet. */
 export function CurveBalanceCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
   const t = useCurveTrade(pool);
   const { connect, connecting } = useApp();
   const { unlock, unlocking, error: unlockError } = useUnlock();
-  const { step, send, busy, error } = useShadeAction(t.reload);
+  const action = useShadeAction(t.reload);
+  // Both pockets show the same token, as on the swap page.
   const [isBase, setIsBase] = useState(false);
-  const [text, setText] = useState("");
-  const s = pool.state;
-  const cfg = curvePoolConfig(s);
-  const symbol = isBase ? pair.base : pair.quote;
-  const decimals = isBase ? pair.bd : pair.qd;
-  const nativeSol = (isBase ? s.baseMint : s.quoteMint) === WSOL_MINT;
-  const amount = parseUnits(text, decimals);
-  const shielded = t.balance ? (isBase ? t.balance.base : t.balance.quote) : null;
-  const held = t.wallet ? t.wallet[isBase ? 0 : 1]! : null;
-  const canShield = held === null ? null : shieldable(held, nativeSol);
-  const settled = !t.ledger || withdrawSettled(t.ledger, s);
-  const blocked = notReady(pool);
   const opens = !!t.key && !t.ledger;
   const [rent, setRent] = useState<number | null>(null);
   useEffect(() => {
     if (opens) ledgerRentSol().then(setRent, () => {}); // the note reads fine without the number
   }, [opens]);
+  const pocket = { pool, pair, t, action, isBase, setIsBase, unlock: () => void unlock(), unlocking, rent };
+
+  return (
+    <Card title="Your balances" flat className={card}>
+      {!t.accountId ? (
+        <Button className="w-full" loading={connecting} onClick={() => void connect()}>
+          Connect wallet
+        </Button>
+      ) : (
+        <div className="space-y-3" data-testid="curve-balances">
+          {/* Side by side where both fit, stacked in a narrow column. */}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-3">
+            <CurvePocket {...pocket} />
+            <CurvePocket {...pocket} out />
+          </div>
+          {notReady(pool) && <p className="text-xs text-warn">{notReady(pool)}</p>}
+          {t.unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
+          {!t.lastOk && t.sent?.kind === "move" && <p className="text-xs text-warn">{refusalText(t.sent)}</p>}
+        </div>
+      )}
+      <ErrorNote error={action.error ?? unlockError} />
+    </Card>
+  );
+}
+
+interface CurvePocketProps {
+  pool: CurvePool;
+  pair: Pair;
+  t: ReturnType<typeof useCurveTrade>;
+  action: ReturnType<typeof useShadeAction>;
+  isBase: boolean;
+  setIsBase: (b: boolean) => void;
+  unlock: () => void;
+  unlocking: boolean;
+  /** SOL of rent a first shield pays to open the ledger, null while unread. */
+  rent: number | null;
+  /** The shielded balance, which unshields to the wallet; otherwise the wallet, which shields. */
+  out?: boolean;
+}
+
+/** One balance (wallet or shielded) in the selected token, with the amount to move out of it. Mirrors the swap page's pockets. */
+function CurvePocket({ pool, pair, t, action, isBase, setIsBase, unlock, unlocking, rent, out = false }: CurvePocketProps) {
+  const { step, send, busy } = action;
+  const s = pool.state;
+  const cfg = curvePoolConfig(s);
+  const symbol = isBase ? pair.base : pair.quote;
+  const decimals = isBase ? pair.bd : pair.qd;
+  const nativeSol = (isBase ? s.baseMint : s.quoteMint) === WSOL_MINT;
+  // The typed amount belongs to one token: another token starts empty.
+  const [typed, setTyped] = useState<{ isBase: boolean; text: string }>({ isBase, text: "" });
+  const text = typed.isBase === isBase ? typed.text : "";
+  const setText = (x: string) => setTyped({ isBase, text: x });
+  const amount = parseUnits(text, decimals);
+  const shielded = t.balance ? (isBase ? t.balance.base : t.balance.quote) : null;
+  const walletHeld = t.wallet ? t.wallet[isBase ? 0 : 1]! : null;
+  const max = out ? shielded : walletHeld === null ? null : shieldable(walletHeld, nativeSol);
+  const settled = !t.ledger || withdrawSettled(t.ledger, s);
+  const verb = out ? "Unshield" : "Shield";
+  const working = busy === (out ? "unshield" : "shield") || (out && busy === "unwrap");
+  const opens = !out && !!t.key && !t.ledger;
 
   const shield = async () => {
     if (!amount || !t.key || !t.accountId) return;
     const owner = t.accountId;
+    t.willSend({ kind: "move" });
     const ok = await step(
       "shield",
       async (offset) => {
@@ -117,114 +204,127 @@ export function CurveBalanceCard({ pool, pair }: { pool: CurvePool; pair: Pair }
         const ledger = await ledgerAddress(cfg.programId, pool.address, owner);
         return [initLedgerIx({ programId: cfg.programId, owner, pool: pool.address, ledger, x25519: ledgerPublicKey(t.key!) }), ...ixs];
       },
-      `Shielded ${unitsText(amount, decimals)} ${symbol}`,
+      () => (t.refused() ? null : `Shielded ${unitsText(amount, decimals)} ${symbol}`),
       "Shielding into your private balance…",
       t.idle,
     );
-    if (ok) setText("");
+    if (ok && t.refused()) toast.push({ tone: "warn", title: "Shield refused: nothing moved", body: refusalText(t.sent) });
+    else if (ok) setText("");
   };
 
   const unshield = async () => {
     if (!amount || !t.accountId) return;
     const owner = createNoopSigner(address(t.accountId));
+    t.willSend({ kind: "move" });
     const ok = await step(
       "unshield",
       (offset) => withdrawToWalletIxs({ cfg, owner, pool: pool.address, offset, isBase, amount }),
-      `Unshielded ${unitsText(amount, decimals)} ${symbol}`,
+      () => (t.refused() ? null : `Unshielded ${unitsText(amount, decimals)} ${symbol}`),
       "Unshielding to your wallet…",
       t.idle,
     );
+    if (ok && t.refused()) return void toast.push({ tone: "warn", title: "Unshield refused: nothing moved", body: refusalText(t.sent) });
     // The tokens arrive as wrapped SOL: close that account so the wallet holds plain SOL.
     if (ok && nativeSol) await send("unwrap", () => unwrapSolIxs(owner), "Unwrapped to SOL");
     if (ok) setText("");
   };
 
-  let shieldBlock: string | null = null;
-  let unshieldBlock: string | null = null;
-  if (blocked) shieldBlock = unshieldBlock = "Pool not available";
-  else if (busy || t.pending) shieldBlock = unshieldBlock = "Finishing last request…";
-  else if (!amount) shieldBlock = unshieldBlock = "Enter an amount";
-  else {
-    if (canShield === null) shieldBlock = "Reading your wallet…";
-    else if (amount > canShield) shieldBlock = `Not enough ${symbol}`;
-    if (shielded === null) unshieldBlock = "Can't read this balance";
-    else if (amount > shielded) unshieldBlock = `Not enough shielded ${symbol}`;
-    else if (!settled) unshieldBlock = "Epoch settling…";
-  }
+  let label = verb;
+  let disabled = true;
+  if (busy === (out ? "unshield" : "shield")) label = out ? "Unshielding…" : "Shielding…";
+  else if (out && busy === "unwrap") label = "Unwrapping…";
+  else if (notReady(pool)) label = "Pool not available";
+  else if (busy || t.pending) label = "Finishing last request…";
+  else if (out && !settled) label = "Epoch settling…";
+  else if (max === null) label = out ? "Can't read this balance" : "Reading your wallet…";
+  else if (amount && amount > max) label = out ? `Not enough shielded ${symbol}` : `Not enough ${symbol}`;
+  else disabled = !amount;
+
+  const held = out ? shielded : walletHeld;
+  // Where both balances land, so the direction is never in doubt.
+  const after =
+    amount && max !== null && amount <= max && walletHeld !== null && shielded !== null
+      ? { wallet: out ? walletHeld + amount : walletHeld - amount, shielded: out ? shielded - amount : shielded + amount }
+      : null;
+  const fmt = (n: bigint) => fmtUnits(Number(n) / 10 ** decimals);
+  const small = "w-full px-2 py-2 text-xs";
+  const id = `curve-${out ? "unshield" : "shield"}-amount`;
 
   return (
-    <Card title="Your private balance" flat className={card}>
-      {!t.accountId ? (
-        <Button className="w-full" loading={connecting} onClick={() => void connect()}>
-          Connect wallet
+    <div data-testid={out ? "curve-pocket-shielded" : "curve-pocket-wallet"} className={cx("flex min-w-0 flex-col gap-3 rounded-xl border p-3", out ? "border-cyan/50 bg-cyan/5" : "border-line-bright/70 bg-panel-2/40")}>
+      <div>
+        <p className={cx("flex items-center gap-1.5 text-sm font-semibold", out ? "text-cyan" : "text-text")}>
+          {out ? <ShieldIcon /> : <WalletIcon />}
+          {out ? "Shielded" : "Wallet"}
+        </p>
+        <p className="text-xs text-faint">{out ? "Private, in this pool. Swaps and liquidity use this." : "Public. Anyone can see it."}</p>
+      </div>
+
+      {out && !t.key ? (
+        <p className="flex-1 font-mono text-sm text-dim">Locked</p>
+      ) : (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate font-mono text-xl tabular-nums" data-testid="curve-pocket-balance">
+            {held === null ? (out ? "—" : "…") : fmt(held)}
+          </span>
+          <select
+            aria-label={out ? "Shielded token" : "Wallet token"}
+            className="shrink-0 rounded-md border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm disabled:opacity-40"
+            value={isBase ? "base" : "quote"}
+            disabled={!!busy}
+            onChange={(e) => setIsBase(e.target.value === "base")}
+          >
+            <option value="quote">{pair.quote}</option>
+            <option value="base">{pair.base}</option>
+          </select>
+        </div>
+      )}
+
+      {!t.key ? (
+        <Button variant="ghost" className={small} loading={unlocking} onClick={unlock}>
+          {unlocking ? "Check your wallet…" : out ? "Unlock to view" : "Unlock to shield"}
         </Button>
-      ) : !t.key ? (
-        <>
-          <p className="mb-3 text-xs text-faint">Sign one message to open your private balance in this tab. It costs nothing, and the key never leaves this browser.</p>
-          <Button className="w-full" loading={unlocking} onClick={() => void unlock()}>
-            {unlocking ? "Check your wallet…" : "Unlock"}
-          </Button>
-        </>
       ) : (
         <>
-          <dl className="grid grid-cols-[auto_1fr_1fr] gap-x-3 gap-y-1 font-mono text-sm" data-testid="curve-balances">
-            <dt />
-            <dd className="text-right text-xs text-faint">Wallet</dd>
-            <dd className="text-right text-xs text-cyan">Shielded</dd>
-            {(
-              [
-                [pair.base, 0, pair.bd],
-                [pair.quote, 1, pair.qd],
-              ] as const
-            ).map(([sym, i, d]) => (
-              <div key={sym} className="contents">
-                <dt className="text-xs text-dim">{sym}</dt>
-                <dd className="text-right">{t.wallet ? fmtUnits(Number(t.wallet[i]) / 10 ** d) : "…"}</dd>
-                <dd className="text-right text-cyan">{t.balance ? fmtUnits(Number(i === 0 ? t.balance.base : t.balance.quote) / 10 ** d) : "—"}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-4 flex gap-2">
-            {[false, true].map((b) => (
-              <button
-                key={String(b)}
-                type="button"
-                aria-pressed={isBase === b}
-                disabled={!!busy}
-                onClick={() => {
-                  setIsBase(b);
-                  setText("");
-                }}
-                className={cx("rounded-sm border px-3 py-1 font-mono text-xs", isBase === b ? "border-accent text-accent" : "border-line-bright text-dim")}
-              >
-                {b ? pair.base : pair.quote}
+          <div className="flex items-center gap-2 rounded-md border border-line bg-panel-2/70 px-2.5 py-2 focus-within:border-accent/60">
+            <input
+              id={id}
+              aria-label={`Amount of ${symbol} to ${verb.toLowerCase()}`}
+              inputMode="decimal"
+              placeholder="0.0"
+              className="w-0 min-w-0 flex-1 bg-transparent font-mono text-sm outline-none placeholder:text-faint"
+              value={text}
+              disabled={!!busy}
+              onChange={(e) => setText(e.target.value)}
+            />
+            {max !== null && max > 0n && (
+              <button type="button" disabled={!!busy} className="font-mono text-xs text-accent hover:underline disabled:opacity-40" onClick={() => setText(unitsText(max, decimals))}>
+                Max
               </button>
-            ))}
+            )}
           </div>
-          <label className="mt-2 block text-xs text-faint">
-            Amount of {symbol}
-            <input className={input} inputMode="decimal" placeholder="0.0" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value)} />
-          </label>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <Button variant="ghost" loading={busy === "shield"} disabled={!!shieldBlock} onClick={() => void shield()}>
-              {busy === "shield" ? "Shielding…" : (shieldBlock ?? "Shield")}
-            </Button>
-            <Button variant="ghost" loading={busy === "unshield" || busy === "unwrap"} disabled={!!unshieldBlock} onClick={() => void unshield()}>
-              {busy === "unshield" ? "Unshielding…" : (unshieldBlock ?? "Unshield")}
-            </Button>
-          </div>
-          <p className="mt-2 text-xs text-faint">
-            The amount you shield or unshield is public; what you hold afterwards, and every swap in between, is not. Shield a round amount rather than your exact order
-            size.
-            {opens && ` Your first shield into this pool also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open your balance here.`}
-            {nativeSol && isBase && " Unshielding SOL asks for a second signature, to unwrap it."}
-          </p>
-          {blocked && <p className="mt-2 text-xs text-warn">{blocked}</p>}
-          {t.unreadable && <p className="mt-2 text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
+          {/* Long refusals ("Not enough shielded USDC") wrap inside the pocket rather than run out of the button. */}
+          <Button variant="ghost" className={cx(small, "whitespace-normal")} loading={working} disabled={disabled} onClick={() => void (out ? unshield() : shield())}>
+            {label}
+          </Button>
+          {(amount || opens) && (
+            <div className="space-y-1 text-xs text-faint">
+              {after && (
+                <p className="font-mono text-dim" data-testid="curve-shield-after">
+                  After: wallet {fmt(after.wallet)} · <span className="text-cyan">shielded {fmt(after.shielded)}</span> {symbol}
+                </p>
+              )}
+              <p>
+                {amount ? `The amount you ${verb.toLowerCase()} is public.` : ""}
+                {opens && ` Your first shield into this pool also pays ${rent === null ? "some" : `about ${rent.toFixed(4)}`} SOL of rent to open your balance here.`}
+                {out && amount && !settled ? " Your last request has to settle first, about a minute." : ""}
+                {out && amount && nativeSol ? ` ${symbol} needs a second signature, to unwrap it.` : ""}
+              </p>
+            </div>
+          )}
         </>
       )}
-      <ErrorNote error={error ?? unlockError} />
-    </Card>
+    </div>
   );
 }
 
@@ -240,6 +340,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
   const [paySym, getSym] = buyBase ? [pair.quote, pair.base] : [pair.base, pair.quote];
   const [payD, getD] = buyBase ? [pair.qd, pair.bd] : [pair.bd, pair.qd];
   const amount = parseUnits(text, payD);
+  const maxFlowBps = pool.config?.maxFlowBps ?? 1000n;
   // The circuit prices against the reserves at the epoch's start plus this epoch's earlier orders on
   // the same side, which are sealed. The quote assumes none; with orders already in, the fill can be lower.
   // A ranged pool prices from virtual reserves (amm.ts `pricingReserves`); full range, the real ones.
@@ -252,7 +353,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
         ...pool.pricing,
         prevIn: 0n,
         feeBps: BigInt(s.feeBps),
-        maxFlowBps: pool.config?.maxFlowBps ?? 1000n,
+        maxFlowBps,
       })
     : null;
   const minOut = q?.ok ? minOutFor(q.out, slippageBps) : null;
@@ -287,6 +388,10 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
     const owner = t.accountId;
     const key = t.key;
     const mxe = pool.mxeKey;
+    t.willSend({
+      kind: "swap",
+      swap: { buyBase, amount, minOut, priceBase: pool.pricing!.priceBase, priceQuote: pool.pricing!.priceQuote, feeBps: BigInt(s.feeBps), maxFlowBps, ordersBefore: s.ordersInEpoch },
+    });
     const ok = await step(
       "swap",
       async (offset) => [
@@ -301,11 +406,12 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
           order: encryptAmmOrder(key, mxe, { buyBase, amount, minOut }),
         }),
       ],
-      "Swap sealed and filled",
+      () => (t.refused() ? null : "Swap sealed and filled"),
       "Sealing your order for the Arcium cluster…",
       t.idle,
     );
-    if (ok) setText("");
+    if (ok && t.refused()) toast.push({ tone: "warn", title: "Swap refused: nothing moved", body: refusalText(t.sent) });
+    else if (ok) setText("");
   }
 
   return (
@@ -327,17 +433,15 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
           </button>
         ))}
       </div>
-      <label className="text-xs text-faint">
-        <span className="flex justify-between">
-          <span>{paySym} to pay</span>
-          {shielded !== null && shielded > 0n && (
-            <button type="button" className="font-mono text-accent hover:underline" onClick={() => setText(unitsText(shielded, payD))}>
-              Max shielded {fmtUnits(Number(shielded) / 10 ** payD)}
-            </button>
-          )}
-        </span>
-        <input className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value)} placeholder="0.0" />
-      </label>
+      <div className="flex justify-between text-xs text-faint">
+        <label htmlFor="curve-pay">{paySym} to pay</label>
+        {shielded !== null && shielded > 0n && (
+          <button type="button" className="font-mono text-accent hover:underline" onClick={() => setText(unitsText(shielded, payD))}>
+            Max shielded {fmtUnits(Number(shielded) / 10 ** payD)}
+          </button>
+        )}
+      </div>
+      <input id="curve-pay" className={input} inputMode="decimal" value={text} disabled={!!busy} onChange={(e) => setText(e.target.value)} placeholder="0.0" />
       <p className="mt-3 font-mono text-sm" data-testid="curve-quote">
         {q?.ok && !pastBound ? `≈ ${fmtUnits(Number(q.out) / 10 ** getD)} ${getSym}` : refused ? <span className="text-warn">{refused}</span> : "—"}
       </p>
@@ -363,11 +467,7 @@ export function CurveSwapCard({ pool, pair }: { pool: CurvePool; pair: Pair }) {
       <Button className="mt-4 w-full" loading={busy === "swap"} disabled={disabled} onClick={() => void swap()}>
         {label}
       </Button>
-      {!t.lastOk && (
-        <p className="mt-2 text-xs text-warn">
-          The pool&apos;s circuit refused your last request: below your minimum fill, over this epoch&apos;s flow cap, past the pool&apos;s price range, or more than your balance. Nothing moved.
-        </p>
-      )}
+      {!t.lastOk && (!t.sent || t.sent.kind === "swap") && <p className="mt-2 text-xs text-warn">{refusalText(t.sent)}</p>}
       <p className="mt-2 text-xs text-faint">
         {s.ordersInEpoch > 0
           ? `${s.ordersInEpoch} order${s.ordersInEpoch === 1 ? " is" : "s are"} already in this epoch. If any are on your side, your fill is lower than this quote; the minimum protects you.`
@@ -418,7 +518,11 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
   else if (add) {
     if (!offer) [label, disabled] = ["Enter an amount", true];
     else if (!minted?.ok) [label, disabled] = ["Too small to mint a share", true];
-    else if (!t.balance || offer.quote > t.balance.quote || offer.base > t.balance.base) [label, disabled] = ["Shield both tokens first", true];
+    else if (!t.balance) [label, disabled] = ["Can't read this balance", true];
+    else {
+      const short = [offer.base > t.balance.base && pair.base, offer.quote > t.balance.quote && pair.quote].filter(Boolean);
+      if (short.length) [label, disabled] = [`Not enough shielded ${short.join(" and ")}`, true];
+    }
   } else {
     if (!shares) [label, disabled] = ["Enter shares", true];
     else if (mine === null || shares > mine) [label, disabled] = ["More than your shares", true];
@@ -431,6 +535,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
     const owner = t.accountId;
     const key = t.key;
     const mxe = pool.mxeKey;
+    t.willSend({ kind: "lp" });
     const ok = await step(
       add ? "add" : "remove",
       async (offset) => [
@@ -445,11 +550,12 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
           order: encryptAmmLpOrder(key, mxe, order),
         }),
       ],
-      add ? "Liquidity added privately" : "Liquidity removed to your shielded balance",
+      () => (t.refused() ? null : add ? "Liquidity added privately" : "Liquidity removed to your shielded balance"),
       "Sealing your liquidity order for the Arcium cluster…",
       t.idle,
     );
-    if (ok) {
+    if (ok && t.refused()) toast.push({ tone: "warn", title: `${add ? "Add" : "Remove"} refused: nothing moved`, body: refusalText(t.sent) });
+    else if (ok) {
       setTyped({ isBase: typed.isBase, text: "" });
       setSharesText("");
     }
@@ -462,7 +568,8 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
     <Card title="Liquidity" flat className={card}>
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim" data-testid="curve-lp">
         <dt>Your shares</dt>
-        <dd className="text-right">{mine === null ? "—" : `${mine.toString()} (${pct(mine)})`}</dd>
+        {/* The pool's share total moves only at settle, so until then a fresh add or remove would read against the old total. */}
+        <dd className="text-right">{mine === null ? "—" : `${mine.toString()} (${t.ledger && !withdrawSettled(t.ledger, s) ? "updates at settle" : pct(mine)})`}</dd>
         <dt>Worth now</dt>
         <dd className="text-right">{value?.ok ? `${fmt(value.base, pair.bd)} ${pair.base} + ${fmt(value.quote, pair.qd)} ${pair.quote}` : "—"}</dd>
         <dt>Fee earned by LPs</dt>
@@ -534,7 +641,7 @@ export function CurveLiquidityCard({ pool, pair }: { pool: CurvePool; pair: Pair
       <Button variant="ghost" className="mt-3 w-full" loading={busy === "add" || busy === "remove"} disabled={disabled} onClick={() => void submit()}>
         {label}
       </Button>
-      {!t.lastOk && <p className="mt-2 text-xs text-warn">The pool&apos;s circuit refused your last request. Nothing moved.</p>}
+      {!t.lastOk && t.sent?.kind === "lp" && <p className="mt-2 text-xs text-warn">{refusalText(t.sent)}</p>}
       <p className="mt-2 text-xs text-faint">
         Sealed: nobody sees whether you added or removed, or how much. Priced against the reserves at this epoch&apos;s start; the reserves move when the epoch settles, and an
         unshield waits for that. Shares are worth a pro-rata part of both reserves, so their mix shifts as people trade.
