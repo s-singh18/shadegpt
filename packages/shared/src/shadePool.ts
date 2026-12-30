@@ -1259,16 +1259,29 @@ export interface PoolQuote {
 }
 
 /**
+ * What perps need from a pool's reserve (perps.rs `PerpView`; `perpHolds` in shadePerps.ts builds it).
+ * Prices are still set from the whole reserve: this only limits what may be paid out, and lowers what
+ * the shares are worth.
+ */
+export interface PerpHolds {
+  /** The part of each side swaps and withdrawals may use. */
+  free: { base: bigint; quote: bigint };
+  /** Owed to traders, in quote base units. */
+  owed: bigint;
+}
+
+/**
  * What an order fills at, given the pool's stored price and public reserves. A refused order
  * (balance short, over the delegate's cap, a dust output, or one the reserve can't pay) is
  * reported as `null` rather than a quote; `reserveOut` is checked here too so the browser refuses
- * before spending an MPC step.
+ * before spending an MPC step. On a pool with perps, pass `perps`: only the free part can pay.
  */
-export function quoteSwap(p: QuoteInputs, reserves: { base: bigint; quote: bigint }, buyBase: boolean, amountIn: bigint): PoolQuote | null {
+export function quoteSwap(p: QuoteInputs, reserves: { base: bigint; quote: bigint }, buyBase: boolean, amountIn: bigint, perps: PerpHolds | null = null): PoolQuote | null {
   const { ask, bid, spreadBps } = askBid(p, reserves.base, reserves.quote);
   const amountOut = buyBase ? buyOut(amountIn, ask, p.baseScale) : sellOut(amountIn, bid, p.baseScale);
   if (amountIn > 0n && amountOut === 0n) return null;
-  if (amountOut > (buyBase ? reserves.base : reserves.quote)) return null;
+  const free = perps?.free ?? reserves;
+  if (amountOut > (buyBase ? free.base : free.quote)) return null;
   return { buyBase, amountIn, amountOut, fillPrice: buyBase ? ask : bid, ask, bid, spreadBps };
 }
 
@@ -1403,6 +1416,13 @@ export function encryptAmmLpOrder(
 /** The reserve's value in quote base units: quote plus base at `price`, rounded down. */
 export const reserveValue = (reserveBase: bigint, reserveQuote: bigint, price: bigint, baseScale: bigint) => (reserveBase * price) / baseScale + reserveQuote;
 
+/** What all the shares are worth: the reserve's value, less what perp traders are owed. Floored at 0. */
+export function lpValue(reserves: { base: bigint; quote: bigint }, price: bigint, baseScale: bigint, perps: PerpHolds | null = null): bigint {
+  const rv = reserveValue(reserves.base, reserves.quote, price, baseScale);
+  const owed = perps?.owed ?? 0n;
+  return rv > owed ? rv - owed : 0n;
+}
+
 /** Shares minted for `value` (rounded down); 1:1 into a reserve with no shares or no value. */
 export function sharesForValue(value: bigint, totalShares: bigint, reserveValue: bigint): bigint {
   if (totalShares === 0n || reserveValue === 0n) return value;
@@ -1439,9 +1459,10 @@ export function quoteProvide(
   p: QuoteInputs & Pick<PoolState, "totalShares">,
   reserves: { base: bigint; quote: bigint },
   order: { add: boolean; isBase: boolean; amount: bigint },
+  perps: PerpHolds | null = null,
 ): ProvideQuote | null {
   const { ask, bid } = askBid(p, reserves.base, reserves.quote);
-  const rv = reserveValue(reserves.base, reserves.quote, p.price, p.baseScale);
+  const rv = lpValue(reserves, p.price, p.baseScale, perps);
   const ts = p.totalShares;
   if (rv === 0n || ts === 0n) return null;
   const { add, isBase, amount } = order;
@@ -1454,7 +1475,8 @@ export function quoteProvide(
   const value = (amount * rv) / ts;
   const out = isBase ? (value * p.baseScale) / ask : value;
   if (amount > 0n && out === 0n) return null;
-  if (out > (isBase ? reserves.base : reserves.quote)) return null;
+  const free = perps?.free ?? reserves;
+  if (out > (isBase ? free.base : free.quote)) return null;
   return { add, isBase, amount, out, value };
 }
 

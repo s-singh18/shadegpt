@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEVNET_SHADE_POOL_PROGRAM_ID } from "../src/shadePool";
-import { PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, indexesAt, liquidateIx, liquidationMids, refreshPerpPriceIx, settlePerpEpochIx, unpackPosition } from "../src/shadePerps";
+import { address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
+import { serializeLE } from "../src/arcium/cryptography";
+import { DEVNET_PERP_PARAMS, type Position, positionCommitment } from "../src/perps";
+import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, quoteSwap, x25519PublicKey } from "../src/shadePool";
+import {
+  PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, liquidateIx, liquidationMids, perpHolds, perpIx, readPositionOpening,
+  refreshPerpPriceIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
+} from "../src/shadePerps";
 import idl from "./fixtures/shade_pool.idl.json";
 
 /**
@@ -44,7 +50,7 @@ describe("shade_pool perps accounts", () => {
     const { data, at } = build("PerpBook");
     const b = decodePerpBook(data);
     expect(le(b.keeperX25519)).toBe(at("keeper_x25519"));
-    expect([b.maxPriceAgeSecs, b.liqCooldownSlots, b.startsAt, b.accruedAt]).toEqual(["params.max_price_age_secs", "params.liq_cooldown_slots", "starts_at", "accrued_at"].map(at));
+    expect([b.seedingSince, b.maxPriceAgeSecs, b.liqCooldownSlots, b.startsAt, b.accruedAt]).toEqual(["seeding_since", "params.max_price_age_secs", "params.liq_cooldown_slots", "starts_at", "accrued_at"].map(at));
     expect([b.params.openCloseFeeBps, b.params.liqFeeBps, b.params.maxUtilizationBps, b.params.addBufferBps, b.params.borrowBaseBpsPerHour, b.params.borrowSlopeBpsPerHour, b.params.maxProfitX100, b.params.kConfBps]).toEqual(
       ["open_close_fee_bps", "liq_fee_bps", "max_utilization_bps", "add_buffer_bps", "borrow_base_bps_per_hour", "borrow_slope_bps_per_hour", "max_profit_x100", "k_conf_bps"].map((f) => at(`params.${f}`)),
     );
@@ -62,7 +68,8 @@ describe("shade_pool perps accounts", () => {
     const { data, at } = build("PerpLedger");
     const l = decodePerpLedger(data);
     expect([l.keeperCopy.nonce, le(l.keeperCopy.ciphertexts[0]!), le(l.keeperCopy.ciphertexts[1]!), le(l.keeperKey)]).toEqual(["keeper_nonce", "keeper_copy[0]", "keeper_copy[1]", "keeper_key"].map(at));
-    expect([BigInt(l.slot), l.liquidatingSince]).toEqual([at("slot"), at("liquidating_since")]);
+    expect([l.opening.nonce, ...l.opening.ciphertexts.map(le), le(l.commitment)]).toEqual(["opening_nonce", ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `opening[${i}]`), "commitment"].map(at));
+    expect([BigInt(l.slot), l.epoch, l.liquidatingSince, l.lastCheckSlot]).toEqual(["slot", "epoch", "liquidating_since", "last_check_slot"].map(at));
     expect([l.used, l.exited]).toEqual([true, true]);
     expect(le(data.slice(PERP_LEDGER_POOL_OFFSET, PERP_LEDGER_POOL_OFFSET + 32))).toBe(at("pool"));
   });
@@ -107,6 +114,9 @@ describe("shade_pool perps instructions", () => {
     const ixs = {
       liquidate: await liquidateIx({ ...base, ledger: key(2), perpLedger: key(3), reserveBase: key(4), reserveQuote: key(5) }),
       settle_perp_epoch: await settlePerpEpochIx(base),
+      init_perp_ledger: await initPerpLedgerIx({ programId: cfg.programId, owner: key(0), pool: key(1), ledger: key(2), slot: 2 }),
+      perp: await perpIx({ cfg, owner: key(0), pool: key(1), offset: 258n, ledger: key(2), slot: 2, reserveBase: key(4), reserveQuote: key(5), order: { pubkey: new Uint8Array(32).fill(7), nonce: 9n, ciphertexts: [1, 2, 3, 4, 5].map((n) => new Uint8Array(32).fill(n)) } }),
+      exit_perp: await exitPerpIx({ programId: cfg.programId, owner: key(0), pool: key(1), perpLedger: key(3), reserveBase: key(4), reserveQuote: key(5), ownerBase: key(4), ownerQuote: key(5), opening: { position: { market: 2, isLong: true, size: 3n, entryPrice: 4n, collateral: 5n, borrowIndexAtOpen: 6n }, salt: 7n } }),
       refresh_perp_price: await refreshPerpPriceIx({ programId: cfg.programId, pool: key(1), priceUpdate: key(2), market: 2 }),
     };
     for (const [name, ix] of Object.entries(ixs)) {
@@ -117,5 +127,106 @@ describe("shade_pool perps instructions", () => {
     }
     expect(Array.from(ixs.liquidate.data!.slice(8))).toEqual([2, 1, 0, 0, 0, 0, 0, 0]);
     expect(Array.from(ixs.refresh_perp_price.data!.slice(8))).toEqual([2]);
+    expect(Array.from(ixs.init_perp_ledger.data!.slice(8))).toEqual([2]);
+    const n = (v: number, size: number) => Array.from(serializeLE(BigInt(v), size));
+    expect(Array.from(ixs.perp.data!.slice(8))).toEqual([...n(258, 8), ...Array(32).fill(7), ...n(9, 16), ...[1, 2, 3, 4, 5].flatMap((x) => Array(32).fill(x))]);
+    expect(Array.from(ixs.exit_perp.data!.slice(8))).toEqual([2, 1, ...n(3, 8), ...n(4, 8), ...n(5, 8), ...n(6, 8), ...n(7, 16)]);
+  });
+
+  /** A legacy or v0 transaction may be 1,232 bytes. */
+  it("fits a new slot's account, its order and the four rent claims runStep may add in one transaction", async () => {
+    const a = (n: number) => String(address(["SysvarC1ock11111111111111111111111111111111", "SysvarRent111111111111111111111111111111111", "Vote111111111111111111111111111111111111111", "Stake11111111111111111111111111111111111111", "Config1111111111111111111111111111111111111"][n]!));
+    const size = async (claims: number) => {
+      const ixs = [
+        ...(await Promise.all(Array.from({ length: claims }, (_, i) => claimComputationRentIx({ payer: a(0), clusterOffset: 456, offset: BigInt(i + 1) })))),
+        await initPerpLedgerIx({ programId: cfg.programId, owner: a(0), pool: a(1), ledger: a(2), slot: 0 }),
+        await perpIx({ cfg, owner: a(0), pool: a(1), ledger: a(2), slot: 0, reserveBase: a(3), reserveQuote: a(4), offset: 99n, order: encryptPerpOrder(new Uint8Array(32).fill(1), x25519PublicKey(new Uint8Array(32).fill(2)), { kind: "close" }) }),
+      ];
+      const tx = pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayer(address(a(0)), m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: a(1) as never, lastValidBlockHeight: 1n }, m),
+        (m) => appendTransactionMessageInstructions(ixs, m),
+      );
+      return getTransactionEncoder().encode(compileTransaction(tx)).length;
+    };
+    expect(await size(4)).toBeLessThanOrEqual(1_232);
+  });
+});
+
+describe("perps orders and positions", () => {
+  const owner = new Uint8Array(32).fill(3);
+  const mxe = new Uint8Array(32).fill(4);
+  const mxeSide = ledgerCipher(mxe, x25519PublicKey(owner));
+  const nonce = new Uint8Array(16).fill(5);
+  const opened = (o: Parameters<typeof encryptPerpOrder>[2]) => {
+    const e = encryptPerpOrder(owner, x25519PublicKey(mxe), o, nonce);
+    expect(e.pubkey).toEqual(x25519PublicKey(owner));
+    return mxeSide.decrypt(e.ciphertexts.map((c) => Array.from(c)), serializeLE(e.nonce, 16));
+  };
+  it("seals orders the MXE's key opens, with zeros where a field isn't used", () => {
+    expect(opened({ kind: "open", market: 2, isLong: true, size: 11n, collateral: 12n })).toEqual([0n, 2n, 1n, 11n, 12n]);
+    expect(opened({ kind: "close" })).toEqual([1n, 0n, 0n, 0n, 0n]);
+    expect(opened({ kind: "add", collateral: 13n })).toEqual([2n, 0n, 0n, 0n, 13n]);
+    expect(() => opened({ kind: "open", market: 3, isLong: true, size: 1n, collateral: 1n })).toThrow("market");
+    expect(() => opened({ kind: "add", collateral: 1n << 64n })).toThrow("range");
+  });
+  it("opens the owner's position only when it matches the commitment", () => {
+    const position: Position = { market: 1, isLong: false, size: 5n, entryPrice: 6n, collateral: 7n, borrowIndexAtOpen: 8n };
+    const salt = (1n << 100n) + 9n;
+    const cts = mxeSide.encrypt([1n, 0n, 5n, 6n, 7n, 8n, salt, 0n], nonce).map((c) => Uint8Array.from(c));
+    const l = { used: true, opening: { nonce: BigInt("0x" + "05".repeat(16)), ciphertexts: cts }, commitment: positionCommitment(position, salt) };
+    const cipher = ledgerCipher(owner, x25519PublicKey(mxe));
+    expect(readPositionOpening(l, cipher)).toEqual({ position, salt, ok: false });
+    expect(readPositionOpening({ ...l, commitment: positionCommitment(position, salt + 1n) }, cipher)).toBeNull();
+    expect(readPositionOpening({ ...l, used: false }, cipher)).toBeNull();
+    expect(readPositionOpening(l, ledgerCipher(new Uint8Array(32).fill(6), x25519PublicKey(mxe)))).toBeNull();
+  });
+});
+
+describe("quotes on a pool with perps", () => {
+  const U = 1_000_000n;
+  const E9 = 1_000_000_000n;
+  // A skewed pool, so a price taken from the free part instead of the whole reserve would show.
+  const pool = { ...DEVNET_APP_POOL_PARAMS, baseScale: E9, price: 100n * U, confBps: 5, pricePublishTime: 1_000n, totalShares: 40_000n * U };
+  const reserves = { base: 300n * E9, quote: 20_000n * U };
+  const zero = { longSize: 0n, longEntryValue: 0n, longCollateral: 0n, shortSize: 0n, shortEntryValue: 0n, shortCollateral: 0n };
+  const book = {
+    ...decodePerpBook(build("PerpBook").data),
+    params: DEVNET_PERP_PARAMS,
+    maxPriceAgeSecs: 60n,
+    prices: [{ price: 1n, confBps: 0, publishTime: 1n }, { price: 50_000n * U, confBps: 5, publishTime: 1_000n }, { price: 2_000n * U, confBps: 5, publishTime: 900n }],
+    holdQuote: 17_000n * U,
+    holdBase: 240n * E9,
+    // A SOL long opened at 90 with 500 USDC: owed 500 + 10 × 10.
+    revealed: [{ ...zero, longSize: 10n * E9, longEntryValue: 900n * U, longCollateral: 500n * U }, zero, zero],
+  };
+  const holds = perpHolds(book, reserves, pool)!;
+
+  it("takes what traders are owed and what must stay from the book", () => {
+    expect(holds).toEqual({ free: { base: 60n * E9, quote: 3_000n * U }, owed: 600n * U });
+    expect(perpHolds(null, reserves, pool)).toBeNull();
+    expect(lpValue(reserves, pool.price, E9, holds)).toBe(50_000n * U - 600n * U);
+    expect(lpValue(reserves, pool.price, E9, { ...holds, owed: 60_000n * U })).toBe(0n);
+  });
+  it("prices swaps on the whole reserve, and pays only from the free part", () => {
+    expect(quoteSwap(pool, reserves, true, 1_000n * U, holds)).toEqual(quoteSwap(pool, reserves, true, 1_000n * U));
+    expect(quoteSwap(pool, holds.free, true, 1_000n * U)!.ask).not.toBe(quoteSwap(pool, reserves, true, 1_000n * U)!.ask);
+    expect(quoteSwap(pool, reserves, false, 31n * E9)).not.toBeNull();
+    expect(quoteSwap(pool, reserves, false, 31n * E9, holds)).toBeNull();
+  });
+  it("prices shares net of what traders are owed, and pays only from the free part", () => {
+    const add = { add: true, isBase: false, amount: 100n * U };
+    expect(quoteProvide(pool, reserves, add, holds)!.out).toBe((100n * U * pool.totalShares) / (49_400n * U));
+    expect(quoteProvide(pool, reserves, add)!.out).toBe((100n * U * pool.totalShares) / (50_000n * U));
+    const remove = { add: false, isBase: false, amount: 3_000n * U }; // worth 3,705
+    expect(quoteProvide(pool, reserves, remove)).not.toBeNull();
+    expect(quoteProvide(pool, reserves, remove, holds)).toBeNull();
+  });
+  it("names the markets without a usable price: all for an order, only open ones to move liquidity", () => {
+    expect(unpricedMarkets(book, pool, 1_000n)).toEqual([2]);
+    expect(unpricedMarkets(book, pool, 1_000n, true)).toEqual([]);
+    expect(unpricedMarkets(book, pool, 1_061n, true)).toEqual([0]);
+    expect(unpricedMarkets(book, { ...pool, confBps: 51 }, 1_000n, true)).toEqual([0]);
   });
 });
