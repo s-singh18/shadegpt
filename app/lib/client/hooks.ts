@@ -3,7 +3,7 @@
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
 import { SHADE_POOL, ledgerKeyFor, readLedger, readPool, subscribeLedgerKey } from "./shadePool";
-import { readCurveLedger, readCurvePool, readCurvePools, readWalletMints } from "./ammPools";
+import { loadCurvePool, readCurveLedger, readCurvePools, readWalletMints } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
@@ -196,7 +196,7 @@ export function useCurvePools() {
 
 /** One curve pool, by address. */
 export function useCurvePool(addr: string) {
-  const load = useCallback(() => readCurvePool(addr), [addr]);
+  const load = useCallback(() => loadCurvePool(addr), [addr]);
   return usePolling(SHADE_POOL ? pollKeys.curvePool(addr) : null, SHADE_POOL ? load : null, 6_000);
 }
 

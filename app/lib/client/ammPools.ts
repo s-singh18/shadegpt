@@ -100,6 +100,28 @@ export async function readCurvePool(addr: string): Promise<CurvePool | null> {
   return p ?? null;
 }
 
+/**
+ * The pool page's read: like readCurvePool, but says why an address has no curve pool to show, so
+ * the page can say so instead of waiting for one forever.
+ */
+export async function loadCurvePool(addr: string): Promise<CurvePool> {
+  if (!isBase58Address(addr)) throw new Error("That isn't a Solana address.");
+  const [data] = await accounts([addr]);
+  if (!data) throw new Error("Nothing is at this address on this cluster.");
+  let state: PoolState;
+  try {
+    state = decodePool(data);
+  } catch {
+    throw new Error("This address isn't a shade_pool pool.");
+  }
+  if (!isCurvePool(state)) throw new Error("This is an oracle-priced pool, not a curve pool. Open it from the pools list.");
+  const [p] = await withDetails([{ address: addr, state }]);
+  if (!p) throw new Error("Couldn't read the pool's details.");
+  return p;
+}
+
+const isBase58Address = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
+
 async function withDetails(pools: { address: string; state: PoolState }[]): Promise<CurvePool[]> {
   const cfg = SHADE_POOL!;
   const configs = await Promise.all(pools.map((p) => ammConfigAddress(cfg.programId, p.address)));
@@ -145,13 +167,24 @@ export type PoolIndex = { ok: true; index: bigint; prevPool?: string } | { ok: f
  */
 export async function nextPoolIndex(baseMint: string, quoteMint: string, feeBps: bigint): Promise<PoolIndex> {
   const cfg = SHADE_POOL!;
-  const [slotData] = await accounts([await ammSlotAddress(cfg.programId, baseMint, quoteMint, feeBps)]);
-  if (!slotData) return { ok: true, index: 0n };
-  const slot = decodeAmmSlot(slotData);
-  const [poolData] = await accounts([slot.currentPool]);
-  const live = poolData ? decodePool(poolData) : null;
-  if (live && !live.exitMode && live.totalShares > MIN_LOCKED_SHARES)
-    return { ok: false, reason: `A pool at this fee already runs for this pair (${slot.currentPool.slice(0, 4)}…). Add to it, or pick another fee.` };
+  const [slotData, reverseData] = await accounts([
+    await ammSlotAddress(cfg.programId, baseMint, quoteMint, feeBps),
+    await ammSlotAddress(cfg.programId, quoteMint, baseMint, feeBps),
+  ]);
+  const slot = slotData ? decodeAmmSlot(slotData) : null;
+  // The program keys a slot by (base, quote, fee), so the same two tokens the other way round would
+  // open a second market at this fee and split its liquidity. The app refuses that.
+  const reverse = reverseData ? decodeAmmSlot(reverseData) : null;
+  const isLive = async (addr: string | undefined) => {
+    if (!addr) return false;
+    const [d] = await accounts([addr]);
+    const p = d ? decodePool(d) : null;
+    return !!p && !p.exitMode && p.totalShares > MIN_LOCKED_SHARES;
+  };
+  if (reverse && (await isLive(reverse.currentPool)))
+    return { ok: false, reason: `A pool at this fee already runs for these two tokens the other way round (${reverse.currentPool.slice(0, 4)}…). Add to it, or pick another fee.` };
+  if (!slot) return { ok: true, index: 0n };
+  if (await isLive(slot.currentPool)) return { ok: false, reason: `A pool at this fee already runs for this pair (${slot.currentPool.slice(0, 4)}…). Add to it, or pick another fee.` };
   return { ok: true, index: slot.currentIndex + 1n, prevPool: slot.currentPool };
 }
 

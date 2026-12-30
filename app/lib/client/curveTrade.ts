@@ -11,11 +11,23 @@ export const DEFAULT_SLIPPAGE_BPS = 100;
 
 /** Base units for a typed amount at `decimals`, rounded down; null when it isn't a positive number. */
 export function parseUnits(text: string, decimals: number): bigint | null {
-  const t = text.trim();
+  const t = plainDecimal(text.trim());
   if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
   const [w = "0", f = ""] = t.split(".");
   const n = BigInt((w || "0") + (f + "0".repeat(decimals)).slice(0, decimals));
   return n > 0n ? n : null;
+}
+
+/**
+ * Commas as the app prints numbers (en-US): "1,000" and "1,234.5" are thousands groups and drop out,
+ * so a pasted amount keeps its size (a group never starts with 0: "0,001" is a decimal). A lone comma with no dot ("1,5") is a decimal comma. Parsing
+ * reads the text as typed, rather than rewriting it on each keystroke, so "1," on the way to "1,000"
+ * never turns into "1.".
+ */
+function plainDecimal(t: string): string {
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(t)) return t.replaceAll(",", "");
+  if (/^\d*,\d*$/.test(t)) return t.replace(",", ".");
+  return t;
 }
 
 /** Base units as a plain decimal string for an input (never "1e-7"). */
@@ -57,4 +69,26 @@ export function pairedAmount(amount: bigint, reserveThis: bigint, reserveOther: 
 export function sharesFraction(shares: bigint, pct: number): bigint {
   if (!Number.isInteger(pct) || pct <= 0 || pct > 100) throw new Error("percentage out of range");
   return (shares * BigInt(pct)) / 100n;
+}
+
+/** Rent for a new curve pool's accounts (about 0.02 SOL, as the create page says). */
+export const CREATE_RENT_LAMPORTS = 20_000_000n;
+
+/**
+ * Why the wallet can't fund a new pool, or null: each side comes from the wallet (native SOL for
+ * wrapped SOL, which the create wraps), and native SOL also pays the rent and keeps the fee reserve.
+ */
+export function createShortfall(p: {
+  baseMint: string;
+  quoteMint: string;
+  baseAmount: bigint;
+  quoteAmount: bigint;
+  held: { base: bigint; quote: bigint; sol: bigint };
+  wsolMint: string;
+}): { token: "base" | "quote" } | { token: "sol"; needed: bigint } | null {
+  if (p.baseMint !== p.wsolMint && p.held.base < p.baseAmount) return { token: "base" };
+  if (p.quoteMint !== p.wsolMint && p.held.quote < p.quoteAmount) return { token: "quote" };
+  const needed =
+    (p.baseMint === p.wsolMint ? p.baseAmount : 0n) + (p.quoteMint === p.wsolMint ? p.quoteAmount : 0n) + CREATE_RENT_LAMPORTS + SOL_FEE_RESERVE_LAMPORTS;
+  return p.held.sol < needed ? { token: "sol", needed } : null;
 }
