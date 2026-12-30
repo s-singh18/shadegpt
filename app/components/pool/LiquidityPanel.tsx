@@ -4,16 +4,18 @@
 // else's (at the pool's value per share), so it can take back only what its shares are worth.
 // The LP is whichever wallet created the pool (init_pool is permissionless; an admin gate is a
 // pre-mainnet item, solana/pool/README.md). Collapsed unless there is no pool yet.
+import { setPerpsPausedIx } from "@shade/shared/shadePerps";
 import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initHubCustodyIx, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
 import { readHubFor } from "@/lib/client/ammPools";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf, liquidityBlock, liquidityPrices, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits, useNow } from "../ui";
+import { PerpsSetup } from "./PerpsSetup";
 import { poolStats } from "./stats";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
 
@@ -54,7 +56,7 @@ export function LiquidityPanel() {
         // Shares are priced at the pool's value, so base needs a fresh price (the program refuses
         // a stale one whenever base is moved or already in the pool).
         const needsPrice = isBase || pool.reserves.base > 0n;
-        if (needsPrice && postsPrice(pool)) await postFreshPrice();
+        if (needsPrice && postsPrice(pool)) await postFreshPrice(liquidityPrices(pool));
         return liquidityFromWalletIxs({
           cfg,
           lp,
@@ -64,7 +66,7 @@ export function LiquidityPanel() {
           add,
           isBase,
           amount,
-          before: needsPrice ? priceRefreshIxs(pool) : [],
+          before: needsPrice ? await priceRefreshIxs(pool, liquidityPrices(pool)) : [],
         });
       },
       `${add ? "Added" : "Removed"} ${fmtUnits(human(amount, side))} ${side} ${add ? "to" : "from"} the pool`,
@@ -218,6 +220,28 @@ export function LiquidityPanel() {
               </div>
               {locked && <p className="text-xs text-warn">More than is free: the rest is held for open perps trades.</p>}
               {perpsBlock && <p className="text-xs text-warn">{perpsBlock}</p>}
+              {!pool.perps && <PerpsSetup pool={pool} />}
+              {pool.perps && (
+                <div className="space-y-2 border-t border-dashed border-line pt-3">
+                  <p className="text-xs text-faint">
+                    {pool.perps.paused ? "New perps positions are paused." : "Pausing stops new perps positions at once."} Traders can still close and add collateral, and liquidations go on.
+                  </p>
+                  <Button
+                    variant="ghost"
+                    loading={busy === "pause"}
+                    disabled={!!busy}
+                    onClick={() =>
+                      void send(
+                        "pause",
+                        async () => [await setPerpsPausedIx({ programId: cfg.programId, lpAuthority: accountId!, pool: pool.address, paused: !pool.perps!.paused })],
+                        pool.perps!.paused ? "New positions resumed" : "New positions paused",
+                      )
+                    }
+                  >
+                    {pool.perps.paused ? "Resume new positions" : "Pause new positions"}
+                  </Button>
+                </div>
+              )}
               {!epochEmpty && <p className="text-xs text-faint">Taking liquidity back waits for an empty epoch, so no order in flight can be counting on it.</p>}
             </div>
           ) : (

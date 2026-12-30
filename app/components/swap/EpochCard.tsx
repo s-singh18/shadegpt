@@ -3,7 +3,7 @@
 // flow and moves that net between users' private balances and the pool's liquidity. Settling is
 // permissionless: the agent's keeper does it, and so can anyone here. Shown in the Swap page's
 // details and the pool page's "Epoch" tab.
-import { settlePerpEpochIx } from "@shade/shared/shadePerps";
+import { perpComputeLimitIx, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import { settleEpochIx } from "@shade/shared/shadePool";
 import { SHADE_POOL, readPool } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
@@ -33,7 +33,7 @@ export function EpochBody() {
   const settle = (first: boolean) =>
     void step(
       "settle",
-      async (offset) => [await (pool.perps ? settlePerpEpochIx : settleEpochIx)({ cfg, payer: accountId!, pool: pool.address, offset })],
+      async (offset) => [...(pool.perps ? [perpComputeLimitIx()] : []), await (pool.perps ? settlePerpEpochIx : settleEpochIx)({ cfg, payer: accountId!, pool: pool.address, offset })],
       first ? "First epoch started" : "Epoch settled",
       first ? "Starting the pool's first epoch…" : "Settling the epoch…",
       async () => {

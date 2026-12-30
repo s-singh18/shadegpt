@@ -3,7 +3,7 @@
 // the program's IDL in test/shadePerps.test.ts.
 import { AccountRole, type Address, type Instruction, address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
-import { type BorrowIndexes, MARKETS, type OpenInterest, type PerpParams, type Position, U64_MAX, advanceBorrowIndex, positionCommitment, swappableReserves, traderLiability } from "./perps";
+import { type BorrowIndexes, MARKETS, type OpenInterest, type PerpParams, type Position, U64_MAX, advanceBorrowIndex, checkPerpParams, checkPerpParamsChange, positionCommitment, swappableReserves, traderLiability } from "./perps";
 import { type PerpHolds, type PoolState, Reader, type ShadePoolConfig, type StoredOpening, expectDiscriminator, ledgerCipher, perpBookAddress, queueAccounts, x25519PublicKey } from "./shadePool";
 import { SYSTEM_PROGRAM, ixDiscriminator } from "./vault";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
@@ -58,10 +58,32 @@ export interface PerpBookState {
   holdQuote: bigint;
   holdBase: bigint;
   revealed: OpenInterest[];
+  /** No new positions, until the LP authority resumes them. Closing and adding collateral still work. */
+  paused: boolean;
+  /** Announced parameters, and the unix second from which anyone may apply them. Null when none are waiting. */
+  next: { params: PerpParams; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint; at: bigint } | null;
 }
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const times = <T>(n: number, f: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => f(i));
+
+function readParams(r: Reader) {
+  const [openCloseFeeBps, liqFeeBps, maxUtilizationBps, addBufferBps, borrowBaseBpsPerHour, borrowSlopeBpsPerHour, maxProfitX100, kConfBps] = times(8, () => BigInt(r.u16())) as [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
+  const maxPriceAgeSecs = r.u64();
+  const liqCooldownSlots = r.u64();
+  const minValueQuote = r.u64();
+  const feedIds: string[] = [];
+  const markets = times(MARKETS, (i) => {
+    feedIds.push(hex(r.bytes(32)));
+    const maxConfBps = BigInt(r.u16());
+    const spreadBps = BigInt(r.u16());
+    const maxLeverageX100 = BigInt(r.u16());
+    const maintMarginBps = BigInt(r.u16());
+    return { symbol: SYMBOLS[i]!, baseBacked: i === 0, maxLeverageX100, maintMarginBps, maxSideValueQuote: r.u64(), spreadBps, maxConfBps };
+  });
+  const params: PerpParams = { openCloseFeeBps, liqFeeBps, maxUtilizationBps, addBufferBps, borrowBaseBpsPerHour, borrowSlopeBpsPerHour, maxProfitX100, kConfBps, minValueQuote, markets };
+  return { params, maxPriceAgeSecs, liqCooldownSlots, feedIds };
+}
 
 export function decodePerpBook(data: Uint8Array): PerpBookState {
   expectDiscriminator(data, "PerpBook");
@@ -76,19 +98,7 @@ export function decodePerpBook(data: Uint8Array): PerpBookState {
   r.key(); // next_keeper
   r.bytes(32); // next_keeper_x25519
   r.i64(); // next_keeper_at
-  const [openCloseFeeBps, liqFeeBps, maxUtilizationBps, addBufferBps, borrowBaseBpsPerHour, borrowSlopeBpsPerHour, maxProfitX100, kConfBps] = times(8, () => BigInt(r.u16())) as [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint];
-  const maxPriceAgeSecs = r.u64();
-  const liqCooldownSlots = r.u64();
-  const feedIds: string[] = [];
-  const markets = times(MARKETS, (i) => {
-    feedIds.push(hex(r.bytes(32)));
-    const maxConfBps = BigInt(r.u16());
-    const spreadBps = BigInt(r.u16());
-    const maxLeverageX100 = BigInt(r.u16());
-    const maintMarginBps = BigInt(r.u16());
-    return { symbol: SYMBOLS[i]!, baseBacked: i === 0, maxLeverageX100, maintMarginBps, maxSideValueQuote: r.u64(), spreadBps, maxConfBps };
-  });
-  const params: PerpParams = { openCloseFeeBps, liqFeeBps, maxUtilizationBps, addBufferBps, borrowBaseBpsPerHour, borrowSlopeBpsPerHour, maxProfitX100, kConfBps, markets };
+  const { params, maxPriceAgeSecs, liqCooldownSlots, feedIds } = readParams(r);
   const startsAt = r.i64();
   const prices = times(MARKETS, () => ({ price: r.u64(), confBps: r.u16(), publishTime: r.i64() }));
   const indexes = { quote: r.u64(), base: r.u64() };
@@ -99,7 +109,11 @@ export function decodePerpBook(data: Uint8Array): PerpBookState {
   const holdQuote = r.u64();
   const holdBase = r.u64();
   const revealed = times(MARKETS, () => ({ longSize: r.u64(), longEntryValue: r.u64(), longCollateral: r.u64(), shortSize: r.u64(), shortEntryValue: r.u64(), shortCollateral: r.u64() }));
-  return { pool, seeded, seedingSince, keeper, keeperX25519, params, feedIds, maxPriceAgeSecs, liqCooldownSlots, startsAt, prices, indexes, accruedAt, utilQuoteBps, utilBaseBps, openCapQuote, holdQuote, holdBase, revealed };
+  const paused = r.bool();
+  const waiting = readParams(r);
+  const at = r.i64();
+  const next = at === 0n ? null : { params: waiting.params, maxPriceAgeSecs: waiting.maxPriceAgeSecs, liqCooldownSlots: waiting.liqCooldownSlots, at };
+  return { paused, next, pool, seeded, seedingSince, keeper, keeperX25519, params, feedIds, maxPriceAgeSecs, liqCooldownSlots, startsAt, prices, indexes, accruedAt, utilQuoteBps, utilBaseBps, openCapQuote, holdQuote, holdBase, revealed };
 }
 
 /** Both borrow indexes at `now` (perps.rs `PerpBook::indexes`). */
@@ -275,6 +289,15 @@ export function encryptPerpOrder(x25519Secret: Uint8Array, mxeX25519: Uint8Array
 const u64 = (n: bigint) => serializeLE(n, 8);
 const data = (name: string, ...args: Uint8Array[]) => Uint8Array.from([ixDiscriminator(name), ...args].flatMap((x) => Array.from(x)));
 
+/**
+ * Goes first in every transaction that queues a perps computation. Queuing one takes close to the 200,000
+ * compute units an instruction gets by default, and how close depends on the accounts' addresses, so without
+ * this an order, settle or liquidation sent alone sometimes fails.
+ */
+export function perpComputeLimitIx(): Instruction {
+  return { programAddress: address("ComputeBudget111111111111111111111111111111"), data: Uint8Array.from([2, ...serializeLE(600_000n, 4)]) };
+}
+
 /** The account for one position. An owner has `PERP_SLOTS` of them, and any can hold any market. */
 export async function initPerpLedgerIx(p: { programId: string; owner: string; pool: string; ledger: string; slot: number }): Promise<Instruction> {
   if (!Number.isInteger(p.slot) || p.slot < 0 || p.slot >= PERP_SLOTS) throw new Error("no such slot");
@@ -289,6 +312,53 @@ export async function initPerpLedgerIx(p: { programId: string; owner: string; po
       meta(SYSTEM_PROGRAM, R),
     ],
     data: data("init_perp_ledger", Uint8Array.of(p.slot)),
+  };
+}
+
+/** `PerpParams` as the program reads it. */
+function perpParamsBytes(p: { params: PerpParams; feedIds: string[]; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint }): Uint8Array[] {
+  const x = p.params;
+  const u16 = (n: bigint) => serializeLE(n, 2);
+  if (p.feedIds.length !== MARKETS || p.feedIds.some((f) => !/^[0-9a-f]{64}$/.test(f))) throw new Error("one 32-byte hex feed id per market");
+  return [
+    ...[x.openCloseFeeBps, x.liqFeeBps, x.maxUtilizationBps, x.addBufferBps, x.borrowBaseBpsPerHour, x.borrowSlopeBpsPerHour, x.maxProfitX100, x.kConfBps].map(u16),
+    ...[p.maxPriceAgeSecs, p.liqCooldownSlots, x.minValueQuote].map(u64),
+    ...x.markets.flatMap((m, i) => [Uint8Array.from(p.feedIds[i]!.match(/../g)!, (h) => parseInt(h, 16)), ...[m.maxConfBps, m.spreadBps, m.maxLeverageX100, m.maintMarginBps].map(u16), u64(m.maxSideValueQuote)]),
+  ];
+}
+
+/** The LP authority: turn perps on for an oracle pool, for good. `keeper` liquidates, and can read every position. */
+export async function initPerpsIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; params: PerpParams; feedIds: string[]; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint; keeper: string; keeperX25519: Uint8Array }): Promise<Instruction> {
+  const bad = checkPerpParams(p.params);
+  if (bad) throw new Error(bad);
+  if (p.keeperX25519.length !== 32 || p.keeperX25519.every((b) => b === 0)) throw new Error("the keeper's x25519 key must be 32 bytes, not all zero");
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.lpAuthority, WS), meta(p.pool, W), meta(await perpBookAddress(p.programId, p.pool), W), meta(p.reserveBase, R), meta(p.reserveQuote, R), meta(SYSTEM_PROGRAM, R)],
+    data: data("init_perps", ...perpParamsBytes(p), Uint8Array.from(getAddressEncoder().encode(address(p.keeper))), p.keeperX25519),
+  };
+}
+
+const manageAccounts = async (p: { programId: string; lpAuthority: string; pool: string }) => [meta(p.lpAuthority, RS), meta(p.pool, R), meta(await perpBookAddress(p.programId, p.pool), W)];
+
+/** The LP authority: stop or resume new positions, at once. */
+export async function setPerpsPausedIx(p: { programId: string; lpAuthority: string; pool: string; paused: boolean }): Promise<Instruction> {
+  return { programAddress: address(p.programId), accounts: await manageAccounts(p), data: data("set_perps_paused", Uint8Array.of(p.paused ? 1 : 0)) };
+}
+
+/** The LP authority: announce new parameters. They apply a day later, once anyone sends `applyPerpParamsIx`. */
+export async function setPerpParamsIx(p: { programId: string; lpAuthority: string; pool: string; book: Pick<PerpBookState, "params" | "feedIds">; next: { params: PerpParams; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint } }): Promise<Instruction> {
+  const bad = checkPerpParamsChange(p.book.params, p.next.params);
+  if (bad) throw new Error(bad);
+  return { programAddress: address(p.programId), accounts: await manageAccounts(p), data: data("set_perp_params", ...perpParamsBytes({ ...p.next, feedIds: p.book.feedIds })) };
+}
+
+/** Put announced parameters in force, once their wait is over. Anyone may. */
+export async function applyPerpParamsIx(p: { programId: string; pool: string; reserveBase: string; reserveQuote: string }): Promise<Instruction> {
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.pool, R), meta(await perpBookAddress(p.programId, p.pool), W), meta(p.reserveBase, R), meta(p.reserveQuote, R)],
+    data: data("apply_perp_params"),
   };
 }
 

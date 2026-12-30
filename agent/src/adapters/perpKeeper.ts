@@ -27,6 +27,8 @@ import {
   decodePerpLedger,
   indexesAt,
   liquidateIx,
+  perpComputeLimitIx,
+  applyPerpParamsIx,
   liquidationMids,
   openKeeperCopy,
   refreshPerpPriceIx,
@@ -54,6 +56,8 @@ export interface PerpKeeperVenue {
   now(): bigint;
   /** Post fresh prices for every market and copy them into the book. */
   refreshPrices(signerSecret: Uint8Array, view: { pool: PoolView; book: PerpBookState }): Promise<void>;
+  /** Put announced parameters in force once their wait is over. */
+  applyParams(signerSecret: Uint8Array, pool: PoolView): Promise<void>;
   /** Queue one liquidation check. */
   liquidate(signerSecret: Uint8Array, pool: PoolView, target: PerpAccount): Promise<{ offset: bigint }>;
   claimRent(signerSecret: Uint8Array, offset: bigint): Promise<boolean>;
@@ -92,11 +96,16 @@ export class RpcPerpKeeperVenue extends RpcShadePoolVenue implements PerpKeeperV
     await this.send(signerSecret, await Promise.all(accounts.map((priceUpdate, market) => refreshPerpPriceIx({ programId: this.cfg.programId, pool: pool.address, priceUpdate, market }))));
   }
 
+  async applyParams(signerSecret: Uint8Array, pool: PoolView): Promise<void> {
+    const { reserveBase, reserveQuote } = pool.state;
+    await this.send(signerSecret, [await applyPerpParamsIx({ programId: this.cfg.programId, pool: pool.address, reserveBase, reserveQuote })]);
+  }
+
   async liquidate(signerSecret: Uint8Array, pool: PoolView, target: PerpAccount) {
     const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
     const offset = randomComputationOffset();
     const { reserveBase, reserveQuote } = pool.state;
-    await this.send(signerSecret, [await liquidateIx({ cfg: this.cfg, payer: signer.address, pool: pool.address, ledger: target.state.ledger, perpLedger: target.address, reserveBase, reserveQuote, offset })]);
+    await this.send(signerSecret, [perpComputeLimitIx(), await liquidateIx({ cfg: this.cfg, payer: signer.address, pool: pool.address, ledger: target.state.ledger, perpLedger: target.address, reserveBase, reserveQuote, offset })]);
     return { offset };
   }
 }
@@ -153,6 +162,7 @@ export class LiquidationKeeper {
   private cipher: ReturnType<typeof ledgerCipher> | null = null;
   private readAt = 0;
   private refreshedAt = 0;
+  private appliedAt = -Infinity;
   /** When each position was last sent, by address. */
   private readonly sentAt = new Map<string, number>();
   private readonly unclaimed: bigint[] = [];
@@ -202,6 +212,16 @@ export class LiquidationKeeper {
     if (!view) return stop("no-perps");
     if (view.pool.state.exitMode) return stop("exit-mode");
     if (view.book.keeper !== this.signer || hex(view.book.keeperX25519) !== this.sealKey) return stop("not-keeper");
+    // Anyone may apply a change once its day is up; this makes sure someone does.
+    if (view.book.next && this.venue.now() >= view.book.next.at && this.opts.executionEnabled && clock - this.appliedAt >= this.retryMs()) {
+      this.appliedAt = clock;
+      try {
+        await this.venue.applyParams(this.keys.signer, view.pool);
+        view = (await this.venue.perps()) ?? view;
+      } catch {
+        report.failed += 1;
+      }
+    }
     if (!view.book.seeded) return false;
 
     if (this.busyNow || clock - this.readAt >= (this.opts.positionsEveryMs ?? 10_000)) await this.read(view.pool.address, clock);

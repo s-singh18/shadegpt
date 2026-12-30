@@ -152,6 +152,19 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 
 **Accounts.** `PerpBook` (`["perp_book", pool]`): the encrypted totals, parameters, prices, borrow indexes, limits, keeper. `PerpLedger` (`["perp", ledger, slot]`): one position, up to three per owner. `Pool` and `Ledger` keep their layout, so existing pools load unchanged. `swap`, `provide`, `settle_epoch`, `seed_liquidity`, `remove_liquidity`, `enter_exit_mode`, `exit_withdraw` and `exit_redeem` now also take the book's address, last. It is a PDA, so it can't be left out, and it is an empty account on a pool without perps. A client that already passes it works with the older program too, which ignores the extra account.
 
+**Safety controls**, all signed by the pool's `lp_authority`:
+- **Pause** (`set_perps_paused`) refuses new positions, at once. Closing, adding collateral and liquidation carry on. An order is sealed, so the program can't tell which ones open: it gives the circuit a cap of 0 for every market instead. An open sent while paused therefore comes back refused, with nothing charged.
+- **New settings** (`set_perp_params`) are announced on chain and wait a day (`PARAMS_DELAY_SECS`; 3 s on localnet). Then anyone may `apply_perp_params`, and the liquidation keeper does. The Perps and Provide pages show what is coming and when. Borrow is charged at the old rate up to the switch. The limits follow at once between epochs, otherwise at the next settle. The wait covers changes that hurt an open position, such as a higher maintenance margin, so its owner can close first.
+- **What can't change:** the price feeds, and the 100% profit cap that the locked USDC relies on (`FixedParam`). A market cap of 0 closes that market to new positions.
+- **A limit on positions.** Every position is worth at least `min_value` when it opens (checked in the circuit), and the caps of all markets together may be at most 100 times that (`MAX_SIDE_POSITIONS`). So at most 100 positions can face the same way. On devnet settings: $30 at least, $1,000 a side in each market.
+- **Pinned feeds.** On a pool priced by Pyth, `init_perps` accepts only Pyth's BTC/USD and ETH/USD feeds (`PINNED_FEEDS`).
+
+**Turning perps on.** `/pool/sol-usdc` → **Admin** tab → **Pool admin** → **Set up perps**, for the pool's LP wallet only (`app/components/pool/PerpsSetup.tsx`, checks in `app/lib/perps/setup.ts`). It asks for the keeper's two public keys, which the agent prints at boot with `PERP_KEEPER=1`, the smallest position and each market's cap. It can't be undone, and afterwards the pool settles only with the perps circuits, so the form refuses until those are registered and an epoch has just settled. It warns when the pool is too small for one position, when other LPs get their day's notice, and when the exit periods will be raised.
+
+**Exit periods.** `init_perps` raises the pool's `stall_slots` and `lp_exit_delay_slots` to at least 216,000 slots, about a day (`MIN_STALL_SLOTS`; 20 slots on localnet). It never shortens them. Exit mode is one-way and freezes open positions, so a short outage must not be enough for it, and the second period is how long owners have to claim positions before LPs may take what is left. The cost: if the cluster really is gone, everyone in the pool, not only traders, waits a day to get out, and positions can't be closed or liquidated meanwhile.
+
+**Compute units.** Queuing an order or a liquidation takes about 160,000 to 185,000, close to the 200,000 an instruction gets by default, and the exact figure varies with the accounts' addresses. One order on localnet went over. Send `perpComputeLimitIx()` first in any transaction that queues a perps computation, as the app and the agent do.
+
 **What keeps the pool able to pay.** Orders in one epoch can't see each other, so each settle fixes, from the revealed totals, the most opens may lock (`open_cap_quote`) and what swaps and withdrawals must leave (`hold_quote`, `hold_base`). The swap and provide circuits are unchanged: they are told only the part of the reserve they may use. `settle_epoch` is refused on a pool with perps; `settle_perp_epoch` replaces it.
 
 **Liquidation.** `liquidate` rechecks at the oracle mid inside the circuit, and a healthy position is left as it was.
@@ -183,7 +196,7 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - Those totals miss the epoch that never settled, so they can keep too much: a position closed or paid in it is still listed. After a second `lp_exit_delay_slots`, everything left belongs to the shares. **Owners must claim positions before then.**
 - **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window. It is paid from the reserve although its collateral is still in custody, which costs LPs that amount.
 
-**Before mainnet:** a crash can need more liquidations than fit, one at a time (above): cap the number of open positions, set a minimum size, or check several in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; the parameters can't be changed after `init_perps`; the program checks that the BTC and ETH feed ids differ, not that they are the right feeds; there is no pause switch; a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
+**Before mainnet:** liquidations still run one at a time. The limit of 100 positions a side keeps the queue to the table's 100 column, but it also ties the pool's size to its smallest position ($1M of caps means $10,000 at least), so a large pool needs several checks in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; settings can only be changed by script once perps are on (the app has a pause button, but no form for the rest); a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
 
 ### Oracle landscape on Solana devnet, measured 2026-12-23
 
@@ -311,7 +324,13 @@ Circuit weights (v2, 2026-12-25): deposit_v2 886 M ACU, swap_v2 1,295 M, provide
 scripts/perps-localnet.sh fund <address>   # 10 SOL and 5,000 test USDC for the app's dev wallet
 scripts/perps-localnet.sh price ETH -50%   # hold a market there: the keeper liquidates what falls under
 scripts/perps-localnet.sh price live       # follow the live prices again
+scripts/perps-localnet.sh pause            # no new positions, until `resume`
+scripts/perps-localnet.sh cap BTC 0        # announce a new cap a side, in USD; the keeper applies it
 ```
+
+**To try the setup form:** `SETUP=1 scripts/perps-localnet.sh` leaves perps off and gives the pool to a throwaway LP wallet. It prints how to use that wallet in the browser, and the keeper's keys to type in.
+
+**With real price posting:** `PYTH=1 scripts/perps-localnet.sh` copies Pyth's receiver, Wormhole and push-oracle programs from devnet (reads only, `scripts/pyth-localnet.ts`) and starts a pool that takes prices from Pyth alone. The app then posts them before each order, as it would on devnet. It needs `PYTH_API_KEY` in the environment; the poster key is a throwaway. `price` does nothing useful there.
 
 - **To see a refusal from the chain,** open two $300 ETH longs in one epoch (about a minute). ETH is capped at $500 a side, and the app sees only the last epoch's totals, so the second passes the preview and the circuit refuses it. An idle epoch settles right after its first order, so place both just after a settle.
 - It refuses to start if port 8899 or 3010 is taken or Arcium nodes are up. Ctrl-C stops only what it started and restores `Anchor.toml`. No env file is written, and it talks to no RPC but 127.0.0.1.
@@ -331,7 +350,8 @@ Build order matters: `circuit_hash!` reads `build/<name>.hash` at compile time, 
 
 ```sh
 arcium build --skip-program --skip-keys-sync       # circuits
-anchor build --ignore-keys                         # devnet program: check e_flags (ELF offset 48) is 0x3
+anchor build --ignore-keys 2>&1 | tee build.log    # devnet program: check e_flags (ELF offset 48) is 0x3
+scripts/check-stack.sh build.log                   # refuse a build whose functions overflow the stack
 mkdir -p target/devnet && cp target/deploy/shade_pool.so target/idl/shade_pool.json target/devnet/
 anchor build --ignore-keys -- --features localnet  # back to the localnet build for the local suite
 ```
@@ -347,6 +367,31 @@ solana program deploy target/devnet/shade_pool.so \
 ```
 
 Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README for the flags) to initialise the MXE. Keygen on the devnet cluster can take minutes; the test waits up to 5.
+
+### Perps on devnet: cost and order (worked out 2026-12-29, nothing deployed)
+
+Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with perps is 1,482,520.
+
+| What | SOL | Paid by |
+|---|---|---|
+| Program growth, 364,960 bytes | 0.9398, locked | deployer `4SQP…DvPQ` |
+| Upload fees, about 1,470 transactions | about 0.007 | deployer |
+| Three perps circuits (`perp_v3`, `liquidate_v3`, `settle_epoch_v3`) | about 0.003, locked | deployer |
+| `init_perps` | 0.003, locked | the pool's LP wallet |
+| **Total spent** | **about 0.95** | |
+| Upload buffer | 3.8179, returned when the upgrade lands | deployer |
+| Keeper's fee balance | about 0.05, a float | |
+
+- **The deployer needs about 4.8 SOL at the peak** and held 0.2423, so it has to be sent about 4.6 first; about 3.8 comes back.
+- **A trader pays** 0.002 SOL of rent the first time they use each of their three slots, then about 0.00002 an order. BTC's and ETH's Pyth push accounts already exist.
+- **A smaller build doesn't work.** Optimising for size (`opt-level = "s"`) would save 0.6 SOL, but `perp_v3_callback` and `liquidate_v3_callback` then need 4,288 bytes of stack against a limit of 4,096. On localnet the first order's callback reported success and saved nothing, which left the pool stuck. `scripts/check-stack.sh` catches this.
+
+**Order:** publish `perp_v3`, `liquidate_v3` and `settle_epoch_v3` under the tag `shade-pool-circuits-v3`; upgrade the program; `scripts/devnet-comp-defs.ts` with the new IDL; start the agent with `PERP_KEEPER=1 POOL_KEEPER=1 EXECUTION_ENABLED=1` and fund the keeper; add liquidity; **Set up perps** in the app.
+
+**The app's pool (`7Fow…3fa6`) isn't ready for perps as it stands:**
+- It holds 0.648 SOL and 21.5 USDC, about $60. That fits one $30 SOL long and no $30 short. Add liquidity or lower the smallest position in the form.
+- Its `stall_slots` is 40: if the cluster answers nothing for about 16 s while a request waits, anyone can put the pool in exit mode, for good, and there is one oracle pool per pair of tokens. `init_perps` raises it to a day. **Until then the risk stands**, upgrade or not.
+- Other accounts hold 0.5% of its shares, so trading opens a day after `init_perps`.
 
 ### Test on devnet
 
@@ -384,7 +429,7 @@ The app trades a **real-asset pool**: wrapped SOL (`So111…112`) / Circle devne
 5. **Agent access** is in the account drawer. It names the enclave's delegate and its ledger key (both from the attested statement, v2) with per-trade caps and a daily count, and tops up the delegate's fee SOL. Then run the agent with `CHAIN=solana MARKET=shadepool EXECUTION_ENABLED=1` (and `POOL_KEEPER=1` to settle on the timer; fund the keeper address it logs at boot with about 0.01–0.05 SOL). The agent can't read the balance until the ledger's next shield, swap or unshield after naming it: `set_delegate` only stores the key, and the program re-seals the agent's copy at the next MPC step. Until then it holds and says so once per evaluation interval.
 
 **Price posting.** The app pool takes a price at most 15 s old, and no devnet SOL/USD account is that fresh on its own. So a fresh Hermes update is posted into Pyth's shard-0 push account (`7UVim…`, `PYTH_SOL_USD_PUSH_ACCOUNT`) before each swap, the same as `pushPythPrice()` in the suite (`@shade/shared/pythPost`, about 0.00003 SOL a post):
-- **`/swap`:** the wallet signs the swap (always with `refresh_price` from `7UVim…`), then `POST /api/pyth/post` posts the price, then the browser sends. A slow approval can't age the price. The server holds the Hermes key and a small fee payer (`PYTH_API_KEY`, `PYTH_POSTER_SECRET` in `app/.env.local`). It skips the post when `7UVim…` is under 5 s old, and caps posts at 20 a minute in total and requests at 6 a minute per account. It never sees the order. Wallets that can only sign-and-send post before the prompt instead.
+- **`/swap`:** the wallet signs the swap (always with `refresh_price` from `7UVim…`), then `POST /api/pyth/post` posts the price, then the browser sends. A slow approval can't age the price. The server holds the Hermes key and a small fee payer (`PYTH_API_KEY`, `PYTH_POSTER_SECRET` in `app/.env.local`). It skips the post when `7UVim…` is under 5 s old, and caps posts at 20 a minute in total and requests at 12 a minute per account. It never sees the order. **A perps order needs three prices** (`{"prices":"perps"}`: SOL, BTC and ETH): the page posts them, reads the pool again and sizes the order, the wallet signs, and the server posts again if they are over 5 s old. The order's transaction refreshes all three on chain. Wallets that can only sign-and-send post before the prompt instead.
 - **Agent:** `ConfidentialSwapExecutor` posts in the enclave, paid by the delegate key, then re-prices and refuses below the approved minimum. Only with `EXECUTION_ENABLED=1`. Quotes for the model use prices up to 120 s old: they're estimates, and execution re-checks.
 
 Each MPC step's computation-account rent is claimed back: the browser keeps unclaimed offsets in `localStorage` and prepends up to four claims to the next step it sends.

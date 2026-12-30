@@ -20,6 +20,7 @@ import { MarketHeader } from "./MarketHeader";
 import { MarketList } from "./MarketList";
 import { type Gate, OrderPanel } from "./OrderPanel";
 import { type BottomTab, Positions } from "./Positions";
+import { SettingsNotice } from "./SettingsNotice";
 
 const PANEL = "rounded-md border border-line-bright/70 bg-panel/85 p-4 backdrop-blur";
 
@@ -75,6 +76,7 @@ function LivePerps() {
           {n}
         </p>
       ))}
+      <SettingsNotice />
       <ErrorNote error={unlockError} />
       <Screen
         view={view}
@@ -141,7 +143,7 @@ function Screen({ view, gate, empty, aside }: { view: PerpsView | null; gate: Ga
             <div className="flex h-[380px] items-center justify-center text-sm text-faint">{candles.error ?? <Loading label="Loading chart…" />}</div>
           )}
           <p className="mt-2 text-xs text-faint">
-            {view?.live ? "Candles and the market list are Binance spot prices against USDT. The mark is the pool's own price, and orders fill at it plus the spread." : "Binance spot prices against USDT. Live orders will fill at the Pyth price."}
+            {view?.indicative ? "Binance spot prices against USDT, the mark included. The pool takes a fresh Pyth price just before each order, and fills at that plus the spread." : view?.live ? "Candles and the market list are Binance spot prices against USDT. The mark is the pool's own price, and orders fill at it plus the spread." : "Binance spot prices against USDT. Live orders will fill at the Pyth price."}
           </p>
         </div>
         {view && (

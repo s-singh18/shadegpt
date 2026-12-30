@@ -150,12 +150,12 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
       "swap",
       async (offset) => {
         const order = encryptOrder(key, mxe, buyBase, amount);
-        return [...priceRefreshIxs(pool), ...(await orderIxs({ cfg, kind: "swap", payer: accountId, pool: { address: pool.address, state: s }, account: ledger, offset, order }))];
+        return [...(await priceRefreshIxs(pool)), ...(await orderIxs({ cfg, kind: "swap", payer: accountId, pool: { address: pool.address, state: s }, account: ledger, offset, order }))];
       },
       "Swapped privately",
       "Sealing your order for the Arcium cluster…",
       undefined,
-      posts ? { beforeSend: postFreshPrice } : undefined,
+      posts ? { beforeSend: () => postFreshPrice("sol") } : undefined,
     );
     if (ok) {
       noteOrderSent(pool.address, sentEpoch);

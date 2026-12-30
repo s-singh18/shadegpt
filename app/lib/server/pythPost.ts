@@ -1,48 +1,53 @@
-// Fresh Pyth prices for /swap. The app pool takes a price at most 15 s old, and no devnet Pyth account
-// is that fresh on its own. So just before a swap is sent, the browser asks this server to post the
-// latest Hermes update into the shard-0 push account (@shade/shared/pythPost), and its swap's
-// refresh_price copies it from there.
+// Fresh Pyth prices for /swap and /perps. The app pool takes a price at most 15 s old, and no devnet Pyth
+// account is that fresh on its own. So just before a transaction is sent, the browser asks this server to
+// post the latest Hermes update into the shard-0 push accounts (@shade/shared/pythPost), and the
+// transaction's refresh_price copies it from there. A swap needs SOL's price; a perps order needs SOL's,
+// BTC's and ETH's, because which market it trades is hidden.
 //
 // The server only fetches (the Hermes key stays here) and pays the fee. The price is signed by Pyth
 // and checked on chain, so the server is not a trust point for it. It gets no order data (rule 3):
-// a request means only "post now". Logs carry counts only, never the key or an account.
+// a request means only "post these now", and that a perps order is coming is public on chain anyway. Logs carry counts only, never the key or an account.
 //
 // Guards, so the fee payer can't be drained:
-//   - skip when the push account is already under FRESH_SECS old;
+//   - skip when the push accounts are already under FRESH_SECS old;
 //   - concurrent requests share one post in flight;
 //   - at most MAX_POSTS_PER_MIN posts in total, and MAX_REQUESTS_PER_ACCOUNT_PER_MIN requests per
 //     signed-in account, per minute.
 import { PYTH_RECEIVER_ID, decodePriceUpdateV2 } from "@shade/shared";
-import { PYTH_SOL_USD_FEED_ID, PYTH_SOL_USD_PUSH_ACCOUNT } from "@shade/shared/shadePool";
+import { PERP_FEED_IDS, PYTH_SOL_USD_FEED_ID, pythPushAccount } from "@shade/shared/shadePool";
 import { MockPythPoster, PythPostError, type PythPoster, SdkPythPoster } from "@shade/shared/pythPost";
-import { address, createSolanaRpc } from "@solana/kit";
+import { createSolanaRpc } from "@solana/kit";
 import { getConfig } from "./config";
 import { HttpError } from "./http";
 
 export const FRESH_SECS = 5;
 export const MAX_POSTS_PER_MIN = 20;
-export const MAX_REQUESTS_PER_ACCOUNT_PER_MIN = 6;
+/** A perps order asks twice: to size the order, and again once it is signed. */
+export const MAX_REQUESTS_PER_ACCOUNT_PER_MIN = 12;
 const MINUTE_MS = 60_000;
 
+/** Which prices to post: SOL's, or every perps market's. */
+export type PriceSet = "sol" | "perps";
+export const PRICE_SETS: Record<PriceSet, readonly string[]> = { sol: [PYTH_SOL_USD_FEED_ID], perps: PERP_FEED_IDS };
+
 export interface PricePostResult {
-  account: string;
-  /** The push account's publish time after this request (unix seconds). */
+  /** The push accounts' publish time after this request (unix seconds): the oldest when there are several. */
   publishTime: number;
-  /** False when the account was fresh enough already, or another request's post was shared. */
+  /** False when the prices were fresh enough already, or another request's post was shared. */
   posted: boolean;
 }
 
 export interface PricePostDeps {
-  poster: PythPoster;
+  posters: Record<PriceSet, PythPoster>;
   payerSecret: Uint8Array;
-  /** The push account's current publish time, or null if it can't be read or decoded. */
-  readPublishTime: () => Promise<number | null>;
+  /** The oldest current publish time among these feeds' push accounts, or null if one can't be read or decoded. */
+  readPublishTime: (feedIds: readonly string[]) => Promise<number | null>;
   /** Milliseconds. */
   now?: () => number;
 }
 
 export class PricePostService {
-  private inflight: Promise<PricePostResult> | null = null;
+  private readonly inflight = new Map<PriceSet, Promise<PricePostResult>>();
   private readonly posts: number[] = [];
   private readonly requests = new Map<string, number[]>();
 
@@ -59,7 +64,12 @@ export class PricePostService {
     return list.length;
   }
 
-  async request(accountId: string): Promise<PricePostResult> {
+  /** A post in flight that covers `set`. The perps prices include SOL's. */
+  private covering(set: PriceSet): Promise<PricePostResult> | undefined {
+    return this.inflight.get(set) ?? this.inflight.get("perps");
+  }
+
+  async request(accountId: string, set: PriceSet = "sol"): Promise<PricePostResult> {
     const mine = this.requests.get(accountId) ?? [];
     if (this.recent(mine) >= MAX_REQUESTS_PER_ACCOUNT_PER_MIN) throw new HttpError(429, "rate_limited", "Too many price requests; wait a few seconds.");
     mine.push(this.now());
@@ -67,18 +77,21 @@ export class PricePostService {
     this.prune();
 
     // Checked without awaiting first, so no two requests can both see "nothing in flight" and post.
-    if (this.inflight) return this.join(this.inflight);
-    const current = await this.deps.readPublishTime();
-    if (current !== null && this.now() / 1000 - current < FRESH_SECS) return { account: PYTH_SOL_USD_PUSH_ACCOUNT, publishTime: current, posted: false };
-    if (this.inflight) return this.join(this.inflight); // another request started a post while we read
+    const first = this.covering(set);
+    if (first) return this.join(first);
+    const current = await this.deps.readPublishTime(PRICE_SETS[set]);
+    if (current !== null && this.now() / 1000 - current < FRESH_SECS) return { publishTime: current, posted: false };
+    const since = this.covering(set);
+    if (since) return this.join(since); // another request started a post while we read
     if (this.recent(this.posts) >= MAX_POSTS_PER_MIN) throw new HttpError(429, "rate_limited", "Prices are being posted too often; try again in a minute.");
 
     this.posts.push(this.now());
-    this.inflight = this.post();
+    const post = this.post(set);
+    this.inflight.set(set, post);
     try {
-      return await this.inflight;
+      return await post;
     } finally {
-      this.inflight = null;
+      this.inflight.delete(set);
     }
   }
 
@@ -87,11 +100,11 @@ export class PricePostService {
     return { ...(await p), posted: false };
   }
 
-  private async post(): Promise<PricePostResult> {
+  private async post(set: PriceSet): Promise<PricePostResult> {
     try {
-      const r = await this.deps.poster.post(this.deps.payerSecret);
+      const r = await this.deps.posters[set].post(this.deps.payerSecret);
       console.info(`[pyth] posted a price (${this.posts.length} in the last minute)`);
-      return { account: r.account, publishTime: r.publishTime, posted: true };
+      return { publishTime: r.publishTime, posted: true };
     } catch (e) {
       console.warn(`[pyth] post failed (${(e as Error).name})`);
       if (e instanceof PythPostError) throw new HttpError(502, "unavailable", e.message);
@@ -106,14 +119,14 @@ export class PricePostService {
   }
 }
 
-/** The push account's publish time, with the same checks refresh_price makes (owner, feed, verified). */
-export function rpcPublishTimeReader(rpcUrl: string): () => Promise<number | null> {
+/** The push accounts' oldest publish time, with the same checks refresh_price makes (owner, feed, verified). */
+export function rpcPublishTimeReader(rpcUrl: string): PricePostDeps["readPublishTime"] {
   const rpc = createSolanaRpc(rpcUrl);
-  return async () => {
+  return async (feedIds) => {
     try {
-      const { value } = await rpc.getAccountInfo(address(PYTH_SOL_USD_PUSH_ACCOUNT), { encoding: "base64", commitment: "confirmed" }).send();
-      if (!value || String(value.owner) !== PYTH_RECEIVER_ID) return null;
-      return decodePriceUpdateV2(Buffer.from(value.data[0], "base64"), PYTH_SOL_USD_FEED_ID, 6).publishTime;
+      const { value } = await rpc.getMultipleAccounts(await Promise.all(feedIds.map(pythPushAccount)), { encoding: "base64", commitment: "confirmed" }).send();
+      const times = value.map((v, i) => (v && String(v.owner) === PYTH_RECEIVER_ID ? decodePriceUpdateV2(Buffer.from(v.data[0], "base64"), feedIds[i]!, 6).publishTime : null));
+      return times.includes(null) ? null : Math.min(...(times as number[]));
     } catch {
       return null; // unreadable: post anyway, the caps still apply
     }
@@ -126,16 +139,18 @@ const g = globalThis as unknown as { __shadePricePost?: PricePostService | null 
 export function getPricePost(): PricePostService | null {
   if (g.__shadePricePost !== undefined) return g.__shadePricePost;
   const { pyth } = getConfig();
+  const live = (set: PriceSet) => new SdkPythPoster({ rpcUrl: pyth.rpcUrl, hermesUrl: pyth.hermesUrl, apiKey: pyth.apiKey, feedId: [...PRICE_SETS[set]] });
   if (pyth.mode === "live" && pyth.posterSecret) {
     g.__shadePricePost = new PricePostService({
-      poster: new SdkPythPoster({ rpcUrl: pyth.rpcUrl, hermesUrl: pyth.hermesUrl, apiKey: pyth.apiKey }),
+      posters: { sol: live("sol"), perps: live("perps") },
       payerSecret: pyth.posterSecret,
       readPublishTime: rpcPublishTimeReader(pyth.rpcUrl),
     });
   } else if (pyth.mode === "mock") {
     let last: number | null = null;
+    const mock = new MockPythPoster(undefined, (t) => (last = t));
     g.__shadePricePost = new PricePostService({
-      poster: new MockPythPoster(undefined, (t) => (last = t)),
+      posters: { sol: mock, perps: mock },
       payerSecret: new Uint8Array(64),
       readPublishTime: async () => last,
     });

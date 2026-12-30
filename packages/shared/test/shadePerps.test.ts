@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
+import { getAddressEncoder, address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
 import { serializeLE } from "../src/arcium/cryptography";
 import { DEVNET_PERP_PARAMS, type Position, positionCommitment } from "../src/perps";
-import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, quoteSwap, x25519PublicKey } from "../src/shadePool";
+import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, PERP_FEED_IDS, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, pythPushAccount, quoteSwap, refreshPriceIx, x25519PublicKey } from "../src/shadePool";
 import {
-  PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, liquidateIx, liquidationMids, perpHolds, perpIx, readPositionOpening,
-  refreshPerpPriceIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
+  PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, initPerpsIx, liquidateIx, liquidationMids, perpHolds, perpComputeLimitIx, perpIx, readPositionOpening,
+  applyPerpParamsIx, refreshPerpPriceIx, setPerpParamsIx, setPerpsPausedIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
 } from "../src/shadePerps";
 import idl from "./fixtures/shade_pool.idl.json";
 
@@ -61,6 +61,11 @@ describe("shade_pool perps accounts", () => {
       const o = b.revealed[i]!;
       expect([o.longSize, o.longEntryValue, o.longCollateral, o.shortSize, o.shortEntryValue, o.shortCollateral]).toEqual(["long_size", "long_value", "long_collateral", "short_size", "short_value", "short_collateral"].map((f) => at(`revealed[${i}].${f}`)));
     });
+    expect([b.paused, b.next!.at, b.params.minValueQuote]).toEqual([true, at("next_params_at"), at("params.min_value")]);
+    const n = b.next!;
+    expect([n.params.openCloseFeeBps, n.maxPriceAgeSecs, n.liqCooldownSlots, n.params.minValueQuote, n.params.markets[2]!.maxSideValueQuote]).toEqual(
+      ["open_close_fee_bps", "max_price_age_secs", "liq_cooldown_slots", "min_value", "markets[2].max_side_value"].map((f) => at(`next_params.${f}`)),
+    );
     expect([b.indexes.quote, b.indexes.base, BigInt(b.utilQuoteBps), BigInt(b.utilBaseBps), b.openCapQuote, b.holdQuote, b.holdBase]).toEqual(["index_quote", "index_base", "util_quote_bps", "util_base_bps", "open_cap_quote", "hold_quote", "hold_base"].map(at));
   });
 
@@ -133,11 +138,47 @@ describe("shade_pool perps instructions", () => {
     expect(Array.from(ixs.exit_perp.data!.slice(8))).toEqual([2, 1, ...n(3, 8), ...n(4, 8), ...n(5, 8), ...n(6, 8), ...n(7, 16)]);
   });
 
+  it("manage a pool: pause, announce settings, apply them", async () => {
+    const roles = (name: string) => (idl.instructions as { name: string; discriminator: number[]; accounts: { writable?: boolean; signer?: boolean }[] }[]).find((i) => i.name === name)!;
+    const at = { programId: cfg.programId, lpAuthority: key(0), pool: key(1) };
+    // The bytes the decoder reads a book's parameters from are the ones the instruction must send.
+    const raw = build("PerpBook").data;
+    const feed = (c: string) => c.repeat(64);
+    const now = { params: DEVNET_PERP_PARAMS, feedIds: [feed("1"), feed("2"), feed("3")] };
+    const next = { params: { ...DEVNET_PERP_PARAMS, borrowSlopeBpsPerHour: 7n, markets: DEVNET_PERP_PARAMS.markets.map((m, i) => (i === 1 ? { ...m, maxSideValueQuote: 0n } : m)) }, maxPriceAgeSecs: 30n, liqCooldownSlots: 9n };
+    const ixs = {
+      set_perps_paused: await setPerpsPausedIx({ ...at, paused: true }),
+      set_perp_params: await setPerpParamsIx({ ...at, book: now, next }),
+      init_perps: await initPerpsIx({ ...at, reserveBase: key(4), reserveQuote: key(5), params: next.params, feedIds: now.feedIds, maxPriceAgeSecs: 30n, liqCooldownSlots: 9n, keeper: key(2), keeperX25519: new Uint8Array(32).fill(6) }),
+      apply_perp_params: await applyPerpParamsIx({ programId: cfg.programId, pool: key(1), reserveBase: key(4), reserveQuote: key(5) }),
+    };
+    for (const [name, ix] of Object.entries(ixs)) {
+      expect(Array.from(ix.data!.slice(0, 8))).toEqual(roles(name).discriminator);
+      expect(ix.accounts!.map((a) => [(a.role & 1) === 1, (a.role & 2) === 2])).toEqual(roles(name).accounts.map((a) => [!!a.writable, !!a.signer]));
+    }
+    expect(Array.from(ixs.set_perps_paused.data!.slice(8))).toEqual([1]);
+    const args = ixs.set_perp_params.data!.slice(8);
+    // The same parameters, then the keeper's two keys.
+    expect(Array.from(ixs.init_perps.data!.slice(8))).toEqual([...args, ...getAddressEncoder().encode(address(key(2))), ...Array(32).fill(6)]);
+    // next_params sits before next_params_at (8 bytes) and bump (1).
+    const from = raw.length - 9 - args.length;
+    const book = decodePerpBook(Uint8Array.from([...raw.slice(0, from), ...args, ...raw.slice(-9)]));
+    expect(book.next).toMatchObject(next);
+    await expect(setPerpParamsIx({ ...at, book: now, next: { ...next, params: { ...next.params, maxProfitX100: 1n } } })).rejects.toThrow("profit cap");
+  });
+
   /** A legacy or v0 transaction may be 1,232 bytes. */
-  it("fits a new slot's account, its order and the four rent claims runStep may add in one transaction", async () => {
+  it("fits a new slot's account, its order and three rent claims in one transaction, or one claim with the price refreshes", async () => {
     const a = (n: number) => String(address(["SysvarC1ock11111111111111111111111111111111", "SysvarRent111111111111111111111111111111111", "Vote111111111111111111111111111111111111111", "Stake11111111111111111111111111111111111111", "Config1111111111111111111111111111111111111"][n]!));
-    const size = async (claims: number) => {
+    const size = async (claims: number, refresh: boolean) => {
       const ixs = [
+        perpComputeLimitIx(),
+        ...(refresh
+          ? [
+              refreshPriceIx({ programId: cfg.programId, pool: a(1), priceUpdate: await pythPushAccount(PERP_FEED_IDS[0]!), reserveBase: a(3), reserveQuote: a(4) }),
+              ...(await Promise.all([1, 2].map(async (market) => refreshPerpPriceIx({ programId: cfg.programId, pool: a(1), market, priceUpdate: await pythPushAccount(PERP_FEED_IDS[market]!) })))),
+            ]
+          : []),
         ...(await Promise.all(Array.from({ length: claims }, (_, i) => claimComputationRentIx({ payer: a(0), clusterOffset: 456, offset: BigInt(i + 1) })))),
         await initPerpLedgerIx({ programId: cfg.programId, owner: a(0), pool: a(1), ledger: a(2), slot: 0 }),
         await perpIx({ cfg, owner: a(0), pool: a(1), ledger: a(2), slot: 0, reserveBase: a(3), reserveQuote: a(4), offset: 99n, order: encryptPerpOrder(new Uint8Array(32).fill(1), x25519PublicKey(new Uint8Array(32).fill(2)), { kind: "close" }) }),
@@ -150,7 +191,8 @@ describe("shade_pool perps instructions", () => {
       );
       return getTransactionEncoder().encode(compileTransaction(tx)).length;
     };
-    expect(await size(4)).toBeLessThanOrEqual(1_232);
+    expect(await size(3, false)).toBeLessThanOrEqual(1_232);
+    expect(await size(1, true)).toBeLessThanOrEqual(1_232);
   });
 });
 

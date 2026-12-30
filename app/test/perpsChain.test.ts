@@ -3,8 +3,8 @@ import type { PerpBookState, PerpOrder } from "@shade/shared/shadePerps";
 import { DEVNET_APP_POOL_PARAMS, type PoolState } from "@shade/shared/shadePool";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { lastChange, likelyRefusal, market, orderBlock } from "../lib/perps/chain";
-import { type OrderInput, previewOn, sliderMaxX100 } from "../lib/perps/view";
+import { describeChange, lastChange, likelyRefusal, market, orderBlock, pricedAt } from "../lib/perps/chain";
+import { type OrderInput, previewOn, refusalText, sliderMaxX100 } from "../lib/perps/view";
 
 const NOW = 1_800_000_000n;
 const U = 1_000_000n;
@@ -14,7 +14,7 @@ const pool = (over: object = {}) => ({ ...DEVNET_APP_POOL_PARAMS, price: 100n * 
 const book = (over: Partial<PerpBookState> = {}): PerpBookState => ({
   pool: "", seeded: true, seedingSince: 0n, keeper: "", keeperX25519: new Uint8Array(32), params, feedIds: ["01", "02", "03"], maxPriceAgeSecs: 60n, liqCooldownSlots: 25n, startsAt: 0n,
   prices: [100n, 100_000n, 4_000n].map((p) => ({ price: p * U, confBps: 5, publishTime: NOW })),
-  indexes: { quote: 0n, base: 0n }, accruedAt: NOW, utilQuoteBps: 0, utilBaseBps: 0, openCapQuote: 10_000n * U, holdQuote: 10_000n * U, holdBase: 100_000_000_000n, revealed: params.markets.map(() => EMPTY_OI), ...over,
+  indexes: { quote: 0n, base: 0n }, accruedAt: NOW, utilQuoteBps: 0, utilBaseBps: 0, openCapQuote: 10_000n * U, holdQuote: 10_000n * U, holdBase: 100_000_000_000n, revealed: params.markets.map(() => EMPTY_OI), paused: false, next: null, ...over,
 });
 const m = market(book(), pool(), reserves, NOW);
 
@@ -34,6 +34,36 @@ describe("orderBlock", () => {
   it("needs every market's price, not only the one traded", () => {
     const prices = book().prices.map((p, i) => (i === 1 ? { ...p, publishTime: NOW - 61n } : p));
     expect(block({ prices })).toMatch(/BTC/);
+    expect(orderBlock(book({ prices }), pool(), null, NOW, true), "posted with the order").toBeNull();
+  });
+});
+
+describe("a paused pool", () => {
+  const p = market(book({ paused: true }), pool(), reserves, NOW);
+  it("refuses opens with the reason, and keeps closing and collateral open", () => {
+    const o = previewOn({ ...p, usdc: 1_000n * U }, { market: 0, isLong: true, collateral: 100n * U, leverageX100: 200n });
+    expect(o.refusal).toBe("market-cap");
+    expect(refusalText("market-cap", p.params, 0, true)).toMatch(/paused.*still close/);
+    expect(refusalText("market-cap", p.params, 0)).toMatch(/isn't taking/);
+    expect(refusalText("min-size", p.params, 0)).toMatch(/\$30/);
+    expect(orderBlock(book({ paused: true }), pool(), null, NOW)).toBeNull();
+  });
+});
+
+describe("announced settings", () => {
+  it("lists what changes, and only that", () => {
+    const next = { params: { ...params, minValueQuote: 50n * U, markets: params.markets.map((x, i) => (i === 1 ? { ...x, maintMarginBps: 900n, maxLeverageX100: 200n } : x)) }, maxPriceAgeSecs: 60n, liqCooldownSlots: 25n, at: NOW };
+    expect(describeChange(book(), next)).toEqual(["Smallest position: $30 to $50", "BTC maintenance margin: 7.5% to 9%", "BTC maximum leverage: 3x to 2x"]);
+    expect(describeChange(book(), { ...next, params })).toEqual([]);
+  });
+});
+
+describe("prices between orders", () => {
+  it("shows the market's price on a pool whose own is old", () => {
+    const old = { ...book(), prices: book().prices.map((x) => ({ ...x, publishTime: 0n })) };
+    const at = pricedAt(old, pool({ pricePublishTime: 0n }), [90n * U, 90_000n * U, 3_000n * U], NOW);
+    expect(orderBlock(at.book, at.pool, null, NOW)).toBeNull();
+    expect(market(at.book, at.pool, reserves, NOW).mids).toEqual([90n * U, 90_000n * U, 3_000n * U]);
   });
 });
 

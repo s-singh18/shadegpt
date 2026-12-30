@@ -61,6 +61,8 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
       holdQuote: 0n,
       holdBase: 0n,
       revealed: params.markets.map(() => EMPTY_OI),
+      paused: false,
+      next: null,
     };
   }
 
@@ -113,6 +115,12 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
   async refreshPrices(): Promise<void> {
     this.posts += 1;
     this.book.prices = this.oracle.map((price) => ({ price, confBps: this.oracleConfBps, publishTime: this.time }));
+  }
+
+  async applyParams(): Promise<void> {
+    const { next } = this.book;
+    if (!next || this.time < next.at) throw new PoolRefusal("ParamsNotReady");
+    Object.assign(this.book, { params: next.params, maxPriceAgeSecs: next.maxPriceAgeSecs, liqCooldownSlots: next.liqCooldownSlots, next: null });
   }
 
   async liquidate(_secret: Uint8Array, _pool: PoolView, target: PerpAccount) {

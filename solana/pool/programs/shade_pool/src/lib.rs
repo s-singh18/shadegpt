@@ -1059,7 +1059,8 @@ pub mod shade_pool {
     // ---- perps (v3, perps.rs) ------------------------------------------------------------------
 
     /// `lp_authority` turns perps on for an oracle pool, for good. The reserve then backs every position,
-    /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight.
+    /// so its LPs carry traders' profit and loss. Only between epochs, with nothing in flight. Raises the
+    /// pool's exit periods to at least a day (`MIN_STALL_SLOTS`).
     pub fn init_perps(ctx: Context<InitPerps>, params: PerpParams, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
         params.check()?;
         let pool = &ctx.accounts.pool;
@@ -1073,8 +1074,8 @@ pub mod shade_pool {
         let feeds = params.markets.map(|m| m.feed_id);
         require!(feeds[0] == pool.expected_feed_id, PoolError::FeedMismatch);
         require!(
-            pool.source() == PRICE_SOURCE_STUB || (feeds[1] != [0; 32] && feeds[2] != [0; 32] && feeds[0] != feeds[1] && feeds[0] != feeds[2] && feeds[1] != feeds[2]),
-            PoolError::BadParams
+            pool.source() == PRICE_SOURCE_STUB || (feeds[1..] == perps::PINNED_FEEDS && !perps::PINNED_FEEDS.contains(&feeds[0])),
+            PoolError::FeedMismatch
         );
         require!(keeper != Pubkey::default() && keeper_x25519 != [0; 32], PoolError::BadKeeper);
         let b = &mut ctx.accounts.perp_book;
@@ -1088,6 +1089,7 @@ pub mod shade_pool {
         // Users who are already LPs didn't sign up to back leverage: they get time to leave first.
         b.starts_at = if pool.total_shares > pool.protocol_shares { now.saturating_add(perps::START_NOTICE_SECS) } else { now };
         b.refresh(ctx.accounts.reserve_quote.amount, ctx.accounts.reserve_base.amount, now);
+        perps::raise_exit_periods(&mut ctx.accounts.pool);
         Ok(())
     }
 
@@ -1124,7 +1126,7 @@ pub mod shade_pool {
 
     /// Name a new keeper. It takes over once `KEEPER_DELAY_SECS` have passed and anyone calls
     /// `apply_keeper`: the keeper can read positions, so owners get time to close first.
-    pub fn set_keeper(ctx: Context<SetKeeper>, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
+    pub fn set_keeper(ctx: Context<ManagePerps>, keeper: Pubkey, keeper_x25519: [u8; 32]) -> Result<()> {
         require!(keeper != Pubkey::default() && keeper_x25519 != [0; 32], PoolError::BadKeeper);
         let b = &mut ctx.accounts.perp_book;
         b.next_keeper = keeper;
@@ -1143,6 +1145,36 @@ pub mod shade_pool {
         b.next_keeper = Pubkey::default();
         b.next_keeper_x25519 = [0; 32];
         b.next_keeper_at = 0;
+        Ok(())
+    }
+
+    /// Stop or resume new positions, at once. Everything that lets a trader out goes on, so this can't trap
+    /// anyone. For an oracle gone wrong, a cluster falling behind, or a bug.
+    pub fn set_perps_paused(ctx: Context<ManagePerps>, paused: bool) -> Result<()> {
+        ctx.accounts.perp_book.paused = paused;
+        Ok(())
+    }
+
+    /// Announce new parameters: public at once, in force when `PARAMS_DELAY_SECS` have passed and anyone
+    /// calls `apply_perp_params`. Another call replaces the change waiting and restarts the clock.
+    pub fn set_perp_params(ctx: Context<ManagePerps>, params: PerpParams) -> Result<()> {
+        let b = &mut ctx.accounts.perp_book;
+        b.params.check_change(&params)?;
+        b.next_params = params;
+        b.next_params_at = Clock::get()?.unix_timestamp.saturating_add(perps::PARAMS_DELAY_SECS);
+        Ok(())
+    }
+
+    /// Permissionless, once the wait is over. Inside an epoch the limits stay as its settle set them: the
+    /// revealed book isn't the live one then. Not in exit mode, where what a position pays is frozen.
+    pub fn apply_perp_params(ctx: Context<ApplyPerpParams>) -> Result<()> {
+        let a = ctx.accounts;
+        require!(!a.pool.exit_mode, PoolError::ExitMode);
+        let now = Clock::get()?.unix_timestamp;
+        a.perp_book.apply_params(now)?;
+        if a.pool.between_epochs() {
+            a.perp_book.refresh(a.reserve_quote.amount, a.reserve_base.amount, now);
+        }
         Ok(())
     }
 
@@ -3496,6 +3528,10 @@ pub enum PoolError {
     BadMarket,
     #[msg("Perps haven't started on this pool yet: its LPs have until then to leave")]
     PerpsNotStarted,
+    #[msg("No parameter change is ready to apply")]
+    ParamsNotReady,
+    #[msg("Price feeds and the profit cap can't change: open positions rely on them")]
+    FixedParam,
     #[msg("This pool's private balances have moved to the hub")]
     MovedToHub,
     #[msg("This pool isn't on the hub")]

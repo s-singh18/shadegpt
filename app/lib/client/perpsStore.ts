@@ -67,6 +67,6 @@ export function useSampleView(): PerpsView | null {
   if (!s || !mids) return null;
   return {
     live: false, params: PERP_PARAMS, mids, quotes: quotesOf(mids), idx: s.idx, side: poolSide(s), usdc: s.usdc,
-    positions: s.positions, history: s.history, full: s.positions.length >= MAX_POSITIONS, blocked: null, busy: null, ...actions,
+    positions: s.positions, history: s.history, full: s.positions.length >= MAX_POSITIONS, blocked: null, busy: null, paused: false, indicative: false, ...actions,
   };
 }

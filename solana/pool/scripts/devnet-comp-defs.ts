@@ -24,6 +24,9 @@ const METHODS: Record<string, string> = {
   withdraw_v2: "initWithdrawCompDef",
   swap_amm_v4: "initSwapAmmCompDef",
   provide_amm_v4: "initProvideAmmCompDef",
+  perp_v3: "initPerpCompDef",
+  liquidate_v3: "initLiquidateCompDef",
+  settle_epoch_v3: "initSettlePerpEpochCompDef",
 };
 
 async function main() {
@@ -38,6 +41,10 @@ async function main() {
   const before = await conn.getBalance(provider.wallet.publicKey);
 
   for (const [circuit, method] of Object.entries(METHODS)) {
+    if (!(program.methods as any)[method]) {
+      console.log(`${circuit.padEnd(16)} not in this build`);
+      continue;
+    }
     const compDefAccount = PublicKey.findProgramAddressSync(
       [getArciumAccountBaseSeed("ComputationDefinitionAccount"), program.programId.toBuffer(), getCompDefAccOffset(circuit)],
       getArciumProgramId(),

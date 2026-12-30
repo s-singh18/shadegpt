@@ -8,11 +8,12 @@ import { orderIxs } from "@shade/shared/privateAccount";
 import { encryptLpOrder, fillPrice, quoteProvide } from "@shade/shared/shadePool";
 import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
-import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
+import { SHADE_POOL, holdsOf, liquidityBlock, liquidityPrices, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { Button, ErrorNote, Loading, cx, fmtUnits, usd, useNow } from "../ui";
 import { OTHER_POOL, type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
+import { SettingsNotice } from "../perps/SettingsNotice";
 import { LpRisk } from "./LpRisk";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
@@ -148,12 +149,12 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       name,
       async (offset) => {
         const sealed = encryptLpOrder(key, pool.mxeKey!, order);
-        return [...priceRefreshIxs(pool), ...(await orderIxs({ cfg, kind: "provide", payer: accountId, pool: { address: pool.address, state: s }, account: ledger!, offset, order: sealed }))];
+        return [...(await priceRefreshIxs(pool, liquidityPrices(pool))), ...(await orderIxs({ cfg, kind: "provide", payer: accountId, pool: { address: pool.address, state: s }, account: ledger!, offset, order: sealed }))];
       },
       success,
       progress,
       undefined,
-      postsPrice(pool) ? { beforeSend: postFreshPrice } : undefined,
+      postsPrice(pool) ? { beforeSend: () => postFreshPrice(liquidityPrices(pool)), maxClaims: liquidityPrices(pool) === "perps" ? 1 : undefined } : undefined,
     ).then((ok) => {
       if (ok) noteOrderSent(pool.address, sentEpoch);
       return ok;
@@ -230,6 +231,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
     return (
       <div className="space-y-3 text-sm">
         <LpRisk live={!!pool.perps} />
+        <SettingsNotice />
         <p className="text-xs text-faint">Add from your private balance to the pool&apos;s liquidity to earn the fee. Shares are priced at the pool&apos;s value; SOL counts at the pool&apos;s bid.</p>
         <div className="rounded-md border border-line-bright bg-panel-2/60 p-3 focus-within:border-accent/60">
           <div className="flex items-center gap-2">

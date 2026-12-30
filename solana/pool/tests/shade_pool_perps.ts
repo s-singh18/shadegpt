@@ -8,7 +8,7 @@
 //     npx ts-mocha -p ./tsconfig.json -t 3000000 tests/shade_pool_perps.ts
 import * as anchor from "@anchor-lang/core";
 import { Program } from "@anchor-lang/core";
-import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, createAccount, createCloseAccountInstruction } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
@@ -37,22 +37,31 @@ const [SOL, BTC, ETH] = [0, 1, 2];
 const FEE_BPS = 20n;
 const CONF_BPS = 5n;
 const EPOCH_SLOTS = 5;
+/** The pool is created with a shorter one, which init_perps raises to the program's minimum. */
+const SHORT_STALL_SLOTS = 10;
 const STALL_SLOTS = 20;
 const COOLDOWN_SLOTS = 25;
 const LIQUIDATING = 1n << 63n;
 const NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 
-/** The devnet defaults, with borrow fast enough to see within a test and a low ETH cap to hit. */
-const params: P.PerpParams = {
+/** The devnet defaults, with borrow fast enough to see within a test, and caps to fit these sizes and to hit. */
+let params: P.PerpParams = {
   ...P.DEVNET_PERP_PARAMS,
   borrowSlopeBpsPerHour: 1_000n,
-  markets: P.DEVNET_PERP_PARAMS.markets.map((m, i) => (i === ETH ? { ...m, maxSideValueQuote: 5_000n * U } : m)),
+  minValueQuote: 150n * U,
+  markets: P.DEVNET_PERP_PARAMS.markets.map((m, i) => ({ ...m, maxSideValueQuote: [6_000n, 4_000n, 5_000n][i]! * U })),
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const bn = (n: bigint | number) => new anchor.BN(n.toString());
 const big = (n: { toString(): string }) => BigInt(n.toString());
 const nonceBytes = (n: anchor.BN) => n.toArrayLike(Buffer, "le", 16);
+const programParams = (p: P.PerpParams) => ({
+  openCloseFeeBps: Number(p.openCloseFeeBps), liqFeeBps: Number(p.liqFeeBps), maxUtilizationBps: Number(p.maxUtilizationBps), addBufferBps: Number(p.addBufferBps),
+  borrowBaseBpsPerHour: Number(p.borrowBaseBpsPerHour), borrowSlopeBpsPerHour: Number(p.borrowSlopeBpsPerHour), maxProfitX100: Number(p.maxProfitX100), kConfBps: Number(p.kConfBps),
+  maxPriceAgeSecs: bn(3_600), liqCooldownSlots: bn(COOLDOWN_SLOTS), minValue: bn(p.minValueQuote),
+  markets: p.markets.map((m) => ({ feedId: Array(32).fill(0), maxConfBps: Number(m.maxConfBps), spreadBps: Number(m.spreadBps), maxLeverageX100: Number(m.maxLeverageX100), maintMarginBps: Number(m.maintMarginBps), maxSideValue: bn(m.maxSideValueQuote) })),
+});
 const cts = (x: number[][]) => x.map((c) => Uint8Array.from(c)) as any;
 
 interface User {
@@ -81,7 +90,7 @@ interface User {
   let pool: PublicKey, book: PublicKey, custodyBase: PublicKey, custodyQuote: PublicKey, reserveBase: PublicKey, reserveQuote: PublicKey;
   let A: User, B: User, C: User, D: User, E: User;
   let next: { kp: Keypair; sk: Uint8Array };
-  const timings: { step: string; seconds: number; cu?: number; bytes?: number }[] = [];
+  const timings: { step: string; seconds: number; cu?: number; queueCu?: number; bytes?: number }[] = [];
   const costs: Promise<void>[] = [];
 
   // ---- the model ----
@@ -124,13 +133,15 @@ interface User {
     const t0 = Date.now();
     const o = newOffset();
     // With preflight: a refusal must show its error, not time out waiting for a callback.
-    const sig = await send(build(o), kp);
+    // Queuing can pass the default 200,000 compute units, so the limit is raised, as the app does.
+    const sig = await send(build(o).preInstructions([ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 })]), kp);
     await queued?.(sig);
     await awaitComputationFinalization(provider, o, pid, "confirmed", 120_000);
     const seconds = (Date.now() - t0) / 1000;
     const t: (typeof timings)[number] = { step: label, seconds };
     timings.push(t);
     costs.push(callbackCost(o).then((c) => void Object.assign(t, c), () => {}));
+    costs.push(conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).then((r) => void Object.assign(t, { queueCu: r?.meta?.computeUnitsConsumed }), () => {}));
     console.log(`  ⏱ ${label}: ${seconds.toFixed(2)} s`);
   }
   /** The callback's cost and size. Both nodes submit it and the slower one fails, so take the one that landed. */
@@ -167,9 +178,9 @@ interface User {
   const deposit = (u: User, n: bigint, label = "deposit") => mpc(label, depositIx(u, n), u.kp).then(() => void (u.bal.quote += n));
 
   /** Open, with the model's verdict: the circuit must agree, in the openings, on refusals too. */
-  async function open(label: string, u: User, market: number, isLong: boolean, size: bigint, collateral: bigint, want?: P.OpenRefusal, slot = 0) {
+  async function open(label: string, u: User, market: number, isLong: boolean, size: bigint, collateral: bigint, want?: P.OpenRefusal, slot = 0, params_ = params) {
     await mpc(label, perpIx(u, [0n, BigInt(market), isLong ? 1n : 0n, size, collateral], slot), u.kp, async (sig) => {
-      const r = P.openPosition(u.pos[slot]!, side, { market, isLong, size, collateral, quotes: quotes(), idx: await indexesAt(sig), custodyQuote: u.bal.quote, isDelegate: false }, params);
+      const r = P.openPosition(u.pos[slot]!, side, { market, isLong, size, collateral, quotes: quotes(), idx: await indexesAt(sig), custodyQuote: u.bal.quote, isDelegate: false }, params_);
       expect(r.refusal, label).to.equal(want);
       u.bal.quote -= r.debit;
       u.pos[slot] = r.position;
@@ -287,7 +298,7 @@ interface User {
       execSync(`docker start ${NODES.join(" ")}`, { stdio: "ignore" });
     } catch {}
     console.log("\n=== perps timings ===");
-    console.table(timings.map((t) => ({ step: t.step, seconds: t.seconds.toFixed(2), callbackCu: t.cu, callbackBytes: t.bytes })));
+    console.table(timings.map((t) => ({ step: t.step, seconds: t.seconds.toFixed(2), queueCu: t.queueCu, callbackCu: t.cu, callbackBytes: t.bytes })));
     fs.writeFileSync("perps-measurements.json", JSON.stringify({ measuredAt: new Date().toISOString(), cluster: "localnet", steps: timings }, null, 2) + "\n");
   });
 
@@ -313,7 +324,7 @@ interface User {
     await prepareHub(program, lp, [baseMint, quoteMint]);
     await send(
       methods.initPool({
-        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(STALL_SLOTS), lpExitDelaySlots: bn(STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
+        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(SHORT_STALL_SLOTS), lpExitDelaySlots: bn(SHORT_STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
         expectedFeedId: Array(32).fill(0), maxConfBps: 100, kConfBps: 0, kSkewBps: 0, targetBaseBps: 5_000, maxSpreadBps: 1_000,
       }).accounts({ payer: lp.publicKey, baseMint, quoteMint }),
       lp,
@@ -324,22 +335,19 @@ interface User {
     await send(liquidityIx(true, false, 20_000n * U), lp);
     side.reserves = { quote: 20_000n * U, base: 200n * E9 };
 
-    const p = params;
-    const args = (over: object = {}) => ({
-      openCloseFeeBps: Number(p.openCloseFeeBps), liqFeeBps: Number(p.liqFeeBps), maxUtilizationBps: Number(p.maxUtilizationBps), addBufferBps: Number(p.addBufferBps),
-      borrowBaseBpsPerHour: Number(p.borrowBaseBpsPerHour), borrowSlopeBpsPerHour: Number(p.borrowSlopeBpsPerHour), maxProfitX100: Number(p.maxProfitX100), kConfBps: Number(p.kConfBps),
-      maxPriceAgeSecs: bn(3_600), liqCooldownSlots: bn(COOLDOWN_SLOTS),
-      markets: p.markets.map((m) => ({ feedId: Array(32).fill(0), maxConfBps: Number(m.maxConfBps), spreadBps: Number(m.spreadBps), maxLeverageX100: Number(m.maxLeverageX100), maintMarginBps: Number(m.maintMarginBps), maxSideValue: bn(m.maxSideValueQuote) })),
-      ...over,
-    });
+    const args = (over: object = {}) => ({ ...programParams(params), ...over });
     const init = (over: object = {}, by = lp) =>
       send(methods.initPerps(args(over), keeper.kp.publicKey, Array.from(x25519.getPublicKey(keeper.sk))).accountsPartial({ lpAuthority: by.publicKey, pool, perpBook: book, reserveBase, reserveQuote }), by);
     await expectFail(() => init(), "NotSeeded");
     const settleV2 = (o: anchor.BN) => methods.settleEpoch(o).accountsPartial({ payer: lp.publicKey, pool, ...arciumAccounts("settle_epoch_v2", o) });
     await mpc("settle_epoch (seeds the flow)", settleV2, lp);
     await expectFail(() => init({ maxUtilizationBps: 9_900 }), "BadParams");
+    await expectFail(() => init({ minValue: bn(148n * U) }), "BadParams"); // the caps would fit 101 of the smallest
     await expectFail(() => init({}, stranger), "NotAuthorized");
+    const periods = async () => [(await fetchPool()).stallSlots, (await fetchPool()).lpExitDelaySlots].map(Number);
+    expect(await periods()).to.deep.equal([SHORT_STALL_SLOTS, SHORT_STALL_SLOTS]);
     await init();
+    expect(await periods(), "raised to the minimum").to.deep.equal([STALL_SLOTS, STALL_SLOTS]);
     await checkLimits();
     await expectFail(() => init(), "already in use");
     // From here the plain settle would skip the book, so it is refused.
@@ -361,8 +369,9 @@ interface User {
     await Promise.all([open("open BTC short (2 at once)", B, BTC, false, E9 / 50n, 800n * U), open("open ETH long (2 at once)", C, ETH, true, E9, 1_500n * U)]);
 
     await open("refused: over 3x", D, SOL, true, 30n * E9, 900n * U, "leverage");
+    await open("refused: under the minimum size", D, SOL, true, (149n * E9) / 100n, 100n * U, "min-size");
     await open("refused: over the ETH cap", D, ETH, true, E9 / 2n, 1_000n * U, "market-cap");
-    await open("refused: over utilization", D, BTC, true, (9n * E9) / 100n, 3_500n * U, "utilization");
+    await open("refused: over utilization", D, BTC, true, (39n * E9) / 1_000n, 3_500n * U, "utilization");
 
     // Humans first: the delegate can't trade perps, whatever its caps.
     await send(methods.setDelegate(stranger.publicKey, Array.from(A.pk), bn(1_000_000n * U), bn(1_000_000n * U), 10, true).accountsPartial({ owner: A.kp.publicKey, ledger: A.ledger }), A.kp);
@@ -512,12 +521,63 @@ interface User {
     expect(packed!.toString(16).includes(A.pos[0]!.size.toString(16)), "the size is in the keeper's copy").to.equal(true);
   });
 
+  it("pauses new positions only, and changes parameters after a wait, never what positions rely on", async () => {
+    const manage = (by = lp) => ({ lpAuthority: by.publicKey, pool, perpBook: book });
+    const pause = (paused: boolean, by = lp) => send(methods.setPerpsPaused(paused).accountsPartial(manage(by)), by);
+    await expectFail(() => pause(true, stranger), "NotAuthorized");
+    await open("open ETH short", B, ETH, false, E9 / 4n, 500n * U);
+    await pause(true);
+    await open("refused: paused", C, BTC, true, E9 / 100n, 500n * U, "market-cap", 0, P.pausedParams(params));
+    await mpc("add collateral while paused", perpIx(B, [2n, 0n, 0n, 0n, 50n * U]), B.kp, async () => {
+      const r = P.addCollateral(B.pos[0]!, side, 50n * U, B.bal.quote, params);
+      expect(r.ok).to.equal(true);
+      [B.pos[0], side.flow, side.book] = [r.position, r.flow, r.book];
+      B.bal.quote -= 50n * U;
+    });
+    await check(B);
+    await close("close while paused", B);
+    await pause(false);
+
+    const set = (p: object, by = lp) => send(methods.setPerpParams(p).accountsPartial(manage(by)), by);
+    const apply = () => methods.applyPerpParams().accountsPartial({ pool, perpBook: book, reserveBase, reserveQuote }).rpc({ commitment: "confirmed" }); // no authority signs
+    const next: P.PerpParams = { ...params, borrowSlopeBpsPerHour: 2_000n, maxUtilizationBps: 7_000n, markets: params.markets.map((m, i) => (i === BTC ? { ...m, maxSideValueQuote: 0n } : m)) };
+    expect(P.checkPerpParamsChange(params, next)).to.equal(null);
+    await expectFail(apply, "ParamsNotReady");
+    await expectFail(() => set(programParams(next), stranger), "NotAuthorized");
+    await expectFail(() => set({ ...programParams(next), maxProfitX100: 200 }), "FixedParam");
+    await expectFail(() => set({ ...programParams(next), markets: programParams(next).markets.map((m, i) => (i === BTC ? { ...m, feedId: Array(32).fill(1) } : m)) }), "FixedParam");
+    await expectFail(() => set({ ...programParams(next), minValue: bn(1) }), "BadParams");
+    await set(programParams(next));
+    await expectFail(apply, "ParamsNotReady");
+    await sleep(5_000);
+    // Inside an epoch: the borrow rate changes from here, and the limits at the next settle.
+    const before = [side.limits.openCapQuote, side.limits.holdQuote, side.limits.holdBase];
+    const old = await fetchBook();
+    await apply();
+    const b = await fetchBook();
+    const at = (i: any, util: number) => P.advanceBorrowIndex(big(i), big(b.accruedAt) - big(old.accruedAt), BigInt(util), params);
+    expect([big(b.indexQuote), big(b.indexBase)], "charged at the old rate until now").to.deep.equal([at(old.indexQuote, old.utilQuoteBps), at(old.indexBase, old.utilBaseBps)]);
+    expect(big(b.accruedAt) > big(old.accruedAt)).to.equal(true);
+    expect([b.openCapQuote, b.holdQuote, b.holdBase].map(big)).to.deep.equal(before);
+    params = next;
+    await expectFail(apply, "ParamsNotReady");
+    await open("refused: a market closed to new positions", C, BTC, true, E9 / 100n, 500n * U, "market-cap");
+    await settle("settle (new parameters)");
+
+    // Between epochs the limits follow at once.
+    params = { ...next, borrowSlopeBpsPerHour: 1_000n, maxUtilizationBps: 8_000n, markets: next.markets.map((m, i) => (i === BTC ? { ...m, maxSideValueQuote: 4_000n * U } : m)) };
+    await set(programParams(params));
+    await sleep(5_000);
+    await apply();
+    await checkLimits();
+  });
+
   it("the agent's keeper finds and closes a crowd by itself, and leaves the healthy one", async () => {
     // Its own process and code (agent/src/adapters/perpKeeper.ts), knowing only the pool and its two keys.
     const crowd = await Promise.all(Array.from({ length: 8 }, () => newUser(1_000n * U)));
     await Promise.all(crowd.map((u) => initPerpLedger(u, 0)));
     await Promise.all(crowd.map((u) => deposit(u, 200n * U)));
-    const size = (i: number) => BigInt(i + 1) * (E9 / 2n);
+    const size = (i: number) => BigInt(i + 3) * (E9 / 2n);
     await Promise.all(crowd.map((u, i) => open("open SOL long (8 at once)", u, SOL, true, size(i), (size(i) * 34n * U) / E9)));
     const out: string[] = [];
     const service = spawn("../../agent/node_modules/.bin/tsx", ["../../agent/scripts/perp-keeper-localnet.ts"], {
@@ -582,6 +642,8 @@ interface User {
     });
     const enter = () => methods.enterExitMode().accountsPartial({ caller: stranger.publicKey, pool, ledger: null, perpBook: book, perpLedger: perpAddr(A) }).signers([stranger]).rpc({ commitment: "confirmed" });
     await expectFail(enter, "NotStalled");
+    await waitSlots(SHORT_STALL_SLOTS + 1);
+    await expectFail(enter, "NotStalled"); // the period the pool was created with no longer counts
     await waitSlots(STALL_SLOTS + 2);
     const idx = await indexesAt(await enter());
     const b = await fetchBook();

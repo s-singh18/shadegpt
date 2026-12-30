@@ -55,7 +55,7 @@ import {
   x25519PublicKey,
 } from "@shade/shared/shadePool";
 import { type PrivateAccount, accountStamp, openAgentCopy, orderIxs, readPrivateAccounts } from "@shade/shared/privateAccount";
-import { type PerpBookState, decodePerpBook, perpHolds, settlePerpEpochIx } from "@shade/shared/shadePerps";
+import { type PerpBookState, decodePerpBook, perpComputeLimitIx, perpHolds, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import {
   type Instruction,
   address,
@@ -243,7 +243,7 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     const offset = randomComputationOffset();
     // A pool with perps reveals its book at every settle, and refuses the plain one.
     const perps = (await this.account(await perpBookAddress(this.cfg.programId, pool))) !== null;
-    const signature = await this.send(signerSecret, [await (perps ? settlePerpEpochIx : settleEpochIx)({ cfg: this.cfg, payer: signer.address, pool, offset })]);
+    const signature = await this.send(signerSecret, [...(perps ? [perpComputeLimitIx()] : []), await (perps ? settlePerpEpochIx : settleEpochIx)({ cfg: this.cfg, payer: signer.address, pool, offset })]);
     // A settle that only closed the epoch queued nothing, so there's no computation to claim.
     const queued = (await this.account(await computationAddress(this.cfg.clusterOffset, offset))) !== null;
     return { signature, offset: queued ? offset : null };
