@@ -92,3 +92,29 @@ export function createShortfall(p: {
     (p.baseMint === p.wsolMint ? p.baseAmount : 0n) + (p.quoteMint === p.wsolMint ? p.quoteAmount : 0n) + CREATE_RENT_LAMPORTS + SOL_FEE_RESERVE_LAMPORTS;
   return p.held.sol < needed ? { token: "sol", needed } : null;
 }
+
+/** An opening price this far from the market (in %) gets a warning on the create form. */
+export const MARKET_GAP_WARN_PCT = 5;
+/** A market price older than this isn't used for the warning. */
+export const MARKET_MAX_AGE_SECS = 3_600;
+
+/**
+ * How far a new pool's opening price (quote per whole base token) sits from the market, for the one
+ * pair the app has a market price for: SOL and USDC, either way round, against Pyth SOL/USD (taking
+ * USDC as a dollar). Null for any other pair, or with no fresh market price.
+ */
+export function openingPriceGap(p: {
+  baseMint: string;
+  quoteMint: string;
+  price: number;
+  solUsd: { price: number; publishTime: number } | null;
+  now: number;
+  wsolMint: string;
+  usdcMint: string;
+}): { market: number; gapPct: number } | null {
+  const s = p.solUsd;
+  if (!s || !(s.price > 0) || !(p.price > 0) || p.now - s.publishTime > MARKET_MAX_AGE_SECS) return null;
+  const market =
+    p.baseMint === p.wsolMint && p.quoteMint === p.usdcMint ? s.price : p.baseMint === p.usdcMint && p.quoteMint === p.wsolMint ? 1 / s.price : null;
+  return market === null ? null : { market, gapPct: (p.price / market - 1) * 100 };
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lpAdd } from "@shade/shared/amm";
-import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, minOutFor, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
+import { CREATE_RENT_LAMPORTS, SOL_FEE_RESERVE_LAMPORTS, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
   it("parses amounts at any mint's decimals, rounding down", () => {
@@ -94,5 +94,25 @@ describe("curve trade helpers", () => {
     expect(spl({ base: 4n, quote: 7n, sol: extra })).toEqual({ token: "base" });
     expect(spl({ base: 5n, quote: 7n, sol: extra })).toBeNull();
     expect(spl({ base: 5n, quote: 7n, sol: extra - 1n })).toEqual({ token: "sol", needed: extra });
+  });
+
+  it("measures the opening price against Pyth SOL/USD, for SOL and USDC either way round", () => {
+    const W = "wsol";
+    const U = "usdc";
+    const now = 1_000_000;
+    const solUsd = { price: 120, publishTime: now - 60 };
+    const gap = (baseMint: string, quoteMint: string, price: number, s: { price: number; publishTime: number } | null = solUsd) =>
+      openingPriceGap({ baseMint, quoteMint, price, solUsd: s, now, wsolMint: W, usdcMint: U });
+    expect(gap(W, U, 120)).toEqual({ market: 120, gapPct: 0 });
+    expect(gap(W, U, 60)?.gapPct).toBeCloseTo(-50);
+    expect(gap(W, U, 132)?.gapPct).toBeCloseTo(10);
+    // Reversed: SOL per USDC.
+    expect(gap(U, W, 1 / 120)?.gapPct).toBeCloseTo(0);
+    expect(gap(U, W, 1 / 60)?.gapPct).toBeCloseTo(100);
+    // No market for other pairs, without a price, or with a stale one.
+    expect(gap("A", U, 120)).toBeNull();
+    expect(gap(W, U, 120, null)).toBeNull();
+    expect(gap(W, U, 120, { price: 120, publishTime: now - MARKET_MAX_AGE_SECS - 1 })).toBeNull();
+    expect(gap(W, U, 0)).toBeNull();
   });
 });
