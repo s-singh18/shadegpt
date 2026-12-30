@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lpAdd } from "@shade/shared/amm";
+import { lpAdd, pricingReserves, quoteSwap } from "@shade/shared/amm";
 import { SOL_FEE_RESERVE_LAMPORTS, createRentLamports, createShortfall, MARKET_MAX_AGE_SECS, minOutFor, openingPriceGap, pairedAmount, parseUnits, sharesFraction, shieldable, swapRefusalReason, unitsText } from "../lib/client/curveTrade";
 
 describe("curve trade helpers", () => {
@@ -129,11 +129,26 @@ describe("curve trade helpers", () => {
   it("names the likely reason for a refused swap from what was sent (C15, C16 on devnet)", () => {
     const sell = { buyBase: false, feeBps: 30n, maxFlowBps: 1000n, ordersBefore: 1 };
     // C15: 0.002 SOL into 0.05 SOL / 2.949 USDC at 0.5%: a little earlier flow breaks the minimum long before the cap.
-    expect(swapRefusalReason({ ...sell, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBe("min_out");
+    expect(swapRefusalReason({ ...sell, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n, reserveOut: 2_949_000n })).toBe("min_out");
     // C16: 0.005 SOL into 0.052 SOL at 3%: the cap (0.0052) leaves room for only 0.0002 of earlier flow.
-    expect(swapRefusalReason({ ...sell, amount: 5_000_000n, minOut: 238_442n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
+    expect(swapRefusalReason({ ...sell, amount: 5_000_000n, minOut: 238_442n, priceBase: 52_000_000n, priceQuote: 2_836_085n, reserveOut: 2_836_085n })).toBe("flow_cap");
     // Over the cap on its own, and nothing earlier in the epoch.
-    expect(swapRefusalReason({ ...sell, amount: 6_000_000n, minOut: 1n, priceBase: 52_000_000n, priceQuote: 2_836_085n })).toBe("flow_cap");
-    expect(swapRefusalReason({ ...sell, ordersBefore: 0, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n })).toBeNull();
+    expect(swapRefusalReason({ ...sell, amount: 6_000_000n, minOut: 1n, priceBase: 52_000_000n, priceQuote: 2_836_085n, reserveOut: 2_836_085n })).toBe("flow_cap");
+    expect(swapRefusalReason({ ...sell, ordersBefore: 0, amount: 2_000_000n, minOut: 112_350n, priceBase: 50_000_000n, priceQuote: 2_949_000n, reserveOut: 2_949_000n })).toBeNull();
+  });
+
+  it("names the range's bound when earlier flow could have emptied a ranged pool's side (R6 on devnet)", () => {
+    // Range 50–70 USDC at 1%, reserves 51_099_362 lamports · 3_060_000 at the epoch's start: virtual reserves price it.
+    const pricing = pricingReserves(51_099_362n, 3_060_000n, 50_000_000n, 70_000_000n, 1_000_000_000n)!;
+    const r6 = { buyBase: false, feeBps: 100n, maxFlowBps: 1000n, ordersBefore: 1, ...pricing, reserveOut: 3_060_000n };
+    // The edge sell (R7) takes the whole real reserve on its own.
+    expect(quoteSwap({ ...r6, amount: 57_297_649n, minOut: 0n, prevIn: 0n }).out).toBe(3_060_000n);
+    // R6: 0.001 SOL at 3% after it. A little earlier flow breaks the minimum, more empties the reserve: both are named.
+    const q = quoteSwap({ ...r6, amount: 1_000_000n, minOut: 0n, prevIn: 0n });
+    expect(swapRefusalReason({ ...r6, amount: 1_000_000n, minOut: minOutFor(q.out, 300) })).toBe("min_out_or_range");
+    // With no real minimum, only the bound can refuse it.
+    expect(swapRefusalReason({ ...r6, amount: 1_000_000n, minOut: 1n })).toBe("range");
+    // Full range (the pricing reserves are the real ones), the reserve never runs out.
+    expect(swapRefusalReason({ ...r6, priceBase: 51_099_362n, priceQuote: 3_060_000n, amount: 1_000_000n, minOut: 1n })).toBe("flow_cap");
   });
 });
