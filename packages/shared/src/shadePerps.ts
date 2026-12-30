@@ -3,7 +3,7 @@
 // the program's IDL in test/shadePerps.test.ts.
 import { AccountRole, type Address, type Instruction, address, getAddressEncoder, getProgramDerivedAddress } from "@solana/kit";
 import { utf8ToBytes } from "@noble/hashes/utils.js";
-import { type BorrowIndexes, MARKETS, type OpenInterest, type PerpParams, type Position, U64_MAX, advanceBorrowIndex, checkPerpParamsChange, positionCommitment, swappableReserves, traderLiability } from "./perps";
+import { type BorrowIndexes, MARKETS, type OpenInterest, type PerpParams, type Position, U64_MAX, advanceBorrowIndex, checkPerpParams, checkPerpParamsChange, positionCommitment, swappableReserves, traderLiability } from "./perps";
 import { type PerpHolds, type PoolState, Reader, type ShadePoolConfig, type StoredOpening, expectDiscriminator, ledgerCipher, perpBookAddress, queueAccounts, x25519PublicKey } from "./shadePool";
 import { SYSTEM_PROGRAM, ixDiscriminator } from "./vault";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
@@ -325,6 +325,18 @@ function perpParamsBytes(p: { params: PerpParams; feedIds: string[]; maxPriceAge
     ...[p.maxPriceAgeSecs, p.liqCooldownSlots, x.minValueQuote].map(u64),
     ...x.markets.flatMap((m, i) => [Uint8Array.from(p.feedIds[i]!.match(/../g)!, (h) => parseInt(h, 16)), ...[m.maxConfBps, m.spreadBps, m.maxLeverageX100, m.maintMarginBps].map(u16), u64(m.maxSideValueQuote)]),
   ];
+}
+
+/** The LP authority: turn perps on for an oracle pool, for good. `keeper` liquidates, and can read every position. */
+export async function initPerpsIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; params: PerpParams; feedIds: string[]; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint; keeper: string; keeperX25519: Uint8Array }): Promise<Instruction> {
+  const bad = checkPerpParams(p.params);
+  if (bad) throw new Error(bad);
+  if (p.keeperX25519.length !== 32 || p.keeperX25519.every((b) => b === 0)) throw new Error("the keeper's x25519 key must be 32 bytes, not all zero");
+  return {
+    programAddress: address(p.programId),
+    accounts: [meta(p.lpAuthority, WS), meta(p.pool, R), meta(await perpBookAddress(p.programId, p.pool), W), meta(p.reserveBase, R), meta(p.reserveQuote, R), meta(SYSTEM_PROGRAM, R)],
+    data: data("init_perps", ...perpParamsBytes(p), Uint8Array.from(getAddressEncoder().encode(address(p.keeper))), p.keeperX25519),
+  };
 }
 
 const manageAccounts = async (p: { programId: string; lpAuthority: string; pool: string }) => [meta(p.lpAuthority, RS), meta(p.pool, R), meta(await perpBookAddress(p.programId, p.pool), W)];

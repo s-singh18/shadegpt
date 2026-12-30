@@ -97,6 +97,8 @@ export interface PoolSnapshot {
   perps: PerpBookState | null;
   /** Every circuit this pool uses is registered (the test suite's first run creates them). */
   compDefsReady: boolean;
+  /** The perps circuits are registered, which perps can't start without. */
+  perpDefsReady: boolean;
   slot: bigint;
   /** The freshest Pyth update on the pool's feed, and its account (what a swap refreshes from). */
   pyth: (OraclePrice & { account: string }) | null;
@@ -122,6 +124,7 @@ export async function readPool(): Promise<PoolSnapshot> {
     mxeKey: mxe ? decodeMxeX25519(mxe) : null,
     perps: book ? await withPosted(decodePerpBook(book), state) : null,
     compDefsReady: (book ? defs : defs.slice(0, compDefs.length)).every((d) => d !== null),
+    perpDefsReady: defs.slice(compDefs.length).every((d) => d !== null),
     slot: BigInt(slot),
     pyth: await readPyth(state?.expectedFeedId ?? PYTH_SOL_USD_FEED_ID),
   };

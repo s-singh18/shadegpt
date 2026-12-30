@@ -14,6 +14,7 @@ import { SHADE_POOL, holdsOf, liquidityBlock, liquidityPrices, postsPrice, price
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits, useNow } from "../ui";
+import { PerpsSetup } from "./PerpsSetup";
 import { poolStats } from "./stats";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
 
@@ -214,6 +215,7 @@ export function LiquidityPanel() {
               </div>
               {locked && <p className="text-xs text-warn">More than is free: the rest is held for open perps trades.</p>}
               {perpsBlock && <p className="text-xs text-warn">{perpsBlock}</p>}
+              {!pool.perps && <PerpsSetup pool={pool} />}
               {pool.perps && (
                 <div className="space-y-2 border-t border-dashed border-line pt-3">
                   <p className="text-xs text-faint">

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
+import { getAddressEncoder, address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getTransactionEncoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash } from "@solana/kit";
 import { serializeLE } from "../src/arcium/cryptography";
 import { DEVNET_PERP_PARAMS, type Position, positionCommitment } from "../src/perps";
 import { DEVNET_APP_POOL_PARAMS, DEVNET_SHADE_POOL_PROGRAM_ID, PERP_FEED_IDS, claimComputationRentIx, ledgerCipher, lpValue, quoteProvide, pythPushAccount, quoteSwap, refreshPriceIx, x25519PublicKey } from "../src/shadePool";
 import {
-  PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, liquidateIx, liquidationMids, perpHolds, perpComputeLimitIx, perpIx, readPositionOpening,
+  PERP_LEDGER_POOL_OFFSET, type PerpBookState, decodePerpBook, decodePerpLedger, encryptPerpOrder, exitPerpIx, indexesAt, initPerpLedgerIx, initPerpsIx, liquidateIx, liquidationMids, perpHolds, perpComputeLimitIx, perpIx, readPositionOpening,
   applyPerpParamsIx, refreshPerpPriceIx, setPerpParamsIx, setPerpsPausedIx, settlePerpEpochIx, unpackPosition, unpricedMarkets,
 } from "../src/shadePerps";
 import idl from "./fixtures/shade_pool.idl.json";
@@ -149,6 +149,7 @@ describe("shade_pool perps instructions", () => {
     const ixs = {
       set_perps_paused: await setPerpsPausedIx({ ...at, paused: true }),
       set_perp_params: await setPerpParamsIx({ ...at, book: now, next }),
+      init_perps: await initPerpsIx({ ...at, reserveBase: key(4), reserveQuote: key(5), params: next.params, feedIds: now.feedIds, maxPriceAgeSecs: 30n, liqCooldownSlots: 9n, keeper: key(2), keeperX25519: new Uint8Array(32).fill(6) }),
       apply_perp_params: await applyPerpParamsIx({ programId: cfg.programId, pool: key(1), reserveBase: key(4), reserveQuote: key(5) }),
     };
     for (const [name, ix] of Object.entries(ixs)) {
@@ -157,6 +158,8 @@ describe("shade_pool perps instructions", () => {
     }
     expect(Array.from(ixs.set_perps_paused.data!.slice(8))).toEqual([1]);
     const args = ixs.set_perp_params.data!.slice(8);
+    // The same parameters, then the keeper's two keys.
+    expect(Array.from(ixs.init_perps.data!.slice(8))).toEqual([...args, ...getAddressEncoder().encode(address(key(2))), ...Array(32).fill(6)]);
     // next_params sits before next_params_at (8 bytes) and bump (1).
     const from = raw.length - 9 - args.length;
     const book = decodePerpBook(Uint8Array.from([...raw.slice(0, from), ...args, ...raw.slice(-9)]));
