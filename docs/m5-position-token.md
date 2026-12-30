@@ -1,8 +1,7 @@
 # M5 exploration: a wallet receipt for the private position
 
 _Written 2026-12-25. Exploration only: nothing here is built. Read with
-[handoff-confidential-swap-pool.md](handoff-confidential-swap-pool.md) (M1–M5) and
-[`solana/pool/README.md`](../solana/pool/README.md) (the v2 design)._
+[`solana/pool/README.md`](../solana/pool/README.md) (the milestones and the v2 design)._
 
 ## The question
 

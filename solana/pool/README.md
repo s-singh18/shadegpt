@@ -2,7 +2,7 @@
 
 Users, and their agents acting as capped delegates, keep **encrypted balances** in a ledger account, one per owner per pool. A swap debits one encrypted balance and credits the other at the pool's price, and no token moves. Once per epoch, `settle_epoch` reveals one net amount per asset. Only that net crosses between the pool's token accounts.
 
-This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)). The plan and milestones are in [docs/handoff-confidential-swap-pool.md](../../docs/handoff-confidential-swap-pool.md).
+This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs/arcium-spike.md)).
 
 **Status (2026-12-28):**
 - M2 is built, the pre-devnet audit fixes are in, and **M3 is done**: the round trip ran on devnet.
@@ -10,7 +10,7 @@ This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs
 - **Deployed to devnet 2026-12-24** as `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, MXE on cluster offset 456, circuits pinned to the `shade-pool-circuits-v1` prerelease (§ Real clusters). The suite passes there: **12 passing, 2 pending, 0 failing**, about 4 minutes.
 - **Devnet runs v2 since 2026-12-25** (upgraded in place, circuits in the `shade-pool-circuits-v2` prerelease). The v2 suite passes there: **13 passing, 2 pending** (2026-12-26). The bullet above is the v1 record.
 - **Devnet also runs the curve pools since 2026-12-29** (upgraded in place to 1,102,504 bytes, 0.571 SOL more rent; circuits in the `shade-pool-circuits-v4` prerelease; comp defs `swap_amm_v4` and `provide_amm_v4` registered with `scripts/devnet-comp-defs.ts`, which skips any already registered). The oracle pool's layout is unchanged and it still loads. A SOL/USDC test pool at 0.3% is `6gKWfsNpkgE6XcszCL512J3qy1jYxDrU1p9tADLZwMXM`, created by `scripts/devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps] [lockSecs]`, which wraps SOL, creates the pool and runs its first settle.
-- **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left: [docs/handoff-shade-pool-v2-devnet.md](../../docs/handoff-shade-pool-v2-devnet.md) § Still to test.
+- **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left is in [ROADMAP.md](../../ROADMAP.md) under Next up.
 - **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. Now on devnet (above). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
 
 The price now comes from Pyth on chain. `set_price` survives only under the `localnet` feature, so no deployed build can be priced by a trusted human.

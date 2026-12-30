@@ -29,7 +29,7 @@ This is an Anchor workspace. It sits outside the pnpm workspace, like `spikes/`.
   - A Pyth floor in `end_swap` is on the roadmap.
   - These caps sit on top of the enclave's guardrails (`packages/shared/src/guardrails.ts`), never in place of them.
 
-**Balances and trades are public on chain.** The strategy itself stays sealed in the enclave. Encrypted balances (an Arcium MXE ledger, proven in `spikes/arcium_ledger`) are the next phase; see `docs/solana-arcium-handoff.md`.
+**Balances and trades are public on chain.** The strategy itself stays sealed in the enclave. Encrypted balances (an Arcium MXE ledger, proven in `spikes/arcium_ledger`) are the next phase.
 
 The browser and the agent never use an Anchor client. Both build instructions with `packages/shared/src/vault.ts`, which is checked against the IDL in `packages/shared/test/fixtures/shade_vault.idl.json`. Copy that file from `target/idl/shade_vault.json` whenever the program's interface changes.
 
