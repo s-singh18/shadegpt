@@ -12,7 +12,7 @@ import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransacti
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, createAccount, createCloseAccountInstruction } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
-import { execSync } from "child_process";
+import { execSync, spawn } from "child_process";
 import {
   awaitComputationFinalization, getArciumEnv, getCompDefAccOffset, getArciumAccountBaseSeed, getArciumProgramId, getArciumProgram, RescueCipher, deserializeLE,
   getMXEPublicKey, getMXEAccAddress, getMempoolAccAddress, getCompDefAccAddress, getExecutingPoolAccAddress, getComputationAccAddress, getClusterAccAddress,
@@ -79,6 +79,7 @@ interface User {
   let baseMint: PublicKey, quoteMint: PublicKey, lpBase: PublicKey, lpQuote: PublicKey;
   let pool: PublicKey, book: PublicKey, custodyBase: PublicKey, custodyQuote: PublicKey, reserveBase: PublicKey, reserveQuote: PublicKey;
   let A: User, B: User, C: User, D: User, E: User;
+  let next: { kp: Keypair; sk: Uint8Array };
   const timings: { step: string; seconds: number; cu?: number; bytes?: number }[] = [];
   const costs: Promise<void>[] = [];
 
@@ -490,7 +491,7 @@ interface User {
   it("hands over to a new keeper after a wait, which can then read open positions", async () => {
     await setPrices(100n, 100_000n, 4_000n);
     await open("open SOL long", A, SOL, true, 20n * E9, 1_000n * U);
-    const next = { kp: Keypair.generate(), sk: x25519.utils.randomSecretKey() };
+    next = { kp: Keypair.generate(), sk: x25519.utils.randomSecretKey() };
     const nextKey = Array.from(x25519.getPublicKey(next.sk));
     await fund([next.kp]);
     const apply = () => send(methods.applyKeeper().accountsPartial({ perpBook: book }), lp);
@@ -506,6 +507,60 @@ interface User {
     // Pack puts the first 26 bytes in one field element: market ‖ is_long ‖ size ‖ entry ‖ collateral.
     const [packed] = new RescueCipher(x25519.getSharedSecret(next.sk, mxe)).decrypt(cts(p.keeperCopy), nonceBytes(p.keeperNonce));
     expect(packed!.toString(16).includes(A.pos[0]!.size.toString(16)), "the size is in the keeper's copy").to.equal(true);
+  });
+
+  it("the agent's keeper finds and closes a crowd by itself, and leaves the healthy one", async () => {
+    // Its own process and code (agent/src/adapters/perpKeeper.ts), knowing only the pool and its two keys.
+    const crowd = await Promise.all(Array.from({ length: 8 }, () => newUser(1_000n * U)));
+    await Promise.all(crowd.map((u) => initPerpLedger(u, 0)));
+    await Promise.all(crowd.map((u) => deposit(u, 200n * U)));
+    const size = (i: number) => BigInt(i + 1) * (E9 / 2n);
+    await Promise.all(crowd.map((u, i) => open("open SOL long (8 at once)", u, SOL, true, size(i), (size(i) * 34n * U) / E9)));
+    const out: string[] = [];
+    const service = spawn("../../agent/node_modules/.bin/tsx", ["../../agent/scripts/perp-keeper-localnet.ts"], {
+      env: {
+        ...process.env, RPC_URL: conn.rpcEndpoint, PROGRAM_ID: pid.toBase58(), CLUSTER_OFFSET: String(clusterOffset), BASE_MINT: baseMint.toBase58(), QUOTE_MINT: quoteMint.toBase58(),
+        KEEPER_SEED: Buffer.from(next.kp.secretKey.slice(0, 32)).toString("hex"), KEEPER_X25519: Buffer.from(next.sk).toString("hex"),
+      },
+    });
+    service.stdout.on("data", (d) => out.push(String(d)));
+    service.stderr.on("data", (d) => out.push(String(d)));
+    try {
+      for (let i = 0; i < 100 && out.length === 0; i++) await sleep(200);
+      expect(out.join(""), "running").to.include("perp keeper: ok, 0 liquidations sent");
+      await sleep(4_000);
+      expect(out.join(""), "nobody is under water").to.not.match(/[1-9]\d* liquidations sent/);
+      const t0 = Date.now();
+      await setPrices(68n, 100_000n, 4_000n);
+      const closed = async (u: User) => (await positionOpening(u)).pos.size === 0n;
+      while (!(await Promise.all(crowd.map(closed))).every(Boolean)) {
+        if (Date.now() - t0 > 120_000) throw new Error(`still open after 2 minutes:\n${out.join("")}`);
+        await sleep(250);
+      }
+      const seconds = (Date.now() - t0) / 1000;
+      timings.push({ step: "keeper service: 8 liquidations, from the price moving", seconds });
+      console.log(`  ⏱ 8 liquidations by the service: ${seconds.toFixed(2)} s from the price moving`);
+    } finally {
+      service.kill();
+    }
+    const queuedAt: number[] = [];
+    for (const u of crowd) {
+      // Newest first: the callback, then the transaction that queued it.
+      const [, queued] = (await conn.getSignaturesForAddress(perpAddr(u), {}, "confirmed")).filter((s) => !s.err);
+      queuedAt.push(queued!.slot);
+      const r = P.liquidate(u.pos[0]!, side, mids, await indexesAt(queued!.signature), params);
+      expect(r.liquidated).to.equal(true);
+      u.bal.quote += r.refund.quote;
+      u.bal.base += r.refund.base;
+      u.pos[0] = P.NO_POSITION;
+      side.flow = r.flow;
+      side.book = r.book;
+      await check(u);
+    }
+    expect(Math.max(...queuedAt.slice(4)) <= Math.min(...queuedAt.slice(0, 4)), "the largest four were queued first").to.equal(true);
+    expect((await positionOpening(A)).pos, "A's 2x position is untouched").to.deep.equal(A.pos[0]);
+    await setPrices(100n, 100_000n, 4_000n);
+    await settle();
   });
 
   it("exit mode: owners close positions from their openings, before and after LPs redeem", async () => {

@@ -63,6 +63,11 @@ export interface EnclaveKeys {
    */
   solanaKeeper(): { secretKey: Uint8Array; publicKey: string };
   /**
+   * The x25519 key every perps position on shade_pool is sealed to for the liquidation keeper
+   * (`PerpBook.keeper_x25519`). It reads positions and signs nothing.
+   */
+  solanaKeeperX25519(): { secretKey: Uint8Array; publicKey: Uint8Array };
+  /**
    * Per-account ed25519 key for an LP strategy's own wallet (dev custody only: config refuses
    * LP_VENUE=orca outside ATTESTATION=dev). It owns the LP position and holds the small balance the
    * user sends it. Never the vault delegate: the delegate's token accounts carry vault swaps in
@@ -132,6 +137,11 @@ export function keysFromRoot(root: Uint8Array): EnclaveKeys {
         solanaCache.set("\u0000keeper", k);
       }
       return k;
+    },
+    solanaKeeperX25519() {
+      // Its own label namespace: an x25519 key must never double as a signing key.
+      const secretKey = derive(root, "agent-solana-keeper-x25519");
+      return { secretKey, publicKey: x25519.getPublicKey(secretKey) };
     },
     solanaLpWalletFor(accountId) {
       // Its own label namespace and cache key: never the same key as the vault delegate.

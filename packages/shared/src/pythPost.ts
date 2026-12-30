@@ -15,9 +15,11 @@ import { createRequire } from "node:module";
 import { PYTH_SOL_USD_FEED_ID, PYTH_SOL_USD_PUSH_ACCOUNT } from "./shadePool";
 
 export interface PythPostResult {
-  /** The account the update was written to (the push account). */
+  /** The account the update was written to (the push account); the first feed's when there are several. */
   account: string;
-  /** The posted update's publish time (unix seconds), as Hermes reported it. */
+  /** Every feed's account, in the poster's feed order. */
+  accounts: string[];
+  /** The posted update's publish time (unix seconds), as Hermes reported it: the oldest when there are several. */
   publishTime: number;
   /** The transactions' signatures (empty for the mock). */
   signatures: string[];
@@ -43,17 +45,17 @@ export interface HermesUpdate {
 }
 
 /**
- * The latest signed update for `feedId` from Hermes. Pyth's hosted Hermes needs `apiKey` as a
+ * The latest signed update for `feedId` (one, or several in one update) from Hermes. Pyth's hosted Hermes needs `apiKey` as a
  * Bearer token since the Pyth Core upgrade (2026-08-26).
  */
 export async function fetchHermesUpdate(
   hermesUrl: string,
   apiKey: string | null,
-  feedId: string = PYTH_SOL_USD_FEED_ID,
+  feedId: string | string[] = PYTH_SOL_USD_FEED_ID,
   fetchFn: typeof fetch = fetch,
 ): Promise<HermesUpdate> {
-  const id = feedId.replace(/^0x/, "");
-  const url = `${hermesUrl.replace(/\/$/, "")}/v2/updates/price/latest?ids[]=0x${id}&encoding=base64&parsed=true`;
+  const ids = [feedId].flat().map((f) => f.replace(/^0x/, ""));
+  const url = `${hermesUrl.replace(/\/$/, "")}/v2/updates/price/latest?${ids.map((id) => `ids[]=0x${id}`).join("&")}&encoding=base64&parsed=true`;
   let res: Response;
   try {
     res = await fetchFn(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(10_000) });
@@ -64,11 +66,10 @@ export async function fetchHermesUpdate(
   if (!res.ok) throw new PythPostError(`Hermes answered ${res.status}`);
   const body = (await res.json()) as { binary?: { data?: unknown }; parsed?: { id?: string; price?: { publish_time?: number } }[] };
   const data = body.binary?.data;
-  const parsed = body.parsed?.find((p) => p.id?.replace(/^0x/, "") === id);
   if (!Array.isArray(data) || data.length === 0 || !data.every((d) => typeof d === "string")) throw new PythPostError("Hermes returned no update data");
-  const publishTime = parsed?.price?.publish_time;
-  if (typeof publishTime !== "number") throw new PythPostError("Hermes returned no publish time for the feed");
-  return { data: data as string[], publishTime };
+  const times = ids.map((id) => body.parsed?.find((p) => p.id?.replace(/^0x/, "") === id)?.price?.publish_time);
+  if (!times.every((t) => typeof t === "number")) throw new PythPostError("Hermes returned no publish time for the feed");
+  return { data: data as string[], publishTime: Math.min(...times) };
 }
 
 // The receiver SDK loads through its CommonJS build: its ESM build imports jito-ts by extensionless
@@ -93,7 +94,8 @@ export interface SdkPythPosterOptions {
   rpcUrl: string;
   hermesUrl: string;
   apiKey: string | null;
-  feedId?: string;
+  /** Default SOL/USD. Several are posted from one Hermes update. */
+  feedId?: string | string[];
   /** Priority fee in micro-lamports per CU. Default 1, as the suite. */
   computeUnitPriceMicroLamports?: number;
 }
@@ -115,15 +117,15 @@ export class SdkPythPoster implements PythPoster {
   constructor(private readonly opts: SdkPythPosterOptions) {}
 
   async post(payerSecret: Uint8Array): Promise<PythPostResult> {
-    const feedId = (this.opts.feedId ?? PYTH_SOL_USD_FEED_ID).replace(/^0x/, "");
-    const update = await fetchHermesUpdate(this.opts.hermesUrl, this.opts.apiKey, feedId);
+    const feedIds = [this.opts.feedId ?? PYTH_SOL_USD_FEED_ID].flat().map((f) => f.replace(/^0x/, ""));
+    const update = await fetchHermesUpdate(this.opts.hermesUrl, this.opts.apiKey, feedIds);
     const { receiver, web3, anchor } = loadSdk();
     const connection = new web3.Connection(this.opts.rpcUrl, "confirmed");
     const wallet = new anchor.Wallet(payerKeypair(web3, payerSecret));
     const pyth = new receiver.PythSolanaReceiver({ connection, wallet });
-    const account = pyth.getPriceFeedAccountAddress(0, Buffer.from(feedId, "hex")).toBase58();
+    const accounts = feedIds.map((f) => pyth.getPriceFeedAccountAddress(0, Buffer.from(f, "hex")).toBase58());
     // The pool refreshes from this address; if the SDK ever derives another, posting there is useless.
-    if (feedId === PYTH_SOL_USD_FEED_ID && account !== PYTH_SOL_USD_PUSH_ACCOUNT) throw new PythPostError("the receiver SDK derived an unexpected push account");
+    if (feedIds.some((f, i) => f === PYTH_SOL_USD_FEED_ID && accounts[i] !== PYTH_SOL_USD_PUSH_ACCOUNT)) throw new PythPostError("the receiver SDK derived an unexpected push account");
     const builder = pyth.newTransactionBuilder({ closeUpdateAccounts: true });
     await builder.addUpdatePriceFeed(update.data, 0);
     const txs = await builder.buildVersionedTransactions({ computeUnitPriceMicroLamports: this.opts.computeUnitPriceMicroLamports ?? 1 });
@@ -134,7 +136,7 @@ export class SdkPythPoster implements PythPoster {
       // web3.js errors can carry logs, never keys; keep it short anyway.
       throw new PythPostError(`posting the price failed: ${(e as Error).message.slice(0, 160)}`);
     }
-    return { account, publishTime: update.publishTime, signatures };
+    return { account: accounts[0]!, accounts, publishTime: update.publishTime, signatures };
   }
 }
 
@@ -155,6 +157,6 @@ export class MockPythPoster implements PythPoster {
     if (this.failWith) throw new PythPostError(this.failWith);
     const publishTime = this.now();
     this.onPost?.(publishTime);
-    return { account: PYTH_SOL_USD_PUSH_ACCOUNT, publishTime, signatures: [] };
+    return { account: PYTH_SOL_USD_PUSH_ACCOUNT, accounts: [PYTH_SOL_USD_PUSH_ACCOUNT], publishTime, signatures: [] };
   }
 }

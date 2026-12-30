@@ -72,7 +72,11 @@ export interface PerpParams {
   markets: MarketParams[];
 }
 
-/** Starting point for devnet. The solvency simulation (M2) tunes it. */
+/**
+ * For devnet. The maintenance margin is all the time a liquidation has: once the price has moved that far
+ * past the level, the collateral no longer covers the loss, whatever the leverage was. solana/pool/scripts/
+ * perps-sim.ts set these: with 5%, 50 SOL positions closing one by one could leave 6% of their value uncovered.
+ */
 export const DEVNET_PERP_PARAMS: PerpParams = {
   openCloseFeeBps: 6n,
   liqFeeBps: 50n,
@@ -83,9 +87,9 @@ export const DEVNET_PERP_PARAMS: PerpParams = {
   maxProfitX100: 100n,
   kConfBps: 10_000n,
   markets: [
-    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
-    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
-    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 500n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "SOL", baseBacked: true, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "BTC", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 750n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
+    { symbol: "ETH", baseBacked: false, maxLeverageX100: 300n, maintMarginBps: 1_000n, maxSideValueQuote: 1_000_000_000_000n, spreadBps: 2n, maxConfBps: 50n },
   ],
 };
 

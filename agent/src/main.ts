@@ -5,6 +5,7 @@ import { watchDevParent } from "./devParent";
 import type { AttestationReport } from "@shade/shared";
 import { HttpAppClient } from "./appClient";
 import { LiveSignals, MockSignals } from "./adapters/signals";
+import { startPerpKeeper } from "./adapters/perpKeeper";
 import { createChainBackend } from "./chains";
 import { createChatResponder, httpChatTransport, startChatWorker } from "./chat";
 import { WorkSnapshot, buildChatContext, snapshotContextSource } from "./chatContext";
@@ -118,8 +119,12 @@ async function main(): Promise<void> {
   log(`chat=${typeof responder === "string" ? "off (answers with an error)" : `near-ai e2ee ${cfg.nearAi.model}`}`);
   const stopChat = startChatWorker({ keys, responder, transport: httpChatTransport(cfg), context: snapshotContextSource(keys, workSnapshot, backend.market), credits, desk, log });
 
+  // Liquidations can't wait for the next trading tick either.
+  const stopPerpKeeper = backend.perpKeeper ? startPerpKeeper(backend.perpKeeper, log) : null;
+
   const shutdown = () => {
     stopping = true;
+    stopPerpKeeper?.();
     stopChat();
     if (sweepTimer) clearInterval(sweepTimer);
     void creditStore?.stop();

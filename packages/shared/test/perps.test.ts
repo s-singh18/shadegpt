@@ -238,16 +238,16 @@ describe("liquidation", () => {
   const long = open();
   const short = open({ isLong: false });
 
-  it("puts a 3x long's liquidation price about 30% below entry", () => {
+  it("puts a 3x long's liquidation price about 26% below entry", () => {
     const liq = liquidationPrice(long.position, IDX0, P);
-    expect(liq).toBe(70_175_439n); // (300 − 100) / (3 × 0.95)
+    expect(liq).toBe(74_074_075n); // (300 − 100) / (3 × 0.9)
     expect(isLiquidatable(long.position, liq, IDX0, P)).toBe(false);
     expect(isLiquidatable(long.position, liq - 1_000n, IDX0, P)).toBe(true);
   });
 
-  it("puts a 3x short's liquidation price about 27% above entry", () => {
+  it("puts a 3x short's liquidation price about 21% above entry", () => {
     const liq = liquidationPrice(short.position, IDX0, P);
-    expect(liq).toBe(126_984_126n); // (100 + 300) / (3 × 1.05)
+    expect(liq).toBe(121_212_121n); // (100 + 300) / (3 × 1.1)
     expect(isLiquidatable(short.position, liq, IDX0, P)).toBe(false);
     expect(isLiquidatable(short.position, liq + 1_000n, IDX0, P)).toBe(true);
   });
@@ -315,8 +315,8 @@ describe("order preview", () => {
     expect(pv).toMatchObject({ ok: true, spreadBps: 10n, paidInBase: true, maxProfit: null });
     expect(pv.value).toBeLessThanOrEqual(300n * USDC);
     expect(pv.value).toBeGreaterThan(299_999_000n);
-    expect(pv.liquidationPrice).toBeGreaterThan(px(70));
-    expect(pv.liquidationPrice).toBeLessThan(px(71));
+    expect(pv.liquidationPrice).toBeGreaterThan(px(74));
+    expect(pv.liquidationPrice).toBeLessThan(px(75));
     expect(pv.borrowPerHour).toBeGreaterThan(0n);
   });
 

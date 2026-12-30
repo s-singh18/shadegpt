@@ -121,12 +121,30 @@ Leveraged SOL, BTC and ETH positions, margined in USDC and isolated, against an 
 - **It accepts a price with up to 4 times the confidence interval that trades do** (`LIQ_CONF_X`), since a volatile market is when positions must still close. `refresh_perp_price` therefore stores wide prices, and takes market 0 too, for liquidations only.
 - The keeper may check at any time. Anyone else may too, once per `liq_cooldown_slots` for each position, since a check holds up the owner's withdrawals until it lands. They can't cancel a withdrawal younger than that.
 
+**The liquidation keeper** (`agent/src/adapters/perpKeeper.ts`) runs in the agent's enclave with `CHAIN=solana MARKET=shadepool PERP_KEEPER=1`; it sends only with `EXECUTION_ENABLED=1`. The book must name its two public keys, which the agent prints at boot. Every 1.5 s it prices each position at the freshest of Hermes and the chain, posts new prices if the chain's don't show the same positions under water, and queues up to four liquidations, the largest position first. It holds back the epoch's settle meanwhile, because closing an epoch would stop traders adding collateral. It can waste fees or fail to act; it can't take funds or close a healthy position. `PoolKeeper` (`POOL_KEEPER=1`) settles perps pools with `settle_perp_epoch`.
+
+**Is it fast enough?** `scripts/perps-sim.ts` replays every minute of SOL, BTC and ETH since September 2020 and the worst days by the second ([results](perps-sim.json)). It takes about 20 s once the data is downloaded.
+- **The reserve always covered what it owed.** A late liquidation can't change that: each position's largest profit is locked when it opens, and a payout is never below zero. What the LPs lose is money they should have won, when a trader's loss passes their collateral.
+- **The maintenance margin is all the time a liquidation has**, and leverage doesn't change it. On the worst days SOL moved 21% within 5 seconds, ETH 10% and BTC 8%. So the devnet margins are now 10% for SOL and ETH and 7.5% for BTC, up from 5%: a 3x SOL long is liquidated 26% below its entry instead of 30%.
+- **The queue is the limit.** In the table, everyone is on the same side, liquidatable at the same price, at the worst moment since 2020. It shows the loss left uncovered, as a share of those positions' value, at 3 s per liquidation, which is what the keeper took on localnet (8 in 27.5 s, counted from the price moving):
+
+| Positions at once | 1 | 10 | 50 | 100 | 500 |
+|---|---|---|---|---|---|
+| SOL, 5% margin (before) | 3.2% | 3.2% | 5.8% | 7.3% | 14.5% |
+| **SOL, 10%** | 0.0% | 0.6% | 1.5% | 3.5% | 10.0% |
+| **BTC, 7.5%** | 0.0% | 0.0% | 0.3% | 0.7% | 4.8% |
+| **ETH, 10%** | 0.0% | 0.0% | 0.3% | 0.9% | 11.2% |
+
+- **Closing the largest first cuts the loss by more than half** against first come, first served, for 500 positions of unequal size.
+- **LPs do badly in a strong rally whatever the keeper does.** With the pool filled to its limit by SOL, BTC and ETH longs all year, their shares ended 2021 at 4% of what simply holding the reserve would have been worth, and 2023 at 24%. In the other four years they ended between 6% behind and 30% ahead. The Provide page has to say this.
+- **Not modelled:** Pyth differing from Binance, a confidence too wide to liquidate on, a halted cluster, or devnet's slower one (at 5 s each, 50 SOL positions leave 3.1%).
+
 **Exit mode.** Prices and borrow freeze, and every price must be recent, or whoever enters could pick an old one to be paid at. After twice `stall_slots` that is waived, so a dead oracle can't trap everyone's money. `exit_perp` pays a position from the reserve, against its commitment.
 - LP redemptions leave behind what the last revealed totals say positions are owed.
 - Those totals miss the epoch that never settled, so they can keep too much: a position closed or paid in it is still listed. After a second `lp_exit_delay_slots`, everything left belongs to the shares. **Owners must claim positions before then.**
 - **A position opened in the unsettled epoch has nothing kept for it**, so its owner should claim within the first window. It is paid from the reserve although its collateral is still in custody, which costs LPs that amount.
 
-**Before mainnet:** a crash can need more liquidations than fit at about 3 s each ([measurements](../../spikes/perps_bench/README.md)); the parameters can't be changed after `init_perps`; the program checks that the BTC and ETH feed ids differ, not that they are the right feeds; there is no pause switch; a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
+**Before mainnet:** a crash can need more liquidations than fit, one at a time (above): cap the number of open positions, set a minimum size, or check several in one computation; while liquidations queue, everyone else's orders wait behind them, including adding collateral; the parameters can't be changed after `init_perps`; the program checks that the BTC and ETH feed ids differ, not that they are the right feeds; there is no pause switch; a price may be up to `max_price_age_secs` old (300 s at most), which a fast trader can use; and a 3-node cluster's callback would not fit.
 
 ### Oracle landscape on Solana devnet, measured 2026-12-23
 
@@ -336,4 +354,5 @@ Each MPC step's computation-account rent is claimed back: the browser keeps uncl
 | `programs/shade_pool/src/perps.rs` | Perps: accounts, limits, share value, liquidation, exit |
 | `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts` | The localnet suites: oracle pool, curve pools, perps. Each stops the cluster's nodes, so run them one at a time |
 | `tests/fixtures/perp-vectors.txt` | Golden values from `perps.ts` that `cargo test` holds the program to |
+| `scripts/perps-sim.ts`, `perps-sim.json` | The liquidation and LP simulation, and its last results |
 | `keys/shade_pool-keypair.json` | **Localnet-only** program keypair. Never deploy it |

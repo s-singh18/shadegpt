@@ -1,245 +1,351 @@
 {
-  "measuredAt": "2026-12-29T22:31:05.105Z",
+  "measuredAt": "2026-12-30T03:23:46.318Z",
   "cluster": "localnet",
   "steps": [
     {
       "step": "settle_epoch (seeds the flow)",
-      "seconds": 3.561,
-      "cu": 416637,
+      "seconds": 3.547,
+      "cu": 406520,
       "bytes": 2395
     },
     {
       "step": "deposit",
-      "seconds": 6.59,
-      "cu": 412898,
+      "seconds": 6.581,
+      "cu": 412734,
       "bytes": 2588
     },
     {
       "step": "deposit",
-      "seconds": 6.588,
-      "cu": 422728,
+      "seconds": 6.587,
+      "cu": 423169,
       "bytes": 2588
     },
     {
       "step": "deposit",
-      "seconds": 6.593,
-      "cu": 413156,
+      "seconds": 6.589,
+      "cu": 413477,
       "bytes": 2588
     },
     {
       "step": "deposit",
-      "seconds": 6.593,
-      "cu": 433212,
+      "seconds": 6.592,
+      "cu": 433028,
       "bytes": 2588
     },
     {
       "step": "deposit",
-      "seconds": 6.591,
-      "cu": 423200,
+      "seconds": 6.586,
+      "cu": 423033,
       "bytes": 2588
     },
     {
       "step": "open SOL long (first)",
-      "seconds": 3.501,
-      "cu": 428790,
-      "bytes": 3598
-    },
-    {
-      "step": "open ETH long (2 at once)",
-      "seconds": 3.216,
-      "cu": 452964,
+      "seconds": 3.988,
+      "cu": 448278,
       "bytes": 3598
     },
     {
       "step": "open BTC short (2 at once)",
-      "seconds": 5.759,
-      "cu": 447694,
+      "seconds": 3.247,
+      "cu": 442830,
+      "bytes": 3598
+    },
+    {
+      "step": "open ETH long (2 at once)",
+      "seconds": 5.748,
+      "cu": 438321,
       "bytes": 3598
     },
     {
       "step": "refused: over 3x",
-      "seconds": 3.405,
-      "cu": 437877,
+      "seconds": 3.384,
+      "cu": 438007,
       "bytes": 3598
     },
     {
       "step": "refused: over the ETH cap",
-      "seconds": 3.152,
-      "cu": 427672,
+      "seconds": 3.229,
+      "cu": 438152,
       "bytes": 3598
     },
     {
       "step": "refused: over utilization",
-      "seconds": 3.22,
-      "cu": 447959,
+      "seconds": 3.226,
+      "cu": 448108,
       "bytes": 3598
     },
     {
       "step": "add collateral",
-      "seconds": 3.559,
-      "cu": 448164,
+      "seconds": 3.585,
+      "cu": 428558,
       "bytes": 3598
     },
     {
       "step": "swap refused: 80 SOL out",
-      "seconds": 3.263,
-      "cu": 418540,
+      "seconds": 3.246,
+      "cu": 408065,
       "bytes": 2796
     },
     {
       "step": "swap: 30 SOL out",
       "seconds": 3.218,
-      "cu": 408218,
+      "cu": 427994,
       "bytes": 2796
     },
     {
       "step": "provide 5,000 USDC",
-      "seconds": 3.744,
-      "cu": 429101,
+      "seconds": 3.73,
+      "cu": 428662,
       "bytes": 2796
     },
     {
       "step": "settle (book revealed)",
-      "seconds": 3.274,
-      "cu": 431134,
+      "seconds": 3.264,
+      "cu": 440645,
       "bytes": 2572
     },
     {
       "step": "withdrawal refused: all of E's shares",
-      "seconds": 4.073,
-      "cu": 409183,
+      "seconds": 4.067,
+      "cu": 408918,
       "bytes": 2796
     },
     {
       "step": "close ETH long, profit in USDC",
-      "seconds": 3.562,
-      "cu": 448044,
+      "seconds": 3.55,
+      "cu": 447730,
       "bytes": 3598
     },
     {
       "step": "settle_perp_epoch",
-      "seconds": 3.255,
-      "cu": 429478,
+      "seconds": 2.738,
+      "cu": 428995,
       "bytes": 2572
     },
     {
       "step": "close SOL long, profit in SOL",
-      "seconds": 3.554,
-      "cu": 448542,
+      "seconds": 3.552,
+      "cu": 447878,
       "bytes": 3598
     },
     {
       "step": "liquidate: healthy",
-      "seconds": 3.21,
-      "cu": 435488,
+      "seconds": 3.254,
+      "cu": 445079,
       "bytes": 3599
     },
     {
       "step": "settle_perp_epoch",
-      "seconds": 2.74,
-      "cu": 430763,
+      "seconds": 3.241,
+      "cu": 441048,
       "bytes": 2572
     },
     {
       "step": "open ETH short",
-      "seconds": 3.558,
-      "cu": 437950,
+      "seconds": 3.553,
+      "cu": 447998,
       "bytes": 3598
     },
     {
       "step": "open BTC short",
-      "seconds": 3.254,
-      "cu": 438264,
+      "seconds": 3.242,
+      "cu": 438144,
       "bytes": 3598
     },
     {
       "step": "open BTC short",
-      "seconds": 3.23,
-      "cu": 437947,
+      "seconds": 3.224,
+      "cu": 448552,
       "bytes": 3598
     },
     {
       "step": "settle_perp_epoch",
-      "seconds": 2.725,
-      "cu": 438802,
+      "seconds": 2.712,
+      "cu": 429132,
       "bytes": 2572
     },
     {
       "step": "swap (dodging)",
-      "seconds": 3.554,
-      "cu": 442666,
+      "seconds": 3.566,
+      "cu": 442925,
       "bytes": 2796
     },
     {
       "step": "liquidate beside the owner's swap",
-      "seconds": 5.549,
-      "cu": 445596,
+      "seconds": 5.531,
+      "cu": 446207,
       "bytes": 3599
     },
     {
       "step": "deposit (dodging)",
-      "seconds": 3.4,
-      "cu": 438805,
+      "seconds": 3.376,
+      "cu": 448221,
       "bytes": 2588
     },
     {
       "step": "liquidate beside the owner's deposit",
-      "seconds": 5.544,
-      "cu": 426341,
+      "seconds": 5.551,
+      "cu": 436792,
       "bytes": 3599
     },
     {
       "step": "liquidate beside the owner's withdrawal",
-      "seconds": 5.601,
-      "cu": 446250,
+      "seconds": 5.552,
+      "cu": 436059,
       "bytes": 3599
     },
     {
       "step": "liquidate beside a withdrawal that can't land",
-      "seconds": 23.113,
-      "cu": 445673,
+      "seconds": 23.115,
+      "cu": 435496,
       "bytes": 3599
     },
     {
       "step": "settle_perp_epoch",
-      "seconds": 3.126,
-      "cu": 440426,
+      "seconds": 2.645,
+      "cu": 430789,
       "bytes": 2572
     },
     {
       "step": "open SOL long",
-      "seconds": 3.557,
-      "cu": 438239,
+      "seconds": 3.555,
+      "cu": 448404,
       "bytes": 3598
     },
     {
       "step": "liquidate: healthy, for the new keeper",
-      "seconds": 3.563,
-      "cu": 425526,
+      "seconds": 3.56,
+      "cu": 434870,
       "bytes": 3599
     },
     {
+      "step": "deposit",
+      "seconds": 3.613,
+      "cu": 423113,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 3.615,
+      "cu": 423639,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 3.613,
+      "cu": 423314,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 4.107,
+      "cu": 433310,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 4.107,
+      "cu": 423406,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 4.111,
+      "cu": 413521,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 4.106,
+      "cu": 433108,
+      "bytes": 2588
+    },
+    {
+      "step": "deposit",
+      "seconds": 4.113,
+      "cu": 422980,
+      "bytes": 2588
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 3.227,
+      "cu": 471144,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 5.774,
+      "cu": 460888,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 8.751,
+      "cu": 459718,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 11.239,
+      "cu": 458562,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 13.786,
+      "cu": 458246,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 16.783,
+      "cu": 460776,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 19.273,
+      "cu": 460740,
+      "bytes": 3598
+    },
+    {
+      "step": "open SOL long (8 at once)",
+      "seconds": 22.307,
+      "cu": 437467,
+      "bytes": 3598
+    },
+    {
+      "step": "keeper service: 8 liquidations, from the price moving",
+      "seconds": 27.514
+    },
+    {
+      "step": "settle_perp_epoch",
+      "seconds": 3.04,
+      "cu": 438391,
+      "bytes": 2572
+    },
+    {
       "step": "open BTC short",
-      "seconds": 3.19,
-      "cu": 448181,
+      "seconds": 3.207,
+      "cu": 437706,
       "bytes": 3598
     },
     {
       "step": "settle_perp_epoch",
-      "seconds": 2.717,
-      "cu": 419101,
+      "seconds": 3.235,
+      "cu": 438864,
       "bytes": 2572
     },
     {
       "step": "open ETH long, never settled",
-      "seconds": 3.201,
-      "cu": 438569,
+      "seconds": 3.243,
+      "cu": 438516,
       "bytes": 3598
     },
     {
       "step": "refused: A's slot is in use, never settled",
-      "seconds": 3.26,
-      "cu": 438006,
+      "seconds": 3.235,
+      "cu": 428533,
       "bytes": 3598
     }
   ]

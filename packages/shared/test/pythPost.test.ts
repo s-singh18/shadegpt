@@ -24,6 +24,18 @@ describe("fetchHermesUpdate", () => {
     expect(seen!.auth).toBe(`Bearer ${KEY}`);
   });
 
+  it("fetches several feeds in one update, dated by the oldest", async () => {
+    let url = "";
+    const [a, b] = ["aa".repeat(32), "bb".repeat(32)];
+    const f = (async (u: string) => {
+      url = u;
+      return ok({ ...update, parsed: [{ id: b, price: { publish_time: 7 } }, { id: a, price: { publish_time: 9 } }] });
+    }) as typeof fetch;
+    expect((await fetchHermesUpdate("https://h", KEY, [`0x${a}`, b], f)).publishTime).toBe(7);
+    expect(url).toContain(`ids[]=0x${a}&ids[]=0x${b}&encoding`);
+    await expect(fetchHermesUpdate("https://h", KEY, [a, "cc".repeat(32)], f)).rejects.toThrow("no publish time");
+  });
+
   it("sends no Authorization header without a key", async () => {
     let headers: Record<string, string> = { x: "y" };
     const f = (async (_: string, init?: RequestInit) => {
@@ -62,7 +74,7 @@ describe("MockPythPoster", () => {
   it("records the payer and reports the push account", async () => {
     const m = new MockPythPoster(() => 42);
     const r = await m.post(new Uint8Array([1]));
-    expect(r).toEqual({ account: PYTH_SOL_USD_PUSH_ACCOUNT, publishTime: 42, signatures: [] });
+    expect(r).toEqual({ account: PYTH_SOL_USD_PUSH_ACCOUNT, accounts: [PYTH_SOL_USD_PUSH_ACCOUNT], publishTime: 42, signatures: [] });
     expect(m.calls).toHaveLength(1);
     m.failWith = "down";
     await expect(m.post(new Uint8Array([1]))).rejects.toThrow("down");

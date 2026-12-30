@@ -136,23 +136,30 @@ export class HermesPriceSource implements PoolPriceSource {
   constructor(private readonly opts: HermesPriceOptions) {}
 
   async latest(): Promise<PoolPrice> {
-    const { hermesUrl, apiKey, feedId, quoteDecimals, maxAgeSecs } = this.opts;
-    const id = feedId.replace(/^0x/, "").toLowerCase();
-    const url = `${hermesUrl.replace(/\/$/, "")}/v2/updates/price/latest?ids[]=0x${id}&parsed=true`;
-    let res: Response;
-    try {
-      res = await (this.opts.fetchFn ?? fetch)(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(10_000) });
-    } catch (e) {
-      throw new PriceSourceError(`Hermes unreachable (${(e as Error).name})`);
-    }
-    if (!res.ok) throw new PriceSourceError(`Hermes answered ${res.status}`);
-    const body = (await res.json()) as { parsed?: { id?: string; price?: { price?: string; conf?: string; expo?: number; publish_time?: number } }[] };
+    return (await hermesPrices([this.opts.feedId], this.opts))[0]!;
+  }
+}
+
+/** Several feeds' latest prices in one request, in order. Throws unless every one is fresh. */
+export async function hermesPrices(feedIds: string[], opts: Omit<HermesPriceOptions, "feedId">): Promise<PoolPrice[]> {
+  const { hermesUrl, apiKey, quoteDecimals, maxAgeSecs } = opts;
+  const ids = feedIds.map((f) => f.replace(/^0x/, "").toLowerCase());
+  const url = `${hermesUrl.replace(/\/$/, "")}/v2/updates/price/latest?${ids.map((id) => `ids[]=0x${id}`).join("&")}&parsed=true`;
+  let res: Response;
+  try {
+    res = await (opts.fetchFn ?? fetch)(url, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(10_000) });
+  } catch (e) {
+    throw new PriceSourceError(`Hermes unreachable (${(e as Error).name})`);
+  }
+  if (!res.ok) throw new PriceSourceError(`Hermes answered ${res.status}`);
+  const body = (await res.json()) as { parsed?: { id?: string; price?: { price?: string; conf?: string; expo?: number; publish_time?: number } }[] };
+  const now = (opts.now ?? (() => Math.floor(Date.now() / 1000)))();
+  return ids.map((id) => {
     const p = body.parsed?.find((x) => x.id?.replace(/^0x/, "").toLowerCase() === id)?.price;
     if (!p || typeof p.price !== "string" || typeof p.conf !== "string" || typeof p.expo !== "number" || typeof p.publish_time !== "number") {
       throw new PriceSourceError("Hermes returned no price for the feed");
     }
-    const now = (this.opts.now ?? (() => Math.floor(Date.now() / 1000)))();
-    if (!priceIsFresh(now, p.publish_time, Math.max(0, maxAgeSecs - (this.opts.marginSecs ?? 5)))) throw new PriceSourceError("Hermes price is stale");
+    if (!priceIsFresh(now, p.publish_time, Math.max(0, maxAgeSecs - (opts.marginSecs ?? 5)))) throw new PriceSourceError("Hermes price is stale");
     const raw = BigInt(p.price);
     if (raw <= 0n) throw new PriceSourceError("Hermes price is not positive");
     const confBps = Number(bigMin((BigInt(p.conf) * 10_000n + raw - 1n) / raw, 65_535n));
@@ -160,7 +167,7 @@ export class HermesPriceSource implements PoolPriceSource {
     const price = shift >= 0 ? raw * 10n ** BigInt(shift) : raw / 10n ** BigInt(-shift);
     if (price === 0n) throw new PriceSourceError("Hermes price rounds to zero");
     return { price, confBps, postedSlot: 0n, publishTime: p.publish_time, account: null };
-  }
+  });
 }
 
 /** The first source with a fresh price. Throws one `PriceSourceError` naming every refusal. */

@@ -34,6 +34,7 @@ import {
   type EncryptedOrder,
   type LedgerState,
   type PoolState,
+  perpBookAddress,
   type ShadePoolConfig,
   POOL_PRICE_SOURCE_OFFSET,
   claimComputationRentIx,
@@ -60,6 +61,7 @@ import {
   swapIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
+import { settlePerpEpochIx } from "@shade/shared/shadePerps";
 import {
   type Instruction,
   address,
@@ -123,7 +125,7 @@ export interface ShadePoolVenue {
 }
 
 export class RpcShadePoolVenue implements ShadePoolVenue {
-  private readonly rpc;
+  protected readonly rpc;
   private mxe: Uint8Array | null = null;
   private poolAddr: string | null = null;
 
@@ -135,7 +137,7 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     this.rpc = createSolanaRpc(rpcUrl);
   }
 
-  private async account(a: string): Promise<Uint8Array | null> {
+  protected async account(a: string): Promise<Uint8Array | null> {
     const { value } = await this.rpc.getAccountInfo(address(a), { encoding: "base64", commitment: "confirmed" }).send();
     return value ? Buffer.from(value.data[0], "base64") : null;
   }
@@ -186,7 +188,7 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
   }
 
   /** Sign as `secret` (also the fee payer), send, and wait for confirmation. Throws on failure. */
-  private async send(secret: Uint8Array, ixs: Instruction[]): Promise<string> {
+  protected async send(secret: Uint8Array, ixs: Instruction[]): Promise<string> {
     const signer = await createKeyPairSignerFromPrivateKeyBytes(secret);
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const message = pipe(
@@ -238,7 +240,9 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     const signer = await createKeyPairSignerFromPrivateKeyBytes(signerSecret);
     const pool = at ?? (await this.address());
     const offset = randomComputationOffset();
-    const signature = await this.send(signerSecret, [await settleEpochIx({ cfg: this.cfg, payer: signer.address, pool, offset })]);
+    // A pool with perps reveals its book at every settle, and refuses the plain one.
+    const perps = (await this.account(await perpBookAddress(this.cfg.programId, pool))) !== null;
+    const signature = await this.send(signerSecret, [await (perps ? settlePerpEpochIx : settleEpochIx)({ cfg: this.cfg, payer: signer.address, pool, offset })]);
     // A settle that only closed the epoch queued nothing, so there's no computation to claim.
     const queued = (await this.account(await computationAddress(this.cfg.clusterOffset, offset))) !== null;
     return { signature, offset: queued ? offset : null };
@@ -542,7 +546,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 // ---- keeper -------------------------------------------------------------------------------------
 
-export type KeeperOutcome = "settled" | "first-epoch" | "closed" | "not-due" | "in-flight" | "no-pool" | "exit-mode" | "failed";
+export type KeeperOutcome = "settled" | "first-epoch" | "closed" | "not-due" | "in-flight" | "no-pool" | "exit-mode" | "held" | "failed";
 
 export interface PoolKeeperOptions {
   /**
@@ -550,6 +554,11 @@ export interface PoolKeeperOptions {
    * an Arcium fee). 0 settles none. A curve pool's first epoch is left to its creator's app.
    */
   maxCurvePools?: number;
+  /**
+   * Hold the configured pool's settles while this is true: the perps keeper is still liquidating. A
+   * settle with computations in flight closes the epoch, and traders couldn't add collateral.
+   */
+  hold?: () => boolean;
 }
 
 export class PoolKeeper {
@@ -604,6 +613,7 @@ export class PoolKeeper {
     if (!s.flowSeeded) return seed ? this.settle("first-epoch") : "not-due";
     const due = s.ordersInEpoch >= Math.max(s.minOrders, 1) && (await this.venue.slot()) >= s.epochStartSlot + s.epochSlots;
     if (!due) return "not-due";
+    if (seed && this.opts.hold?.()) return "held";
     // With swaps in flight a settle only closes the epoch; once closed, wait for them to land.
     if (s.swapsPending > 0 && s.closing) return "in-flight";
     return this.settle(s.swapsPending > 0 ? "closed" : "settled", seed ? undefined : view.address);

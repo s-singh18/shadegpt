@@ -47,6 +47,8 @@ export interface AgentConfig {
       keeper: boolean;
       /** With the keeper on: at most this many due curve pools settled per tick (POOL_KEEPER_CURVE_POOLS, default 5; 0 for none). */
       keeperCurvePools: number;
+      /** Run the perps liquidation keeper (PERP_KEEPER=1). Its two public keys must be the book's `keeper`. Sends only with EXECUTION_ENABLED=1. */
+      perpKeeper: boolean;
     };
   };
   appUrl: string;
@@ -280,6 +282,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
         pythPost: (env.SOLANA_CLUSTER || "devnet") === "devnet" && env.SHADE_POOL_PYTH_POST !== "0",
         keeper: env.POOL_KEEPER === "1",
         keeperCurvePools: num(env, "POOL_KEEPER_CURVE_POOLS", 5),
+        perpKeeper: env.PERP_KEEPER === "1",
       },
     },
     appUrl: (env.APP_INTERNAL_URL || "http://localhost:3000").replace(/\/$/, ""),
@@ -446,6 +449,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
     throw new Error(`CHAIN=solana takes MARKET=solana, MARKET=shadepool or MARKET=mock (got the NEAR market MARKET=${cfg.market})`);
   }
   if (cfg.chain === "near" && (cfg.market === "solana" || cfg.market === "shadepool")) throw new Error(`MARKET=${cfg.market} needs CHAIN=solana`);
+  if (cfg.solana.shadePool.perpKeeper && cfg.market !== "shadepool") throw new Error("PERP_KEEPER=1 needs MARKET=shadepool");
   if (cfg.market === "shadepool") {
     const sp = cfg.solana.shadePool;
     if (!sp.programId) throw new Error(`MARKET=shadepool needs SHADE_POOL_PROGRAM_ID on ${cfg.solana.cluster}`);

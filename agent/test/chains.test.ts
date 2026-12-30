@@ -32,6 +32,15 @@ describe("chain backend", () => {
     expect(await b.activator.activate("anyone", null)).toBe("active");
   });
 
+  it("runs the liquidation keeper only when asked, with its keys in the boot line", () => {
+    const env = { NODE_ENV: "test", MARKET: "shadepool", SHADE_POOL_PYTH_POST: "0" };
+    expect(createChainBackend(readConfig(env), keys).perpKeeper).toBeNull();
+    const b = createChainBackend(readConfig({ ...env, PERP_KEEPER: "1" }), keys);
+    expect(b.perpKeeper?.busy()).toBe(false);
+    expect(b.describe).toContain(`perp keeper ${keys.solanaKeeper().publicKey} (x25519 ${Buffer.from(keys.solanaKeeperX25519().publicKey).toString("hex")})`);
+    expect(() => readConfig({ ...env, MARKET: "mock", PERP_KEEPER: "1" })).toThrow(/needs MARKET=shadepool/);
+  });
+
   it("MARKET=solana on mainnet prices from Pyth only, and needs Hermes for ETH", () => {
     const main = { NODE_ENV: "test", MARKET: "solana", SOLANA_CLUSTER: "mainnet-beta", SOLANA_VAULT_PROGRAM_ID: PROGRAM };
     expect(() => readConfig(main)).toThrow(/needs PYTH_API_KEY/);

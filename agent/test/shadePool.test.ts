@@ -346,6 +346,17 @@ describe("PoolKeeper", () => {
     expect(await k.tick()).toBe("settled");
   });
 
+  it("holds a due settle while positions are being liquidated", async () => {
+    let busy = true;
+    const k = new PoolKeeper(venue, keeperSecret, { hold: () => busy });
+    venue.state.ordersInEpoch = 1;
+    venue.currentSlot += venue.state.epochSlots;
+    expect(await k.tick()).toBe("held");
+    expect([venue.state.epoch, venue.state.closing]).toEqual([0n, false]);
+    busy = false;
+    expect(await k.tick()).toBe("settled");
+  });
+
   it("does nothing in exit mode", async () => {
     venue.state.exitMode = true;
     expect(await new PoolKeeper(venue, keeperSecret).tick()).toBe("exit-mode");

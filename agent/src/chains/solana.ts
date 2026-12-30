@@ -15,8 +15,9 @@ import { MockMarket } from "../adapters/market";
 import { PYTH_FEEDS, SolanaVaultMarket, VaultSwapExecutor } from "../adapters/solanaVault";
 import { type Activator, MockActivator } from "../adapters/tradingAccount";
 import { MockWithdrawer } from "../adapters/withdraw";
-import { FallbackPriceSource, HermesPriceSource, PythPullPriceSource, rpcOwnedAccountReader } from "../adapters/priceSource";
+import { FallbackPriceSource, HermesPriceSource, PythPullPriceSource, hermesPrices, rpcOwnedAccountReader } from "../adapters/priceSource";
 import { ConfidentialSwapExecutor, PoolKeeper, RpcShadePoolVenue, ShadePoolMarket } from "../adapters/shadePool";
+import { LiquidationKeeper, RpcPerpKeeperVenue } from "../adapters/perpKeeper";
 import type { EnclaveKeys } from "../enclave/keys";
 import type { ChainBackend } from "./types";
 import { MainnetLpVenue, MockLpVenue } from "../adapters/lpVenue";
@@ -146,7 +147,8 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
   if (cfg.market === "shadepool") {
     // The user's private balance on shade_pool (solana/pool), traded as the ledger's delegate.
     const sp = cfg.solana.shadePool;
-    const venue = new RpcShadePoolVenue({ programId: sp.programId!, clusterOffset: sp.clusterOffset, baseMint: sp.baseMint, quoteMint: sp.quoteMint }, cfg.solana.rpcUrl);
+    const poolCfg = { programId: sp.programId!, clusterOffset: sp.clusterOffset, baseMint: sp.baseMint, quoteMint: sp.quoteMint };
+    const venue = new RpcShadePoolVenue(poolCfg, cfg.solana.rpcUrl);
     const pythSource = (maxAgeSecs: number) =>
       new PythPullPriceSource({ feedId: PYTH_FEEDS.SOL, quoteDecimals: 6, accounts: sp.pythAccounts, maxAgeSecs, read: rpcOwnedAccountReader(cfg.solana.rpcUrl) });
     // The executor's price must be one the swap will accept: the app pool's max_price_age_secs
@@ -164,16 +166,29 @@ export function solanaBackend(cfg: AgentConfig, keys: EnclaveKeys): ChainBackend
       : pythSource(QUOTE_PRICE_MAX_AGE_SECS);
     const canPost = sp.pythPost && hermesOk;
     if (sp.pythPost && !canPost) console.warn("[agent] shade_pool: PYTH_API_KEY is not set, so no fresh Pyth price is posted before swaps; devnet swaps will fail StalePrice");
-    const poster = canPost ? new SdkPythPoster({ rpcUrl: cfg.solana.rpcUrl, hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey }) : null;
-    const keeper = sp.keeper ? new PoolKeeper(venue, keys.solanaKeeper().secretKey, { maxCurvePools: sp.keeperCurvePools }) : null;
+    const hermes = { hermesUrl: cfg.solana.hermesUrl, apiKey: cfg.solana.pythApiKey };
+    const poster = canPost ? new SdkPythPoster({ rpcUrl: cfg.solana.rpcUrl, ...hermes }) : null;
+    let perpKeeper: LiquidationKeeper | null = null;
+    if (sp.perpKeeper) {
+      const perpVenue = new RpcPerpKeeperVenue(poolCfg, cfg.solana.rpcUrl);
+      if (canPost) perpVenue.poster = (feedId) => new SdkPythPoster({ rpcUrl: cfg.solana.rpcUrl, ...hermes, feedId });
+      else console.warn("[agent] shade_pool: the perp keeper can't post prices, so it only acts on prices others post");
+      perpKeeper = new LiquidationKeeper(
+        perpVenue,
+        { signer: keys.solanaKeeper().secretKey, x25519: keys.solanaKeeperX25519().secretKey },
+        { executionEnabled: cfg.executionEnabled, feed: canPost ? (feedIds) => hermesPrices(feedIds, { ...hermes, quoteDecimals: 6, maxAgeSecs: 15 }) : null, slot: () => perpVenue.slot() },
+      );
+    }
+    const keeper = sp.keeper ? new PoolKeeper(venue, keys.solanaKeeper().secretKey, { maxCurvePools: sp.keeperCurvePools, hold: () => perpKeeper?.busy() ?? false }) : null;
     return {
       ...common,
       market: new ShadePoolMarket(venue, quotePrice, (a) => keys.solanaLedgerX25519For(a).secretKey),
       executor: new ConfidentialSwapExecutor(venue, price, (a) => keys.solanaLedgerX25519For(a), { executionEnabled: cfg.executionEnabled, poster }),
       activator: noActivation,
       keeper,
+      perpKeeper,
       deposits: { venue, ledgerKeyFor: (a) => keys.solanaLedgerX25519For(a).secretKey },
-      describe: `solana ${cfg.solana.cluster}: shade_pool ${sp.programId} (Arcium cluster ${sp.clusterOffset}), ${cfg.executionEnabled ? "confidential swaps LIVE" : "confidential swaps simulated"}${poster ? ", posts Pyth prices" : ""}${keeper ? `, keeper ${keys.solanaKeeper().publicKey}` : ""}`,
+      describe: `solana ${cfg.solana.cluster}: shade_pool ${sp.programId} (Arcium cluster ${sp.clusterOffset}), ${cfg.executionEnabled ? "confidential swaps LIVE" : "confidential swaps simulated"}${poster ? ", posts Pyth prices" : ""}${keeper ? `, keeper ${keys.solanaKeeper().publicKey}` : ""}${perpKeeper ? `, perp keeper ${keys.solanaKeeper().publicKey} (x25519 ${Buffer.from(keys.solanaKeeperX25519().publicKey).toString("hex")})` : ""}`,
     };
   }
   if (cfg.market !== "mock") throw new Error(`CHAIN=solana takes MARKET=solana, MARKET=shadepool or MARKET=mock (got ${cfg.market})`);

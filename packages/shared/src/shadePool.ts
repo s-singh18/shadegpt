@@ -75,7 +75,9 @@ export const PYTH_SOL_USD_PUSH_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ
 export const SHADE_POOL_CIRCUITS = ["deposit_v2", "swap_v2", "provide_v2", "settle_epoch_v2", "withdraw_v2"] as const;
 /** Curve pools' circuits (release shade-pool-circuits-v4). Kept apart: a cluster without them still runs oracle pools. */
 export const SHADE_POOL_AMM_CIRCUITS = ["swap_amm_v4", "provide_amm_v4"] as const;
-export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number];
+/** The perps circuits, on oracle pools only (shadePerps.ts). */
+export const SHADE_POOL_PERP_CIRCUITS = ["perp_v3", "liquidate_v3", "settle_epoch_v3"] as const;
+export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number];
 
 /** Share values are quote base units per share × SHARE_SCALE (`Pool::share_value_e9`). */
 export const SHARE_SCALE = 1_000_000_000n;
@@ -194,7 +196,8 @@ export function randomComputationOffset(): bigint {
 
 // ---- instructions -------------------------------------------------------------------------------
 
-async function queueAccounts(cfg: ShadePoolConfig, circuit: ShadePoolCircuit, offset: bigint, payer: string) {
+/** The accounts every queue instruction starts with. */
+export async function queueAccounts(cfg: ShadePoolConfig, circuit: ShadePoolCircuit, offset: bigint, payer: string) {
   const a = await arciumAccounts(cfg.programId, cfg.clusterOffset, circuit, offset);
   return [
     meta(payer, WS),
@@ -862,7 +865,7 @@ export async function liquidityFromWalletIxs(p: {
 
 // ---- accounts -----------------------------------------------------------------------------------
 
-class Reader {
+export class Reader {
   o = 8;
   private readonly view: DataView;
   constructor(private readonly data: Uint8Array) {
@@ -911,7 +914,7 @@ class Reader {
   }
 }
 
-function expectDiscriminator(data: Uint8Array, name: string) {
+export function expectDiscriminator(data: Uint8Array, name: string) {
   const disc = accountDiscriminator(name);
   if (data.length < 8 || disc.some((b, i) => data[i] !== b)) throw new Error(`not a shade_pool ${name} account`);
 }

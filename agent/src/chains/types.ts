@@ -9,6 +9,7 @@ import type { Activator } from "../adapters/tradingAccount";
 import type { Withdrawer } from "../adapters/withdraw";
 import type { LpDeps } from "../lp/evaluate";
 import type { PerpDeps } from "../perp/evaluate";
+import type { LiquidationKeeper } from "../adapters/perpKeeper";
 import type { DepositSource } from "../creditsDesk";
 
 export interface ChainBackend {
@@ -23,6 +24,8 @@ export interface ChainBackend {
   testnetReceivers: string[] | null;
   /** shade_pool's epoch keeper (MARKET=shadepool with POOL_KEEPER=1), run once per tick. */
   keeper?: { tick(): Promise<string> } | null;
+  /** shade_pool's perps liquidation keeper (MARKET=shadepool with PERP_KEEPER=1), on its own short loop. */
+  perpKeeper?: LiquidationKeeper | null;
   /** LP strategies (Solana): the venue, the pool stats and the custody mode. */
   lp?: LpDeps | null;
   /** Perp strategies (Solana): the venue, the hourly candles and the custody mode. */
