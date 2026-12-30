@@ -8,7 +8,7 @@
 // So usage goes only to a reply key known to be the owner's: the receipt key in one of the account's
 // own strategies, or a key that came with a valid opening. Everyone else gets the public tier table.
 import { CREDITS_ACTION, type CreditsReplyPayload, type CreditsRequestPayload, decodeOpening, padCreditsReply } from "@shade/shared";
-import { type LedgerState, decryptOpening, ledgerCipher } from "@shade/shared/shadePool";
+import { type PrivateAccount, openAgentCopy } from "@shade/shared/privateAccount";
 import { type ShadePoolVenue, lpValueOf, namesAgent } from "./adapters/shadePool";
 import type { CreditMeter } from "./credits";
 
@@ -47,12 +47,13 @@ export class CreditsDesk {
   }
 
   /** Prove from the copy sealed to this enclave, if the owner names it as their delegate. */
-  private async proveOwnCopy(accountId: string, ledger: LedgerState, pool: PoolValue): Promise<boolean> {
+  private async proveOwnCopy(accountId: string, ledger: PrivateAccount, pool: PoolValue): Promise<boolean> {
     const secret = this.source!.ledgerKeyFor(accountId);
     if (!ledger.funded || ledger.exited || !namesAgent(ledger, secret)) return false;
     try {
       const mxe = await timed(this.source!.venue.mxeKey());
-      return this.meter!.prove(accountId, decryptOpening(ledgerCipher(secret, mxe), ledger.agentOpening), ledger, pool);
+      const copy = openAgentCopy(ledger, secret, mxe);
+      return !!copy && this.meter!.proveCopy(accountId, copy.shares, ledger, pool);
     } catch {
       return false; // the copy isn't sealed to this key yet
     }

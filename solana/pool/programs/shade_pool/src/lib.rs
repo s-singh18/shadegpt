@@ -51,6 +51,14 @@ const COMP_DEF_OFFSET_PERP: u32 = comp_def_offset("perp_v3");
 const COMP_DEF_OFFSET_LIQUIDATE: u32 = comp_def_offset("liquidate_v3");
 const COMP_DEF_OFFSET_SETTLE_PERP_EPOCH: u32 = comp_def_offset("settle_epoch_v3");
 
+// v5: the hub (hub.rs).
+const COMP_DEF_OFFSET_HUB_DEPOSIT: u32 = comp_def_offset("deposit_v5");
+const COMP_DEF_OFFSET_HUB_WITHDRAW: u32 = comp_def_offset("withdraw_v5");
+const COMP_DEF_OFFSET_HUB_SWAP: u32 = comp_def_offset("swap_v5");
+const COMP_DEF_OFFSET_HUB_SWAP_AMM: u32 = comp_def_offset("swap_amm_v5");
+const COMP_DEF_OFFSET_HUB_PROVIDE: u32 = comp_def_offset("provide_v5");
+const COMP_DEF_OFFSET_HUB_PROVIDE_AMM: u32 = comp_def_offset("provide_amm_v5");
+
 /// Byte offset of an Enc<Mxe> blob (nonce ‖ ciphertexts) inside an account: right after Anchor's
 /// 8-byte discriminator. Read at execution time with packed_account, so a computation always sees
 /// the state the previous callback wrote, never a nonce captured when it was queued.
@@ -103,9 +111,14 @@ const CIRCUIT_BASE_URL_V4: &str = "https://github.com/s-singh18/shadegpt/release
 #[cfg(not(feature = "localnet"))]
 const CIRCUIT_BASE_URL_V3: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v3";
 
+/// The v5 (hub) circuits, under their own tag. Not released yet.
+#[cfg(not(feature = "localnet"))]
+const CIRCUIT_BASE_URL_V5: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v5";
+
 #[cfg(not(feature = "localnet"))]
 fn circuit_source(name: &str, hash: [u8; 32]) -> Option<CircuitSource> {
     let base = match name.rsplit('_').next() {
+        Some("v5") => CIRCUIT_BASE_URL_V5,
         Some("v4") => CIRCUIT_BASE_URL_V4,
         Some("v3") => CIRCUIT_BASE_URL_V3,
         _ => CIRCUIT_BASE_URL,
@@ -169,6 +182,25 @@ pub mod shade_pool {
         init_computation_def(ctx.accounts, circuit!("settle_epoch_v3"))
     }
 
+    pub fn init_hub_deposit_comp_def(ctx: Context<InitHubDepositCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("deposit_v5"))
+    }
+    pub fn init_hub_withdraw_comp_def(ctx: Context<InitHubWithdrawCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("withdraw_v5"))
+    }
+    pub fn init_hub_swap_comp_def(ctx: Context<InitHubSwapCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("swap_v5"))
+    }
+    pub fn init_hub_swap_amm_comp_def(ctx: Context<InitHubSwapAmmCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("swap_amm_v5"))
+    }
+    pub fn init_hub_provide_comp_def(ctx: Context<InitHubProvideCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("provide_v5"))
+    }
+    pub fn init_hub_provide_amm_comp_def(ctx: Context<InitHubProvideAmmCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("provide_amm_v5"))
+    }
+
     // ---- pool setup and liquidity --------------------------------------------------------------
 
     /// Creates the pool for one pair and its four token accounts. The payer becomes `lp_authority`
@@ -193,7 +225,7 @@ pub mod shade_pool {
         p.max_price_age_secs = params.max_price_age_secs;
         p.quote_decimals = ctx.accounts.quote_mint.decimals;
         p.quote_scale = 10u64.checked_pow(p.quote_decimals as u32).ok_or(PoolError::BadParams)?;
-        p.price_source = params.price_source;
+        p.price_source = params.price_source | HUB_FLAG;
         p.expected_feed_id = params.expected_feed_id;
         p.max_conf_bps = params.max_conf_bps;
         p.k_conf_bps = params.k_conf_bps;
@@ -319,7 +351,7 @@ pub mod shade_pool {
     pub fn set_price(ctx: Context<SetPrice>, price: u64, conf_bps: u16) -> Result<()> {
         require!(price > 0, PoolError::BadPrice);
         let p = &mut ctx.accounts.pool;
-        require!(p.price_source == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
+        require!(p.source() == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
         p.price = price;
         p.conf_bps = conf_bps;
         p.price_publish_time = Clock::get()?.unix_timestamp;
@@ -334,7 +366,7 @@ pub mod shade_pool {
     pub fn refresh_price(ctx: Context<RefreshPrice>) -> Result<()> {
         let p = &mut ctx.accounts.pool;
         require!(!p.exit_mode, PoolError::ExitMode);
-        require!(p.price_source == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
+        require!(p.source() == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
 
         let now = Clock::get()?;
         let o = read_pyth_pull(&ctx.accounts.price_update, &p.expected_feed_id, p.quote_decimals)?;
@@ -410,6 +442,9 @@ pub mod shade_pool {
         require!(amount > 0, PoolError::ZeroAmount);
         let pool = &ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
+        // Shielding goes to the hub now (`hub_deposit`). Localnet keeps this open to test the wind-down.
+        require!(cfg!(feature = "localnet"), PoolError::MovedToHub);
+        pool.require_legacy()?;
         require_keys_eq!(ctx.accounts.custody.key(), pool.custody(is_base), PoolError::WrongAccount);
         {
             let l = &ctx.accounts.ledger;
@@ -488,6 +523,7 @@ pub mod shade_pool {
         let now = Clock::get()?;
         let pool = &ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
+        pool.require_legacy()?;
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
         pool.require_oracle_pool()?;
@@ -570,6 +606,7 @@ pub mod shade_pool {
         let now = Clock::get()?;
         let pool = &ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
+        pool.require_legacy()?;
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
         pool.require_oracle_pool()?;
@@ -710,7 +747,7 @@ pub mod shade_pool {
         p.lp_exit_delay_slots = params.lp_exit_delay_slots;
         p.quote_decimals = ctx.accounts.quote_mint.decimals;
         p.quote_scale = 10u64.checked_pow(p.quote_decimals as u32).ok_or(PoolError::BadParams)?;
-        p.price_source = PRICE_SOURCE_CURVE;
+        p.price_source = PRICE_SOURCE_CURVE | HUB_FLAG;
         p.expected_feed_id[..8].copy_from_slice(&index.to_le_bytes());
         p.expected_feed_id[8..16].copy_from_slice(&params.price_min.to_le_bytes());
         p.expected_feed_id[16..24].copy_from_slice(&params.price_max.to_le_bytes());
@@ -761,6 +798,7 @@ pub mod shade_pool {
         let now = Clock::get()?;
         let pool = &ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
+        pool.require_legacy()?;
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
         pool.require_curve_pool()?;
@@ -842,6 +880,7 @@ pub mod shade_pool {
         let now = Clock::get()?;
         let pool = &ctx.accounts.pool;
         require!(!pool.exit_mode, PoolError::ExitMode);
+        pool.require_legacy()?;
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
         pool.require_curve_pool()?;
@@ -983,6 +1022,7 @@ pub mod shade_pool {
         let Some(fresh) = start_settle(pool)? else { return Ok(()) };
         let pool_key = pool.key();
         let (cb, cq, rb, rq) = (pool.custody(true), pool.custody(false), pool.reserve(true), pool.reserve(false));
+        let hub = pool.hub_callback_account();
         let args = ArgBuilder::new().packed_account(pool_key, ENC_OFFSET, FLOW_LEN).plaintext_bool(fresh).build();
         ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
         queue_computation(
@@ -992,7 +1032,7 @@ pub mod shade_pool {
             vec![SettleEpochV2Callback::callback_ix(
                 computation_offset,
                 &ctx.accounts.mxe_account,
-                &[writable(pool_key), writable(cb), writable(cq), writable(rb), writable(rq), readonly(token::ID)],
+                &[writable(pool_key), writable(cb), writable(cq), writable(rb), writable(rq), readonly(token::ID), hub],
             )?],
             1,
             0,
@@ -1003,16 +1043,16 @@ pub mod shade_pool {
 
     #[arcium_callback(encrypted_ix = "settle_epoch_v2")]
     pub fn settle_epoch_v2_callback(ctx: Context<SettleEpochV2Callback>, output: SignedComputationOutputs<SettleEpochV2Output>) -> Result<()> {
-        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
-            Ok(SettleEpochV2Output { field_0 }) => field_0,
-            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        let Some(raw) = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)? else {
+            return land_failed_settle(&mut ctx.accounts.pool, &mut ctx.accounts.hub);
         };
-        if ctx.accounts.pool.exit_mode {
+        let SettleEpochV2Output { field_0: o } = AnchorDeserialize::try_from_slice(&raw)?;
+        if !hub_answered(&ctx.accounts.pool, &mut ctx.accounts.hub)? || ctx.accounts.pool.exit_mode {
             return Ok(());
         }
         let net = SettledNet { quote_net_in: o.field_1, quote_amount: o.field_2, base_net_in: o.field_3, base_amount: o.field_4, shares_net_minted: o.field_5, shares_amount: o.field_6 };
         let a = ctx.accounts;
-        let (rb, rq) = move_settled_net(&a.pool, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
+        let (rb, rq) = move_settled_net(&a.pool, &a.hub, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
         finish_settle(&mut a.pool, &net, (o.field_0.nonce, o.field_0.ciphertexts), rb, rq, 0)
     }
 
@@ -1024,6 +1064,7 @@ pub mod shade_pool {
         params.check()?;
         let pool = &ctx.accounts.pool;
         pool.require_oracle_pool()?;
+        pool.require_legacy()?; // Positions still margin from a legacy ledger.
         require!(!pool.exit_mode, PoolError::ExitMode);
         require!(pool.flow_seeded, PoolError::NotSeeded);
         require!(pool.between_epochs() && !pool.closing, PoolError::EpochOpen);
@@ -1032,7 +1073,7 @@ pub mod shade_pool {
         let feeds = params.markets.map(|m| m.feed_id);
         require!(feeds[0] == pool.expected_feed_id, PoolError::FeedMismatch);
         require!(
-            pool.price_source == PRICE_SOURCE_STUB || (feeds[1] != [0; 32] && feeds[2] != [0; 32] && feeds[0] != feeds[1] && feeds[0] != feeds[2] && feeds[1] != feeds[2]),
+            pool.source() == PRICE_SOURCE_STUB || (feeds[1] != [0; 32] && feeds[2] != [0; 32] && feeds[0] != feeds[1] && feeds[0] != feeds[2] && feeds[1] != feeds[2]),
             PoolError::BadParams
         );
         require!(keeper != Pubkey::default() && keeper_x25519 != [0; 32], PoolError::BadKeeper);
@@ -1059,7 +1100,7 @@ pub mod shade_pool {
         let i = market as usize;
         require!(i < perps::MARKETS, PoolError::BadMarket);
         require!(!pool.exit_mode, PoolError::ExitMode);
-        require!(pool.price_source == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
+        require!(pool.source() == PRICE_SOURCE_PYTH_PULL, PoolError::WrongPriceSource);
         let b = &mut ctx.accounts.perp_book;
         let m = b.params.markets[i];
         let o = read_pyth_pull(&ctx.accounts.price_update, &m.feed_id, pool.quote_decimals)?;
@@ -1076,7 +1117,7 @@ pub mod shade_pool {
         require!(i > 0 && i < perps::MARKETS, PoolError::BadMarket);
         require!(price > 0, PoolError::BadPrice);
         require!(!ctx.accounts.pool.exit_mode, PoolError::ExitMode);
-        require!(ctx.accounts.pool.price_source == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
+        require!(ctx.accounts.pool.source() == PRICE_SOURCE_STUB, PoolError::WrongPriceSource);
         ctx.accounts.perp_book.prices[i] = PerpPrice { price, conf_bps, publish_time: Clock::get()?.unix_timestamp };
         Ok(())
     }
@@ -1178,6 +1219,7 @@ pub mod shade_pool {
             writable(p.reserve(true)),
             writable(p.reserve(false)),
             readonly(token::ID),
+            p.hub_callback_account(),
         ];
         a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
         let callback = SettleEpochV3Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
@@ -1186,17 +1228,17 @@ pub mod shade_pool {
 
     #[arcium_callback(encrypted_ix = "settle_epoch_v3")]
     pub fn settle_epoch_v3_callback(ctx: Context<SettleEpochV3Callback>, output: SignedComputationOutputs<SettleEpochV3Output>) -> Result<()> {
-        let o = match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
-            Ok(SettleEpochV3Output { field_0 }) => field_0,
-            Err(_) => return Err(PoolError::AbortedComputation.into()),
+        let Some(raw) = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)? else {
+            return land_failed_settle(&mut ctx.accounts.pool, &mut ctx.accounts.hub);
         };
+        let SettleEpochV3Output { field_0: o } = AnchorDeserialize::try_from_slice(&raw)?;
         let a = ctx.accounts;
         require_keys_eq!(a.perp_book.pool, a.pool.key(), PoolError::WrongAccount);
-        if a.pool.exit_mode {
+        if !hub_answered(&a.pool, &mut a.hub)? || a.pool.exit_mode {
             return Ok(());
         }
         let net = SettledNet { quote_net_in: o.field_1, quote_amount: o.field_2, base_net_in: o.field_3, base_amount: o.field_4, shares_net_minted: o.field_5, shares_amount: o.field_6 };
-        let (rb, rq) = move_settled_net(&a.pool, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
+        let (rb, rq) = move_settled_net(&a.pool, &a.hub, &a.token_program, &a.custody_base, &a.custody_quote, &mut a.reserve_base, &mut a.reserve_quote, &net)?;
         let owed = a.perp_book.land_settle(&a.pool, &o.field_7, rq, rb, Clock::get()?.unix_timestamp);
         finish_settle(&mut a.pool, &net, (o.field_0.nonce, o.field_0.ciphertexts), rb, rq, owed)
     }
@@ -1220,7 +1262,7 @@ pub mod shade_pool {
         require_keys_eq!(ctx.accounts.destination.mint, mint, PoolError::WrongAccount);
         let epoch = pool.epoch;
         let pool_key = pool.key();
-        let custody = pool.custody(is_base);
+        let custody = pool.legacy_custody(pool_key, is_base);
         let destination = ctx.accounts.destination.key();
         let l = &mut ctx.accounts.ledger;
         require!(l.funded, PoolError::NotFunded);
@@ -1269,7 +1311,7 @@ pub mod shade_pool {
             let l = &ctx.accounts.ledger;
             let p = &ctx.accounts.pool;
             require_keys_eq!(l.pool, p.key(), PoolError::WrongAccount);
-            require_keys_eq!(ctx.accounts.custody.key(), p.custody(l.pending_withdraw_base), PoolError::WrongAccount);
+            require_keys_eq!(ctx.accounts.custody.key(), p.legacy_custody(p.key(), l.pending_withdraw_base), PoolError::WrongAccount);
             require_keys_eq!(ctx.accounts.destination.key(), l.pending_withdraw_to, PoolError::WrongAccount);
             (l.pending_withdraw_base, l.pending_withdraw)
         };
@@ -1313,6 +1355,7 @@ pub mod shade_pool {
     pub fn enter_exit_mode(ctx: Context<EnterExitMode>) -> Result<()> {
         let now = Clock::get()?.slot;
         let pool = &mut ctx.accounts.pool;
+        pool.require_legacy()?; // `exit_pool` is a hub pool's.
         require!(!pool.exit_mode, PoolError::ExitMode);
         let since = match (&ctx.accounts.ledger, &ctx.accounts.perp_ledger) {
             (Some(l), _) => {
@@ -1323,11 +1366,9 @@ pub mod shade_pool {
                 require_keys_eq!(pl.pool, pool.key(), PoolError::WrongAccount);
                 pl.liquidating_since
             }
-            (None, None) => pool.settle_since,
+            (None, None) => pool.settle_stalled(now)?,
         };
-        require!(since != 0, PoolError::NothingPending);
-        require!(now >= since.saturating_add(pool.stall_slots), PoolError::NotStalled);
-        require!(pool.last_callback_slot < since, PoolError::NotStalled);
+        hub::stalled(since, now, pool.stall_slots, pool.last_callback_slot)?;
         pool.exit_mode = true;
         pool.exit_mode_slot = now;
         // Shares are redeemed at this price once the owners' exit window is over (see exit_redeem).
@@ -1370,6 +1411,7 @@ pub mod shade_pool {
     /// other asset at that price. Whatever the reserve can't cover is lost to the last redeemers.
     pub fn exit_redeem(ctx: Context<ExitWithdraw>, prefer_base: bool) -> Result<()> {
         require!(ctx.accounts.pool.exit_mode, PoolError::NotExitMode);
+        ctx.accounts.pool.require_legacy()?;
         let shares = ctx.accounts.ledger.exit_shares;
         require!(shares > 0, PoolError::NothingToRedeem);
         let (rb, rq) = {
@@ -1396,6 +1438,222 @@ pub mod shade_pool {
         p.total_shares = p.total_shares.saturating_sub(shares);
         emit!(Redeemed { ledger: ctx.accounts.ledger.key(), shares, quote: pay_quote, base: pay_base });
         Ok(())
+    }
+
+    // ---- the hub (v5, hub.rs) ------------------------------------------------------------------
+
+    /// Once per program. Permissionless: it holds no authority and takes no parameters.
+    pub fn init_hub(ctx: Context<InitHub>) -> Result<()> {
+        ctx.accounts.hub.bump = ctx.bumps.hub;
+        Ok(())
+    }
+
+    /// The hub's token account for a mint, on its first use. Permissionless.
+    pub fn init_hub_custody(_ctx: Context<InitHubCustody>) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn init_holder(ctx: Context<InitHolder>, x25519: [u8; 32]) -> Result<()> {
+        require!(x25519 != [0; 32], PoolError::WrongKey);
+        let h = &mut ctx.accounts.holder;
+        h.owner = ctx.accounts.owner.key();
+        h.x25519 = x25519;
+        h.bump = ctx.bumps.holder;
+        Ok(())
+    }
+
+    pub fn init_balance(ctx: Context<InitBalance>) -> Result<()> {
+        let b = &mut ctx.accounts.balance;
+        b.owner = ctx.accounts.owner.key();
+        b.mint = ctx.accounts.mint.key();
+        b.bump = ctx.bumps.balance;
+        Ok(())
+    }
+
+    pub fn init_lp_position(ctx: Context<InitLpPosition>) -> Result<()> {
+        let l = &mut ctx.accounts.lp_position;
+        l.owner = ctx.accounts.owner.key();
+        l.pool = ctx.accounts.pool.key();
+        l.bump = ctx.bumps.lp_position;
+        Ok(())
+    }
+
+    /// Name the agent's key and what it may do: which pools, how much of which mints per order, how many
+    /// orders a day, and whether it may move liquidity. It can never withdraw.
+    pub fn set_holder_delegate(ctx: Context<OwnerHolder>, delegate: Pubkey, delegate_x25519: [u8; 32], limits: DelegateLimits) -> Result<()> {
+        require_keys_neq!(delegate, ctx.accounts.owner.key(), PoolError::BadDelegate);
+        require!(delegate != Pubkey::default() && delegate_x25519 != [0; 32] && limits.max_trades_per_day > 0, PoolError::BadDelegate);
+        let h = &mut ctx.accounts.holder;
+        h.delegate = delegate;
+        h.delegate_x25519 = delegate_x25519;
+        h.limits = limits;
+        Ok(())
+    }
+
+    pub fn revoke_holder_delegate(ctx: Context<OwnerHolder>) -> Result<()> {
+        let h = &mut ctx.accounts.holder;
+        h.delegate = Pubkey::default();
+        h.delegate_x25519 = [0; 32];
+        h.limits = DelegateLimits::default();
+        Ok(())
+    }
+
+    /// Shield: the tokens move into the hub now, the encrypted credit lands at the callback.
+    pub fn hub_deposit(ctx: Context<HubDeposit>, computation_offset: u64, amount: u64) -> Result<()> {
+        let args = hub::start_deposit(ctx.accounts, amount)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let callback = DepositV5Callback::callback_ix(computation_offset, &a.mxe_account, &[writable(a.hub.key()), writable(a.holder.key()), writable(a.balance.key())])?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "deposit_v5")]
+    pub fn deposit_v5_callback(ctx: Context<DepositV5Callback>, output: SignedComputationOutputs<DepositV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        hub::finish_deposit(ctx.accounts, raw.as_deref())
+    }
+
+    /// Unshield to a token account the owner controls. Refused until the balance's last epoch has settled.
+    /// If the destination can't take the tokens when the result lands, they wait in `claim`.
+    pub fn hub_withdraw(ctx: Context<HubWithdraw>, computation_offset: u64, amount: u64) -> Result<()> {
+        let args = hub::start_withdraw(ctx.accounts, amount)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance.key()), writable(a.custody.key()), writable(a.destination.key()), readonly(token::ID)];
+        let callback = WithdrawV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "withdraw_v5")]
+    pub fn withdraw_v5_callback(ctx: Context<WithdrawV5Callback>, output: SignedComputationOutputs<WithdrawV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        hub::finish_withdraw(ctx.accounts, raw.as_deref())
+    }
+
+    /// Pay out a withdrawal whose destination couldn't take it.
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        hub::pay_claim(ctx.accounts)
+    }
+
+    /// `swap` on hub balances: an encrypted (buy_base, amount) at an oracle pool's price.
+    pub fn hub_swap(ctx: Context<HubSwap>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 2]) -> Result<()> {
+        let args = hub::start_swap(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance_quote.key()), writable(a.balance_base.key()), writable(a.pool.key())];
+        let callback = SwapV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "swap_v5")]
+    pub fn swap_v5_callback(ctx: Context<SwapV5Callback>, output: SignedComputationOutputs<SwapV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        let a = ctx.accounts;
+        hub::land_hub_order(&mut a.pool, &mut a.hub, &mut a.holder, &mut a.balance_quote, &mut a.balance_base, None, a.computation_account.key(), raw.as_deref())
+    }
+
+    /// `swap_amm` on hub balances: an encrypted (buy_base, amount, min_out) against a curve pool.
+    pub fn hub_swap_amm(ctx: Context<HubSwapAmm>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 3]) -> Result<()> {
+        let args = hub::start_swap_amm(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance_quote.key()), writable(a.balance_base.key()), writable(a.pool.key())];
+        let callback = SwapAmmV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "swap_amm_v5")]
+    pub fn swap_amm_v5_callback(ctx: Context<SwapAmmV5Callback>, output: SignedComputationOutputs<SwapAmmV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        let a = ctx.accounts;
+        hub::land_hub_order(&mut a.pool, &mut a.hub, &mut a.holder, &mut a.balance_quote, &mut a.balance_base, None, a.computation_account.key(), raw.as_deref())
+    }
+
+    /// `provide` on hub balances: an encrypted (add, is_base, amount) on an oracle pool.
+    pub fn hub_provide(ctx: Context<HubProvide>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 3]) -> Result<()> {
+        let args = hub::start_provide(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance_quote.key()), writable(a.balance_base.key()), writable(a.pool.key()), writable(a.lp_position.key())];
+        let callback = ProvideV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "provide_v5")]
+    pub fn provide_v5_callback(ctx: Context<ProvideV5Callback>, output: SignedComputationOutputs<ProvideV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        let a = ctx.accounts;
+        hub::land_hub_order(&mut a.pool, &mut a.hub, &mut a.holder, &mut a.balance_quote, &mut a.balance_base, Some(&mut a.lp_position), a.computation_account.key(), raw.as_deref())
+    }
+
+    /// `provide_amm` on hub balances: an encrypted (add, quote, base, shares) on a curve pool.
+    pub fn hub_provide_amm(ctx: Context<HubProvideAmm>, computation_offset: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 4]) -> Result<()> {
+        let args = hub::start_provide_amm(ctx.accounts, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance_quote.key()), writable(a.balance_base.key()), writable(a.pool.key()), writable(a.lp_position.key())];
+        let callback = ProvideAmmV5Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "provide_amm_v5")]
+    pub fn provide_amm_v5_callback(ctx: Context<ProvideAmmV5Callback>, output: SignedComputationOutputs<ProvideAmmV5Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        let a = ctx.accounts;
+        hub::land_hub_order(&mut a.pool, &mut a.hub, &mut a.holder, &mut a.balance_quote, &mut a.balance_base, Some(&mut a.lp_position), a.computation_account.key(), raw.as_deref())
+    }
+
+    /// Move a pool onto the hub, one way, by its `lp_authority`. It must be idle, with no user holding
+    /// shares. Its old custody accounts keep what legacy ledgers hold, for `withdraw` and `exit_withdraw`.
+    pub fn migrate_pool_to_hub(ctx: Context<MigratePool>) -> Result<()> {
+        let a = ctx.accounts;
+        hub::check_migration(&a.pool, perps::read_book(&a.perp_book)?.is_some())?;
+        a.pool.custody_base = a.hub_custody_base.key();
+        a.pool.custody_quote = a.hub_custody_quote.key();
+        a.pool.price_source |= HUB_FLAG;
+        emit!(PoolMigrated { pool: a.pool.key() });
+        Ok(())
+    }
+
+    /// Localnet only: a new pool as they were before the hub, to test the wind-down and the migration.
+    #[cfg(feature = "localnet")]
+    pub fn make_pool_legacy(ctx: Context<MakePoolLegacy>) -> Result<()> {
+        let a = ctx.accounts;
+        require!(!a.pool.flow_seeded, PoolError::EpochOpen);
+        a.pool.custody_base = a.custody_base.key();
+        a.pool.custody_quote = a.custody_quote.key();
+        a.pool.price_source &= !HUB_FLAG;
+        Ok(())
+    }
+
+    /// See `hub::pool_into_exit`.
+    pub fn exit_pool(ctx: Context<ExitPool>) -> Result<()> {
+        hub::pool_into_exit(ctx.accounts)
+    }
+
+    /// See `hub::hub_into_exit`.
+    pub fn exit_hub(ctx: Context<ExitHub>) -> Result<()> {
+        hub::hub_into_exit(ctx.accounts)
+    }
+
+    /// See `hub::clear_request`.
+    pub fn clear_exited_request(ctx: Context<ClearExitedRequest>) -> Result<()> {
+        hub::clear_request(ctx.accounts)
+    }
+
+    /// See `hub::settle_exited`.
+    pub fn exit_settle_balance(ctx: Context<ExitSettleBalance>, opening: BalanceOpening) -> Result<()> {
+        hub::settle_exited(ctx.accounts, opening)
+    }
+
+    /// See `hub::withdraw_exited`.
+    pub fn exit_withdraw_balance(ctx: Context<ExitWithdrawBalance>, opening: BalanceOpening, accept_shortfall: bool) -> Result<()> {
+        hub::withdraw_exited(ctx.accounts, opening, accept_shortfall)
+    }
+
+    /// See `hub::redeem_exited`.
+    pub fn exit_redeem_position(ctx: Context<ExitRedeemPosition>, shares: u64, salt: u128, prefer_base: bool) -> Result<()> {
+        hub::redeem_exited(ctx.accounts, shares, salt, prefer_base)
     }
 }
 
@@ -1448,8 +1706,16 @@ pub struct SettledNet {
 /// Both settle instructions' gate. `Some(first)` means queue the settle now, `first` when it only seeds
 /// the encrypted zero; `None` means the epoch just closed to new orders.
 fn start_settle(pool: &mut Pool) -> Result<Option<bool>> {
-    let now = Clock::get()?.slot;
+    settle_gate(pool, Clock::get()?.slot)
+}
+
+fn settle_gate(pool: &mut Pool, now: u64) -> Result<Option<bool>> {
     require!(!pool.exit_mode, PoolError::ExitMode);
+    if pool.settle_failing() {
+        pool.settle_since = now;
+        pool.closing = false;
+        return Ok(Some(!pool.flow_seeded));
+    }
     require!(pool.settle_since == 0, PoolError::Settling);
     if pool.flow_seeded {
         match pool.settle_readiness(now) {
@@ -1468,7 +1734,32 @@ fn start_settle(pool: &mut Pool) -> Result<Option<bool>> {
         }
     }
     pool.settle_since = now;
+    pool.closing = false;
     Ok(Some(!pool.flow_seeded))
+}
+
+/// A settle's callback landed. Records it on a hub pool's hub, and says whether to go on: not once the hub
+/// is in exit mode, when owners are paid from their openings instead.
+fn hub_answered(pool: &Pool, hub: &mut Option<Box<Account<Hub>>>) -> Result<bool> {
+    require!(hub.is_some() == pool.on_hub(), PoolError::WrongAccount);
+    let Some(hub) = hub else { return Ok(true) };
+    if hub.exit_mode {
+        return Ok(false);
+    }
+    hub.succeeded(Clock::get()?.slot);
+    Ok(true)
+}
+
+/// A settle's computation failed: nothing moved and the flow is untouched, so anyone may try again.
+fn land_failed_settle(pool: &mut Pool, hub: &mut Option<Box<Account<Hub>>>) -> Result<()> {
+    require!(hub.is_some() == pool.on_hub(), PoolError::WrongAccount);
+    let now = Clock::get()?.slot;
+    if let Some(hub) = hub {
+        hub.settle_failed(now);
+    }
+    pool.settle_failed(now);
+    emit!(SettleFailed { epoch: pool.epoch + 1 });
+    Ok(())
 }
 
 /// Move the revealed net: users paid in on net means custody → reserve; users took out on net means
@@ -1477,6 +1768,7 @@ fn start_settle(pool: &mut Pool) -> Result<Option<bool>> {
 #[inline(never)]
 fn move_settled_net<'info>(
     pool: &Account<'info, Pool>,
+    hub: &Option<Box<Account<'info, Hub>>>,
     token_program: &Program<'info, Token>,
     custody_base: &Account<'info, TokenAccount>,
     custody_quote: &Account<'info, TokenAccount>,
@@ -1495,6 +1787,11 @@ fn move_settled_net<'info>(
         (custody_base, &*reserve_base, net.base_net_in, net.base_amount),
     ] {
         if amount == 0 {
+            continue;
+        }
+        // A hub pool's custody is the hub's to move.
+        if let (true, Some(hub)) = (paid_in, hub) {
+            hub::pay_into_reserve(token_program, hub, custody, reserve, amount)?;
             continue;
         }
         let (from, to) = if paid_in { (custody, reserve) } else { (reserve, custody) };
@@ -1539,6 +1836,9 @@ fn finish_settle(pool: &mut Pool, net: &SettledNet, flow: (u128, [[u8; 32]; 6]),
     pool.flow_seeded = true;
     pool.settle_since = 0;
     pool.closing = false;
+    if !pool.exit_mode {
+        pool.exit_mode_slot = 0; // No longer failing (`settle_failed`).
+    }
     pool.orders_in_epoch = 0;
     pool.epoch_start_slot = clock.slot;
     emit!(EpochSettled {
@@ -1842,6 +2142,7 @@ pub struct Pool {
     /// 10^quote_decimals, and the decimals themselves: the oracle conversion needs the exponent.
     pub quote_scale: u64,
     pub quote_decimals: u8,
+    /// `PRICE_SOURCE_*`, plus `HUB_FLAG`. Read it with `source()` and `on_hub()`.
     pub price_source: u8,
     pub expected_feed_id: [u8; 32],
     pub max_conf_bps: u16,
@@ -1857,13 +2158,16 @@ pub struct Pool {
     pub orders_in_epoch: u32,
     /// Swaps queued whose callback hasn't landed. Settle waits for zero.
     pub swaps_pending: u32,
-    /// Slot the in-flight settle was queued at; 0 when none is.
+    /// Slot the in-flight settle was queued at, or the last one failed at (`settle_failing`); 0 when
+    /// there is neither.
     pub settle_since: u64,
     /// The epoch is due and a settle was asked for while swaps were still in flight: new swaps are
-    /// refused until the settle lands, so the in-flight ones can drain.
+    /// refused until the settle lands, so the in-flight ones can drain. With `settle_since` set, it
+    /// means the last settle failed and may be retried.
     pub closing: bool,
     pub last_callback_slot: u64,
     pub exit_mode: bool,
+    /// Before exit mode: when the settle first failed, 0 if it hasn't since one last landed.
     pub exit_mode_slot: u64,
     /// Every share of the reserve outstanding at the last settle: the protocol's plus users'.
     pub total_shares: u64,
@@ -2120,7 +2424,20 @@ pub fn spot_price(reserve_quote: u64, reserve_base: u64, base_scale: u64) -> u64
 
 impl Pool {
     fn is_curve(&self) -> bool {
-        self.price_source == PRICE_SOURCE_CURVE
+        self.source() == PRICE_SOURCE_CURVE
+    }
+    /// `price_source` without the hub flag.
+    fn source(&self) -> u8 {
+        self.price_source & !HUB_FLAG
+    }
+    /// Custody is the hub's (hub.rs). Otherwise the pool keeps its own, for legacy ledgers.
+    fn on_hub(&self) -> bool {
+        self.price_source & HUB_FLAG != 0
+    }
+    /// The legacy paths, on pools that haven't moved to the hub.
+    fn require_legacy(&self) -> Result<()> {
+        require!(!self.on_hub(), PoolError::MovedToHub);
+        Ok(())
     }
     /// A curve pool keeps its index in the first 8 bytes of `expected_feed_id`, which it never uses
     /// for a feed: the account layout must not change (the devnet oracle pool has to keep loading).
@@ -2145,6 +2462,14 @@ impl Pool {
             bump: [self.bump],
         }
     }
+    /// The settle callbacks' last account: the hub, or (an absent optional account) this program's id.
+    fn hub_callback_account(&self) -> CallbackAccount {
+        if self.on_hub() {
+            writable(Pubkey::find_program_address(&[HUB_SEED], &crate::ID).0)
+        } else {
+            readonly(crate::ID)
+        }
+    }
     fn require_oracle_pool(&self) -> Result<()> {
         require!(!self.is_curve(), PoolError::WrongPriceSource);
         Ok(())
@@ -2154,6 +2479,33 @@ impl Pool {
         Ok(())
     }
     /// No order is queued, in flight or settling: the reserve is exactly what the last settle left.
+    pub fn settle_failing(&self) -> bool {
+        self.settle_since != 0 && self.closing
+    }
+
+    fn settle_failed(&mut self, now: u64) {
+        if self.exit_mode || self.settle_since == 0 {
+            return;
+        }
+        if self.exit_mode_slot == 0 {
+            self.exit_mode_slot = now;
+        }
+        self.settle_since = now;
+        self.closing = true;
+    }
+
+    /// Since when the settle has been stuck, for exit mode: queued and unanswered since then, or failing
+    /// since then. Failures count only if they span `stall_slots`: one, followed by a quiet day, shows
+    /// nothing.
+    pub fn settle_stalled(&self, now: u64) -> Result<u64> {
+        if self.settle_failing() {
+            stalled(self.exit_mode_slot, self.settle_since, self.stall_slots, self.last_callback_slot)?;
+            return Ok(self.exit_mode_slot);
+        }
+        stalled(self.settle_since, now, self.stall_slots, self.last_callback_slot)?;
+        Ok(self.settle_since)
+    }
+
     fn between_epochs(&self) -> bool {
         self.orders_in_epoch == 0 && self.swaps_pending == 0 && self.settle_since == 0
     }
@@ -2245,6 +2597,14 @@ impl Pool {
 
     fn custody(&self, is_base: bool) -> Pubkey {
         if is_base { self.custody_base } else { self.custody_quote }
+    }
+    /// Where this pool's legacy ledgers' custody sits. `custody` names the hub's once the pool has moved.
+    fn legacy_custody(&self, pool: Pubkey, is_base: bool) -> Pubkey {
+        if !self.on_hub() {
+            return self.custody(is_base);
+        }
+        let mint = if is_base { self.base_mint } else { self.quote_mint };
+        Pubkey::find_program_address(&[CUSTODY_SEED, pool.as_ref(), mint.as_ref()], &crate::ID).0
     }
     fn reserve(&self, is_base: bool) -> Pubkey {
         if is_base { self.reserve_base } else { self.reserve_quote }
@@ -2460,9 +2820,9 @@ pub struct InitPool<'info> {
         seeds = [POOL_SEED, base_mint.key().as_ref(), quote_mint.key().as_ref()], bump
     )]
     pub pool: Box<Account<'info, Pool>>,
-    #[account(init, payer = payer, seeds = [CUSTODY_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    #[account(seeds = [HUB_CUSTODY_SEED, base_mint.key().as_ref()], bump)]
     pub custody_base: Box<Account<'info, TokenAccount>>,
-    #[account(init, payer = payer, seeds = [CUSTODY_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    #[account(seeds = [HUB_CUSTODY_SEED, quote_mint.key().as_ref()], bump)]
     pub custody_quote: Box<Account<'info, TokenAccount>>,
     #[account(init, payer = payer, seeds = [RESERVE_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
     pub reserve_base: Box<Account<'info, TokenAccount>>,
@@ -2528,9 +2888,9 @@ pub struct InitAmmPool<'info> {
     pub pool: Box<Account<'info, Pool>>,
     #[account(init, payer = creator, space = 8 + AmmConfig::INIT_SPACE, seeds = [AMM_CONFIG_SEED, pool.key().as_ref()], bump)]
     pub amm_config: Box<Account<'info, AmmConfig>>,
-    #[account(init, payer = creator, seeds = [CUSTODY_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
+    #[account(seeds = [HUB_CUSTODY_SEED, base_mint.key().as_ref()], bump)]
     pub custody_base: Box<Account<'info, TokenAccount>>,
-    #[account(init, payer = creator, seeds = [CUSTODY_SEED, pool.key().as_ref(), quote_mint.key().as_ref()], bump, token::mint = quote_mint, token::authority = pool)]
+    #[account(seeds = [HUB_CUSTODY_SEED, quote_mint.key().as_ref()], bump)]
     pub custody_quote: Box<Account<'info, TokenAccount>>,
     #[account(init, payer = creator, seeds = [RESERVE_SEED, pool.key().as_ref(), base_mint.key().as_ref()], bump, token::mint = base_mint, token::authority = pool)]
     pub reserve_base: Box<Account<'info, TokenAccount>>,
@@ -2653,10 +3013,13 @@ impl<'info> ExitWithdraw<'info> {
         } else {
             (&self.custody_quote, &self.reserve_quote, &self.owner_quote)
         };
-        require_keys_eq!(custody.key(), p.custody(is_base), PoolError::WrongAccount);
+        require_keys_eq!(custody.key(), p.legacy_custody(p.key(), is_base), PoolError::WrongAccount);
         require_keys_eq!(reserve.key(), p.reserve(is_base), PoolError::WrongAccount);
         let from_custody = amount.min(custody.amount);
         let from_reserve = amount - from_custody;
+        // A pool moves to the hub only when settled, so its old custody covers every legacy ledger. Its
+        // reserve is owed to others.
+        require!(from_reserve == 0 || !p.on_hub(), PoolError::Insolvent);
         require!(from_reserve <= reserve.amount, PoolError::Insolvent);
         let signer = p.signer();
         let seeds = signer.seeds();
@@ -2906,6 +3269,8 @@ callback_accounts!(SettleEpochV2Callback, "settle_epoch_v2", COMP_DEF_OFFSET_SET
     #[account(mut)]
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
+    #[account(mut)]
+    pub hub: Option<Box<Account<'info, Hub>>>,
 });
 callback_accounts!(WithdrawV2Callback, "withdraw_v2", COMP_DEF_OFFSET_WITHDRAW, {
     #[account(mut)]
@@ -2922,6 +3287,8 @@ callback_accounts!(WithdrawV2Callback, "withdraw_v2", COMP_DEF_OFFSET_WITHDRAW, 
 // Declared here so the account macros above are in scope.
 pub mod perps;
 pub use perps::*;
+pub mod hub;
+pub use hub::*;
 
 // ---- events / errors -----------------------------------------------------------------------------
 
@@ -2995,6 +3362,11 @@ pub struct AmmCreatorRemoved {
     pub base: u64,
 }
 
+/// The settle's computation failed: ask for it again.
+#[event]
+pub struct SettleFailed {
+    pub epoch: u64,
+}
 #[event]
 pub struct EpochClosing {
     pub epoch: u64,
@@ -3124,6 +3496,16 @@ pub enum PoolError {
     BadMarket,
     #[msg("Perps haven't started on this pool yet: its LPs have until then to leave")]
     PerpsNotStarted,
+    #[msg("This pool's private balances have moved to the hub")]
+    MovedToHub,
+    #[msg("This pool isn't on the hub")]
+    NotOnHub,
+    #[msg("This pool is already on the hub")]
+    AlreadyOnHub,
+    #[msg("Users still hold shares of this pool's reserve")]
+    UsersHoldShares,
+    #[msg("That balance has nothing left unsettled in this pool")]
+    NothingToSettle,
 }
 
 // ---- tests ---------------------------------------------------------------------------------------

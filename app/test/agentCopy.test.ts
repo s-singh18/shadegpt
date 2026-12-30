@@ -1,6 +1,7 @@
 // After the owner names the agent, its copy of the balance stays sealed to the owner's key until the
 // ledger's next MPC step. The browser can tell: that copy still opens with the owner's key.
 import { x25519 } from "@noble/curves/ed25519.js";
+import { type PrivateAccount, ledgerAccount } from "@shade/shared/privateAccount";
 import { type LedgerState, ledgerCipher, ledgerCommitment } from "@shade/shared/shadePool";
 import { describe, expect, it, vi } from "vitest";
 
@@ -20,8 +21,8 @@ function seal(to: Uint8Array) {
   return { nonce: BigInt(`0x${Buffer.from(nonce).reverse().toString("hex")}`), ciphertexts: cts.map((c) => Uint8Array.from(c)) };
 }
 
-function ledger(agentSealedTo: Uint8Array, delegate: string | null): LedgerState {
-  return {
+function ledger(agentSealedTo: Uint8Array, delegate: string | null, over: Partial<LedgerState> = {}): PrivateAccount {
+  const l: LedgerState = {
     opening: seal(x25519.getPublicKey(owner)),
     agentOpening: seal(agentSealedTo),
     commitment: ledgerCommitment(bal.quote, bal.base, bal.shares, bal.salt),
@@ -41,7 +42,9 @@ function ledger(agentSealedTo: Uint8Array, delegate: string | null): LedgerState
     pendingSince: 0n,
     exited: false,
     exitShares: 0n,
+    ...over,
   };
+  return ledgerAccount(l, { address: l.pool, state: { epoch: 1n } } as Parameters<typeof ledgerAccount>[1]);
 }
 
 const DELEGATE = "7UkzM2tYg2h4B8UhNpdWsDjhshoptSzVcxZdwE8vdgbL";
@@ -55,6 +58,6 @@ describe("agentCopyPending", () => {
   });
   it("no delegate, or nothing deposited: not pending", () => {
     expect(agentCopyPending(ledger(x25519.getPublicKey(owner), null), owner, mxe)).toBe(false);
-    expect(agentCopyPending({ ...ledger(x25519.getPublicKey(owner), DELEGATE), funded: false }, owner, mxe)).toBe(false);
+    expect(agentCopyPending(ledger(x25519.getPublicKey(owner), DELEGATE, { funded: false }), owner, mxe)).toBe(false);
   });
 });

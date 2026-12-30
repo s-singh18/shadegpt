@@ -7,6 +7,7 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConf
 import { type ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
+import { makePoolLegacy, prepareHub } from "../tests/legacyPool";
 import { DEVNET_PERP_PARAMS } from "../../../packages/shared/src/perps";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8899";
@@ -114,6 +115,8 @@ async function main() {
   const pool = pda("pool_v2", NATIVE_MINT, quoteMint);
   const book = pda("perp_book", pool);
   const reserves = { reserveBase: pda("reserve", pool, NATIVE_MINT), reserveQuote: pda("reserve", pool, quoteMint) };
+  // Perps are still on the per-pool ledgers, so the pool is put back on them.
+  await prepareHub(program, lp, [NATIVE_MINT, quoteMint]);
   // About a minute an epoch: long enough to place a second order before the first one's totals are public.
   await send(
     methods.initPool({
@@ -121,6 +124,7 @@ async function main() {
       expectedFeedId: Array(32).fill(0), maxConfBps: 100, kConfBps: 0, kSkewBps: 20, targetBaseBps: 5_000, maxSpreadBps: 1_000,
     }).accounts({ payer: lp.publicKey, baseMint: NATIVE_MINT, quoteMint }),
   );
+  await makePoolLegacy(program, lp, pool, NATIVE_MINT, quoteMint);
   const setSol = (usd: number) => send(methods.setPrice(bn(units(usd)), CONF_BPS).accountsPartial({ priceAuthority: lp.publicKey, pool }));
   await setSol(prices[0]!);
   for (const [isBase, amount] of [[true, BigInt(seedSol) * BigInt(1e9)], [false, BigInt(seedUsdc) * BigInt(U)]] as const) {

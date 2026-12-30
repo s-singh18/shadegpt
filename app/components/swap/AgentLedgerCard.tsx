@@ -4,7 +4,8 @@
 // balance, never withdraw, under caps it enforces: a maximum per trade (checked inside the circuit,
 // since the order is encrypted) and a number of trades per day (checked on chain). Each agent's own
 // levers sit on top, checked in the enclave before it signs anything.
-import { LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS, ledgerAddress, revokeLedgerDelegateIx, setLedgerDelegateIxs } from "@shade/shared/shadePool";
+import { nameDelegateIxs, revokeDelegateIx } from "@shade/shared/privateAccount";
+import { LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { SHADE_POOL } from "@/lib/client/shadePool";
@@ -49,6 +50,7 @@ export function AgentLedgerCard() {
   const current = ledger.delegate;
   const isAgent = !!stmt && !!agentLedgerKey && current === stmt.delegate && toHex(ledger.delegateX25519) === agentLedgerKey;
   const owner = createNoopSigner(address(accountId));
+  const poolRef = { address: pool.address, state: pool.state };
   const q = parseAmount(maxUsdc, "USDC");
   const b = parseAmount(maxSol, "SOL");
   const n = Number(perDay);
@@ -79,8 +81,7 @@ export function AgentLedgerCard() {
         )}
         {isAgent && agentCopyPending && (
           <p className="text-xs text-warn" data-testid="agent-copy-pending">
-            The agent can&apos;t read your balance yet. The pool re-seals its copy at your next shield, swap or unshield; until then the agent holds. Shielding a small amount
-            is enough.
+            The agent can&apos;t read your balance yet. Its copy is sealed to it by your next swap; until then the agent holds. {ledger.hub ? "Shielding a little of each token you hold also works." : "Shielding a small amount is enough."}
           </p>
         )}
         {current && !isAgent && (
@@ -119,10 +120,11 @@ export function AgentLedgerCard() {
                     async () => {
                       // Top up only the shortfall, so re-delegating a funded key sends no SOL.
                       const have = await lamportsOf(stmt.delegate);
-                      return setLedgerDelegateIxs({
+                      return nameDelegateIxs({
                         programId: cfg.programId,
                         owner,
-                        ledger: await ledgerAddress(cfg.programId, pool.address, accountId),
+                        pool: poolRef,
+                        account: ledger,
                         delegate: stmt.delegate,
                         delegateX25519: hexBytes(agentLedgerKey),
                         maxInQuote: q!,
@@ -131,7 +133,7 @@ export function AgentLedgerCard() {
                         feeTopUpLamports: have >= LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS ? 0n : LEDGER_DELEGATE_FEE_TOPUP_LAMPORTS - have,
                       });
                     },
-                    isAgent ? "Caps updated" : "Agent named: it can trade after your next deposit or swap",
+                    isAgent ? "Caps updated" : "Agent named: it can trade after your next swap",
                   )
                 }
               >
@@ -145,7 +147,7 @@ export function AgentLedgerCard() {
                   onClick={() =>
                     void send(
                       "revoke",
-                      async () => [revokeLedgerDelegateIx({ programId: cfg.programId, owner: accountId, ledger: await ledgerAddress(cfg.programId, pool.address, accountId) })],
+                      async () => [await revokeDelegateIx({ programId: cfg.programId, owner: accountId, pool: poolRef })],
                       "Agent access revoked",
                     )
                   }

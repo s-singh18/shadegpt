@@ -4,14 +4,15 @@
 // your private balance, as the asset you pick. Both are sealed orders run by the Arcium cluster (the
 // provide_v2 circuit): what you move, and which way, stays encrypted, and an order the pool can't
 // honour exactly (balance, dust, liquidity) is refused whole, never reduced.
-import { encryptLpOrder, fillPrice, ledgerAddress, provideIx, quoteProvide, withdrawSettled } from "@shade/shared/shadePool";
+import { orderIxs } from "@shade/shared/privateAccount";
+import { encryptLpOrder, fillPrice, quoteProvide } from "@shade/shared/shadePool";
 import { useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { Button, ErrorNote, Loading, cx, fmtUnits, usd, useNow } from "../ui";
-import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
+import { OTHER_POOL, type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "../swap/common";
 import { LpRisk } from "./LpRisk";
 import { fmtPct, poolStats, positionValue } from "./stats";
 
@@ -147,20 +148,7 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
       name,
       async (offset) => {
         const sealed = encryptLpOrder(key, pool.mxeKey!, order);
-        const ledgerAddr = await ledgerAddress(cfg.programId, pool.address, accountId);
-        return [
-          ...priceRefreshIxs(pool),
-          await provideIx({
-            cfg,
-            payer: accountId,
-            pool: pool.address,
-            ledger: ledgerAddr,
-            reserveBase: s.reserveBase,
-            reserveQuote: s.reserveQuote,
-            offset,
-            order: sealed,
-          }),
-        ];
+        return [...priceRefreshIxs(pool), ...(await orderIxs({ cfg, kind: "provide", payer: accountId, pool: { address: pool.address, state: s }, account: ledger!, offset, order: sealed }))];
       },
       success,
       progress,
@@ -185,13 +173,15 @@ export function PositionPanel({ tab }: { tab: PositionTab }) {
         ? "The pool is settling an epoch; try again in a moment."
         : pending
           ? "A request on your balance is in flight."
-          : liquidityBlock(pool, now / 1000);
+          : ledger.waitsFor.base || ledger.waitsFor.quote
+            ? OTHER_POOL
+            : liquidityBlock(pool, now / 1000);
 
   const st = poolStats(pool);
   const privateUsd = balance ? human(balance.SOL, "SOL") * st.price + human(balance.USDC, "USDC") : null;
 
   if (tab === "details") {
-    const settled = !ledger || withdrawSettled(ledger, s);
+    const settled = !ledger || (ledger.settled.base && ledger.settled.quote);
     return (
       <div className="space-y-4 text-sm" data-testid="position-details">
         <div className="grid grid-cols-2 gap-3 rounded-md border border-line bg-panel-2/50 p-4">

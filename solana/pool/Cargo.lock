@@ -3104,6 +3104,7 @@ dependencies = [
  "arcium-client",
  "arcium-macros",
  "sha3",
+ "solana-falcon512",
 ]
 
 [[package]]

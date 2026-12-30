@@ -4,10 +4,11 @@
 // else's (at the pool's value per share), so it can take back only what its shares are worth.
 // The LP is whichever wallet created the pool (init_pool is permissionless; an admin gate is a
 // pre-mainnet item, solana/pool/README.md). Collapsed unless there is no pool yet.
-import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
+import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initHubCustodyIx, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
 import { useWalletHoldings } from "@/lib/client/hooks";
+import { readHubFor } from "@/lib/client/ammPools";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { SHADE_POOL, holdsOf, liquidityBlock, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
@@ -111,15 +112,19 @@ export function LiquidityPanel() {
               onClick={() =>
                 void send(
                   "create",
-                  async () => [
-                    await initPoolIx({
+                  async () => {
+                    const hub = await readHubFor([cfg.baseMint, cfg.quoteMint]);
+                    const custody = (hub?.newCustody ?? []).map((mint) => initHubCustodyIx({ programId: cfg.programId, payer: accountId, mint }));
+                    const init = initPoolIx({
                       programId: cfg.programId,
                       payer: accountId,
                       baseMint: cfg.baseMint,
                       quoteMint: cfg.quoteMint,
                       params,
-                    }),
-                  ],
+                      hub: !!hub,
+                    });
+                    return Promise.all([...custody, init]);
+                  },
                   "Pool created",
                 )
               }

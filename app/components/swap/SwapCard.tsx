@@ -3,7 +3,8 @@
 // (side and size) is encrypted in this tab to the Arcium cluster; the chain sees only that your
 // ledger was touched. It fills inside your private balance at once; tokens move between the pool's
 // accounts only as the epoch's net, when the epoch settles.
-import { encryptOrder, fillPrice, quoteSwap, swapIx, ledgerAddress } from "@shade/shared/shadePool";
+import { orderIxs } from "@shade/shared/privateAccount";
+import { encryptOrder, fillPrice, quoteSwap } from "@shade/shared/shadePool";
 import { useEffect, useState } from "react";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { useWalletHoldings } from "@/lib/client/hooks";
@@ -11,7 +12,7 @@ import { SHADE_POOL, holdsOf, postsPrice, priceRefreshIxs } from "@/lib/client/s
 import { useApp } from "../Providers";
 import { noteOrderSent, othersInEpoch, quietEpochText } from "@/lib/client/quietEpoch";
 import { Button, ErrorNote, cx, fmtUnits, useNow } from "../ui";
-import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
+import { type Side, decimalsOf, human, OTHER_POOL, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
 import { amountText, swapFunding, walletSpendable } from "./funding";
 
 const other = (s: Side): Side => (s === "SOL" ? "USDC" : "SOL");
@@ -107,6 +108,10 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
   } else if (ledger.pendingSince !== 0n) {
     label = "Waiting for your last request…";
     disabled = true;
+  } else if (ledger.waitsFor.base || ledger.waitsFor.quote) {
+    label = "Epoch settling…";
+    disabled = true;
+    hint = OTHER_POOL;
   } else if (s.settleSince !== 0n || s.closing) {
     label = "Epoch settling…";
     disabled = true;
@@ -132,7 +137,7 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
   const quiet = !disabled && label === "Swap privately" && !!s && othersInEpoch(pool!.address, s, ledger?.swapEpoch ?? null) === 0;
 
   async function doSwap() {
-    if (!SHADE_POOL || !s || !pool?.mxeKey || !key || !amount || !accountId) return;
+    if (!SHADE_POOL || !s || !pool?.mxeKey || !key || !amount || !accountId || !ledger) return;
     const cfg = SHADE_POOL;
     const mxe = pool.mxeKey;
     const buyBase = sell === "USDC";
@@ -145,11 +150,7 @@ export function SwapCard({ onShield, locked, onBusy }: SwapCardProps) {
       "swap",
       async (offset) => {
         const order = encryptOrder(key, mxe, buyBase, amount);
-        const ledgerAddr = await ledgerAddress(cfg.programId, pool.address, accountId);
-        return [
-          ...priceRefreshIxs(pool),
-          await swapIx({ cfg, payer: accountId, pool: pool.address, ledger: ledgerAddr, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote, offset, order }),
-        ];
+        return [...priceRefreshIxs(pool), ...(await orderIxs({ cfg, kind: "swap", payer: accountId, pool: { address: pool.address, state: s }, account: ledger, offset, order }))];
       },
       "Swapped privately",
       "Sealing your order for the Arcium cluster…",

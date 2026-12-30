@@ -32,6 +32,114 @@
       "args": []
     },
     {
+      "name": "claim",
+      "docs": [
+        "Pay out a withdrawal whose destination couldn't take it."
+      ],
+      "discriminator": [
+        62,
+        198,
+        214,
+        193,
+        213,
+        159,
+        108,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "balance"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "balance",
+          "writable": true
+        },
+        {
+          "name": "custody",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "balance.mint",
+                "account": "Balance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "clear_exited_request",
+      "docs": [
+        "See `hub::clear_request`."
+      ],
+      "discriminator": [
+        240,
+        176,
+        18,
+        231,
+        73,
+        196,
+        60,
+        158
+      ],
+      "accounts": [
+        {
+          "name": "pool"
+        },
+        {
+          "name": "holder",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "deposit",
       "docs": [
         "The owner moves tokens into custody now; the encrypted credit lands at the callback. Until",
@@ -251,6 +359,73 @@
       ]
     },
     {
+      "name": "deposit_v5_callback",
+      "discriminator": [
+        252,
+        89,
+        4,
+        200,
+        30,
+        70,
+        61,
+        207
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "DepositV5Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "enter_exit_mode",
       "docs": [
         "Anyone may call this once a request has waited `stall_slots` with no callback of any kind",
@@ -309,6 +484,52 @@
           "name": "perp_ledger",
           "docs": [
             "Instead of `ledger`: a position whose liquidation never landed."
+          ],
+          "optional": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "exit_hub",
+      "docs": [
+        "See `hub::hub_into_exit`."
+      ],
+      "discriminator": [
+        73,
+        43,
+        25,
+        150,
+        70,
+        117,
+        5,
+        45
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "hub",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "Whose request is still waiting. Without it, the hub's record of failed settles decides."
           ],
           "optional": true
         }
@@ -389,6 +610,85 @@
           "type": "u128"
         }
       ]
+    },
+    {
+      "name": "exit_pool",
+      "docs": [
+        "See `hub::pool_into_exit`."
+      ],
+      "discriminator": [
+        6,
+        156,
+        87,
+        187,
+        195,
+        101,
+        222,
+        143
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "Whose order on this pool stalled. Neither this nor `ledger`: the pool's settle did."
+          ],
+          "optional": true
+        },
+        {
+          "name": "ledger",
+          "optional": true
+        },
+        {
+          "name": "perp_book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
     },
     {
       "name": "exit_redeem",
@@ -486,6 +786,201 @@
         {
           "name": "prefer_base",
           "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "exit_redeem_position",
+      "docs": [
+        "See `hub::redeem_exited`."
+      ],
+      "discriminator": [
+        18,
+        233,
+        144,
+        64,
+        183,
+        240,
+        63,
+        253
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "lp_position"
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "lp_position"
+          ]
+        },
+        {
+          "name": "lp_position",
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
+          "writable": true
+        },
+        {
+          "name": "owner_base",
+          "writable": true
+        },
+        {
+          "name": "owner_quote",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "shares",
+          "type": "u64"
+        },
+        {
+          "name": "salt",
+          "type": "u128"
+        },
+        {
+          "name": "prefer_base",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "exit_settle_balance",
+      "docs": [
+        "See `hub::settle_exited`."
+      ],
+      "discriminator": [
+        217,
+        123,
+        107,
+        128,
+        174,
+        58,
+        65,
+        1
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "balance"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool"
+        },
+        {
+          "name": "balance",
+          "writable": true
+        },
+        {
+          "name": "custody",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "balance.mint",
+                "account": "Balance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "reserve",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "opening",
+          "type": {
+            "defined": {
+              "name": "BalanceOpening"
+            }
+          }
         }
       ]
     },
@@ -596,6 +1091,1314 @@
         {
           "name": "salt",
           "type": "u128"
+        }
+      ]
+    },
+    {
+      "name": "exit_withdraw_balance",
+      "docs": [
+        "See `hub::withdraw_exited`."
+      ],
+      "discriminator": [
+        200,
+        143,
+        13,
+        162,
+        61,
+        245,
+        176,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "balance"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "balance",
+          "writable": true
+        },
+        {
+          "name": "custody",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "balance.mint",
+                "account": "Balance"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true
+        },
+        {
+          "name": "unsettled",
+          "docs": [
+            "The balance's unsettled pool, if it has one, and that pool's reserve of this mint if the epoch",
+            "never settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "reserve",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "opening",
+          "type": {
+            "defined": {
+              "name": "BalanceOpening"
+            }
+          }
+        },
+        {
+          "name": "accept_shortfall",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "hub_deposit",
+      "docs": [
+        "Shield: the tokens move into the hub now, the encrypted credit lands at the callback."
+      ],
+      "discriminator": [
+        253,
+        180,
+        215,
+        34,
+        186,
+        242,
+        141,
+        163
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "payer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "balance",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  97,
+                  108,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "custody.mint",
+                "account": "TokenAccount"
+              },
+              {
+                "kind": "account",
+                "path": "payer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "writable": true
+        },
+        {
+          "name": "custody",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "custody.mint",
+                "account": "TokenAccount"
+              }
+            ]
+          }
+        },
+        {
+          "name": "unsettled",
+          "docs": [
+            "The balance's unsettled pool. Optional: without it the owed amounts are simply kept."
+          ],
+          "optional": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "hub_provide",
+      "docs": [
+        "`provide` on hub balances: an encrypted (add, is_base, amount) on an oracle pool."
+      ],
+      "discriminator": [
+        10,
+        16,
+        156,
+        213,
+        105,
+        164,
+        168,
+        153
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "`payer` is its owner, or a delegate allowed to provide (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "lp_position"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show that its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "hub_provide_amm",
+      "docs": [
+        "`provide_amm` on hub balances: an encrypted (add, quote, base, shares) on a curve pool."
+      ],
+      "discriminator": [
+        209,
+        152,
+        0,
+        92,
+        30,
+        193,
+        221,
+        87
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "`payer` is its owner, or a delegate allowed to provide (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "lp_position"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show that its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              4
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "hub_swap",
+      "docs": [
+        "`swap` on hub balances: an encrypted (buy_base, amount) at an oracle pool's price."
+      ],
+      "discriminator": [
+        71,
+        41,
+        20,
+        130,
+        186,
+        199,
+        102,
+        57
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "`payer` is its owner or its delegate (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show that its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "hub_swap_amm",
+      "docs": [
+        "`swap_amm` on hub balances: an encrypted (buy_base, amount, min_out) against a curve pool."
+      ],
+      "discriminator": [
+        41,
+        115,
+        2,
+        83,
+        58,
+        41,
+        137,
+        153
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "relations": [
+            "amm_config"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "`payer` is its owner or its delegate (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show that its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        },
+        {
+          "name": "reserve_base"
+        },
+        {
+          "name": "reserve_quote"
+        },
+        {
+          "name": "amm_config"
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "order_pubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "order_nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order_cts",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              3
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "hub_withdraw",
+      "docs": [
+        "Unshield to a token account the owner controls. Refused until the balance's last epoch has settled.",
+        "If the destination can't take the tokens when the result lands, they wait in `claim`."
+      ],
+      "discriminator": [
+        70,
+        1,
+        180,
+        181,
+        133,
+        228,
+        194,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "payer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "balance",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  97,
+                  108,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "destination.mint",
+                "account": "TokenAccount"
+              },
+              {
+                "kind": "account",
+                "path": "payer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "custody",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "destination.mint",
+                "account": "TokenAccount"
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "Must belong to the owner: a withdrawal can never be pointed anywhere else."
+          ]
+        },
+        {
+          "name": "unsettled",
+          "docs": [
+            "The balance's unsettled pool, to show that its epoch has settled."
+          ],
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
         }
       ]
     },
@@ -730,12 +2533,15 @@
         },
         {
           "name": "custody_base",
-          "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  104,
+                  117,
+                  98,
+                  95,
                   99,
                   117,
                   115,
@@ -744,10 +2550,6 @@
                   100,
                   121
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "pool"
               },
               {
                 "kind": "account",
@@ -758,12 +2560,15 @@
         },
         {
           "name": "custody_quote",
-          "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  104,
+                  117,
+                  98,
+                  95,
                   99,
                   117,
                   115,
@@ -772,10 +2577,6 @@
                   100,
                   121
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "pool"
               },
               {
                 "kind": "account",
@@ -881,6 +2682,62 @@
       ]
     },
     {
+      "name": "init_balance",
+      "discriminator": [
+        174,
+        51,
+        4,
+        34,
+        196,
+        72,
+        204,
+        66
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "balance",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  97,
+                  108,
+                  97,
+                  110,
+                  99,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_deposit_comp_def",
       "discriminator": [
         115,
@@ -891,6 +2748,456 @@
         75,
         121,
         6
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_holder",
+      "discriminator": [
+        59,
+        180,
+        168,
+        167,
+        71,
+        187,
+        75,
+        39
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "holder",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "x25519",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_hub",
+      "docs": [
+        "Once per program. Permissionless: it holds no authority and takes no parameters."
+      ],
+      "discriminator": [
+        127,
+        92,
+        145,
+        28,
+        142,
+        197,
+        124,
+        60
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "hub",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_custody",
+      "docs": [
+        "The hub's token account for a mint, on its first use. Permissionless."
+      ],
+      "discriminator": [
+        234,
+        91,
+        205,
+        75,
+        195,
+        189,
+        161,
+        187
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "custody",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_deposit_comp_def",
+      "discriminator": [
+        108,
+        57,
+        98,
+        142,
+        97,
+        113,
+        104,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_provide_amm_comp_def",
+      "discriminator": [
+        202,
+        106,
+        46,
+        74,
+        159,
+        174,
+        22,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_provide_comp_def",
+      "discriminator": [
+        68,
+        52,
+        98,
+        133,
+        209,
+        31,
+        49,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_swap_amm_comp_def",
+      "discriminator": [
+        177,
+        20,
+        14,
+        110,
+        93,
+        197,
+        104,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_swap_comp_def",
+      "discriminator": [
+        194,
+        67,
+        218,
+        90,
+        198,
+        164,
+        178,
+        6
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_hub_withdraw_comp_def",
+      "discriminator": [
+        55,
+        122,
+        122,
+        209,
+        98,
+        99,
+        175,
+        130
       ],
       "accounts": [
         {
@@ -1027,6 +3334,57 @@
         {
           "name": "arcium_program",
           "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_lp_position",
+      "discriminator": [
+        197,
+        87,
+        37,
+        22,
+        227,
+        10,
+        81,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "pool"
+        },
+        {
+          "name": "lp_position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
         },
         {
           "name": "system_program",
@@ -1318,12 +3676,15 @@
         },
         {
           "name": "custody_base",
-          "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  104,
+                  117,
+                  98,
+                  95,
                   99,
                   117,
                   115,
@@ -1332,10 +3693,6 @@
                   100,
                   121
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "pool"
               },
               {
                 "kind": "account",
@@ -1346,12 +3703,15 @@
         },
         {
           "name": "custody_quote",
-          "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  104,
+                  117,
+                  98,
+                  95,
                   99,
                   117,
                   115,
@@ -1360,10 +3720,6 @@
                   100,
                   121
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "pool"
               },
               {
                 "kind": "account",
@@ -1965,6 +4321,225 @@
           }
         }
       ]
+    },
+    {
+      "name": "make_pool_legacy",
+      "docs": [
+        "Localnet only: a new pool as they were before the hub, to test the wind-down and the migration."
+      ],
+      "discriminator": [
+        40,
+        218,
+        92,
+        61,
+        214,
+        95,
+        37,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "base_mint",
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "quote_mint",
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "custody_base",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              },
+              {
+                "kind": "account",
+                "path": "base_mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "custody_quote",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              },
+              {
+                "kind": "account",
+                "path": "quote_mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "migrate_pool_to_hub",
+      "docs": [
+        "Move a pool onto the hub, one way, by its `lp_authority`. It must be idle, with no user holding",
+        "shares. Its old custody accounts keep what legacy ledgers hold, for `withdraw` and `exit_withdraw`."
+      ],
+      "discriminator": [
+        32,
+        8,
+        192,
+        222,
+        103,
+        119,
+        241,
+        28
+      ],
+      "accounts": [
+        {
+          "name": "lp_authority",
+          "signer": true,
+          "relations": [
+            "pool"
+          ]
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "hub_custody_base",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool.base_mint",
+                "account": "Pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "hub_custody_quote",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool.quote_mint",
+                "account": "Pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "perp_book",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112,
+                  95,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
     },
     {
       "name": "perp",
@@ -2580,6 +5155,85 @@
       ]
     },
     {
+      "name": "provide_amm_v5_callback",
+      "discriminator": [
+        192,
+        157,
+        34,
+        202,
+        221,
+        13,
+        207,
+        63
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "lp_position",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "ProvideAmmV5Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "provide_v2_callback",
       "discriminator": [
         171,
@@ -2633,6 +5287,85 @@
                   "type": {
                     "defined": {
                       "name": "ProvideV2Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "provide_v5_callback",
+      "discriminator": [
+        224,
+        0,
+        180,
+        18,
+        192,
+        39,
+        62,
+        125
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "lp_position",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "ProvideV5Output"
                     }
                   }
                 }
@@ -2899,6 +5632,33 @@
       "args": []
     },
     {
+      "name": "revoke_holder_delegate",
+      "discriminator": [
+        218,
+        105,
+        186,
+        51,
+        196,
+        189,
+        66,
+        191
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "holder"
+          ]
+        },
+        {
+          "name": "holder",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "seed_liquidity",
       "docs": [
         "`lp_authority` adds to the pool's reserve and is credited protocol shares at the reserve's",
@@ -3046,6 +5806,59 @@
         {
           "name": "can_provide",
           "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_holder_delegate",
+      "docs": [
+        "Name the agent's key and what it may do: which pools, how much of which mints per order, how many",
+        "orders a day, and whether it may move liquidity. It can never withdraw."
+      ],
+      "discriminator": [
+        164,
+        58,
+        6,
+        147,
+        229,
+        59,
+        61,
+        72
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "holder"
+          ]
+        },
+        {
+          "name": "holder",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "delegate",
+          "type": "pubkey"
+        },
+        {
+          "name": "delegate_x25519",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "limits",
+          "type": {
+            "defined": {
+              "name": "DelegateLimits"
+            }
+          }
         }
       ]
     },
@@ -3379,6 +6192,11 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "hub",
+          "writable": true,
+          "optional": true
         }
       ],
       "args": [
@@ -3462,6 +6280,11 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "hub",
+          "writable": true,
+          "optional": true
         }
       ],
       "args": [
@@ -3986,6 +6809,81 @@
       ]
     },
     {
+      "name": "swap_amm_v5_callback",
+      "discriminator": [
+        173,
+        118,
+        89,
+        203,
+        202,
+        11,
+        67,
+        16
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "SwapAmmV5Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "swap_v2_callback",
       "discriminator": [
         198,
@@ -4039,6 +6937,81 @@
                   "type": {
                     "defined": {
                       "name": "SwapV2Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "swap_v5_callback",
+      "discriminator": [
+        250,
+        185,
+        106,
+        249,
+        248,
+        152,
+        30,
+        65
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "SwapV5Output"
                     }
                   }
                 }
@@ -4269,6 +7242,85 @@
           }
         }
       ]
+    },
+    {
+      "name": "withdraw_v5_callback",
+      "discriminator": [
+        223,
+        79,
+        180,
+        184,
+        38,
+        188,
+        76,
+        177
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance",
+          "writable": true
+        },
+        {
+          "name": "custody",
+          "writable": true
+        },
+        {
+          "name": "destination",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "WithdrawV5Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ],
   "accounts": [
@@ -4312,6 +7364,45 @@
       ]
     },
     {
+      "name": "Balance",
+      "discriminator": [
+        127,
+        71,
+        25,
+        157,
+        105,
+        157,
+        241,
+        182
+      ]
+    },
+    {
+      "name": "Holder",
+      "discriminator": [
+        37,
+        121,
+        1,
+        40,
+        55,
+        46,
+        199,
+        157
+      ]
+    },
+    {
+      "name": "Hub",
+      "discriminator": [
+        143,
+        189,
+        4,
+        120,
+        169,
+        234,
+        14,
+        125
+      ]
+    },
+    {
       "name": "Ledger",
       "discriminator": [
         43,
@@ -4322,6 +7413,19 @@
         176,
         95,
         32
+      ]
+    },
+    {
+      "name": "LpPosition",
+      "discriminator": [
+        105,
+        241,
+        37,
+        200,
+        224,
+        2,
+        252,
+        90
       ]
     },
     {
@@ -4392,6 +7496,32 @@
       ]
     },
     {
+      "name": "BalanceExited",
+      "discriminator": [
+        248,
+        31,
+        123,
+        218,
+        3,
+        6,
+        205,
+        61
+      ]
+    },
+    {
+      "name": "BalanceUpdated",
+      "discriminator": [
+        63,
+        209,
+        75,
+        164,
+        112,
+        250,
+        154,
+        238
+      ]
+    },
+    {
       "name": "EpochClosing",
       "discriminator": [
         15,
@@ -4441,6 +7571,45 @@
         48,
         50,
         243
+      ]
+    },
+    {
+      "name": "HubExitModeEntered",
+      "discriminator": [
+        190,
+        71,
+        169,
+        18,
+        71,
+        55,
+        47,
+        68
+      ]
+    },
+    {
+      "name": "HubOrderLanded",
+      "discriminator": [
+        219,
+        141,
+        169,
+        177,
+        229,
+        177,
+        147,
+        213
+      ]
+    },
+    {
+      "name": "HubWithdrawn",
+      "discriminator": [
+        142,
+        242,
+        15,
+        149,
+        83,
+        112,
+        238,
+        238
       ]
     },
     {
@@ -4496,6 +7665,19 @@
       ]
     },
     {
+      "name": "PoolMigrated",
+      "discriminator": [
+        250,
+        204,
+        24,
+        195,
+        37,
+        253,
+        152,
+        6
+      ]
+    },
+    {
       "name": "PriceRefreshed",
       "discriminator": [
         64,
@@ -4519,6 +7701,32 @@
         165,
         107,
         38
+      ]
+    },
+    {
+      "name": "RequestFailed",
+      "discriminator": [
+        164,
+        236,
+        103,
+        149,
+        93,
+        204,
+        191,
+        211
+      ]
+    },
+    {
+      "name": "SettleFailed",
+      "discriminator": [
+        183,
+        135,
+        50,
+        232,
+        189,
+        31,
+        105,
+        42
       ]
     },
     {
@@ -4798,6 +8006,31 @@
       "code": 6049,
       "name": "PerpsNotStarted",
       "msg": "Perps haven't started on this pool yet: its LPs have until then to leave"
+    },
+    {
+      "code": 6050,
+      "name": "MovedToHub",
+      "msg": "This pool's private balances have moved to the hub"
+    },
+    {
+      "code": 6051,
+      "name": "NotOnHub",
+      "msg": "This pool isn't on the hub"
+    },
+    {
+      "code": 6052,
+      "name": "AlreadyOnHub",
+      "msg": "This pool is already on the hub"
+    },
+    {
+      "code": 6053,
+      "name": "UsersHoldShares",
+      "msg": "Users still hold shares of this pool's reserve"
+    },
+    {
+      "code": 6054,
+      "name": "NothingToSettle",
+      "msg": "That balance has nothing left unsettled in this pool"
     }
   ],
   "types": [
@@ -5056,6 +8289,203 @@
               "u8",
               64
             ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Balance",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bal_nonce",
+            "type": "u128"
+          },
+          {
+            "name": "bal",
+            "docs": [
+              "Enc<Mxe, Pack<Bal>> (amount, owed_in, owed_out)."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "name": "opening_nonce",
+            "docs": [
+              "Enc<Shared, Pack<BalOpening>> (amount, owed_in, owed_out, salt, ok) for the owner's key."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "opening",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "agent_nonce",
+            "docs": [
+              "Enc<Shared, Pack<BalView>> (amount, ok) for the agent's key (the owner's without a delegate)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "agent_view",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "name": "commitment",
+            "docs": [
+              "SHA3-256(amount ‖ owed_in ‖ owed_out ‖ salt)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "unsettled_pool",
+            "docs": [
+              "The pool and epoch the owed amounts belong to. They are zero once that epoch has settled."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "unsettled_epoch",
+            "type": "u64"
+          },
+          {
+            "name": "pending_deposit",
+            "docs": [
+              "A deposit whose credit hasn't landed: refunded publicly in hub exit mode."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending_withdraw",
+            "type": "u64"
+          },
+          {
+            "name": "pending_withdraw_to",
+            "type": "pubkey"
+          },
+          {
+            "name": "claimable",
+            "docs": [
+              "Withdrawn, but the destination couldn't take it: `claim` pays it out."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "funded",
+            "docs": [
+              "The ciphertext exists."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "exited",
+            "docs": [
+              "Paid out in hub exit mode."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BalanceExited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "balance",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BalanceOpening",
+      "docs": [
+        "An owner's opening of a balance, for exit mode."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "owed_in",
+            "type": "u64"
+          },
+          {
+            "name": "owed_out",
+            "type": "u64"
+          },
+          {
+            "name": "salt",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BalanceUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "balance",
+            "type": "pubkey"
           }
         ]
       }
@@ -5382,6 +8812,54 @@
       }
     },
     {
+      "name": "DelegateLimits",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "caps",
+            "docs": [
+              "A mint that isn't listed has a cap of zero."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "MintCap"
+                  }
+                },
+                4
+              ]
+            }
+          },
+          {
+            "name": "pools",
+            "docs": [
+              "The only pools it may trade in. Anyone can create a curve pool at any price, so a delegate free to",
+              "choose could be made to sell into a worthless one."
+            ],
+            "type": {
+              "array": [
+                "pubkey",
+                4
+              ]
+            }
+          },
+          {
+            "name": "max_trades_per_day",
+            "type": "u16"
+          },
+          {
+            "name": "can_provide",
+            "docs": [
+              "May also move liquidity."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
       "name": "DepositV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
@@ -5443,6 +8921,85 @@
                   {
                     "kind": "const",
                     "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DepositV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "DepositV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "DepositV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
                   }
                 ]
               }
@@ -5574,6 +9131,183 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Holder",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "x25519",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "delegate",
+            "docs": [
+              "Pubkey::default() when there is no delegate."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate_x25519",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "limits",
+            "type": {
+              "defined": {
+                "name": "DelegateLimits"
+              }
+            }
+          },
+          {
+            "name": "day",
+            "docs": [
+              "Unix day of `trades_today` (the delegate's count only)."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "trades_today",
+            "type": "u16"
+          },
+          {
+            "name": "pending_since",
+            "docs": [
+              "The one request in flight: the slot it was queued at (0 when none), and the pool it is for",
+              "(default for a deposit or a withdrawal)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending_pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "pending_computation",
+            "docs": [
+              "Its computation account. A callback from any other computation is stale and changes nothing."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Hub",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "last_callback_slot",
+            "docs": [
+              "The last time a computation for the hub succeeded: proof that the cluster works."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "failing_since",
+            "docs": [
+              "The first and the last failed settle since then; 0 when there is none. A failed request is released,",
+              "so without these a cluster that answered everything with a failure could never be shown to be broken.",
+              "Only settles count: no user chooses their inputs, so nobody can make one fail."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "last_failure_slot",
+            "type": "u64"
+          },
+          {
+            "name": "exit_mode",
+            "type": "bool"
+          },
+          {
+            "name": "exit_mode_slot",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HubExitModeEntered",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HubOrderLanded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "holder",
+            "type": "pubkey"
+          },
+          {
+            "name": "pool",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HubWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "balance",
+            "type": "pubkey"
+          },
+          {
+            "name": "ok",
+            "docs": [
+              "The balance covered it."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "paid",
+            "docs": [
+              "The destination took it. If not, it is claimable."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
           }
         ]
       }
@@ -6080,6 +9814,109 @@
       }
     },
     {
+      "name": "LpPosition",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "shares_nonce",
+            "type": "u128"
+          },
+          {
+            "name": "shares",
+            "docs": [
+              "Enc<Mxe, Pack<Shares>>."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "name": "opening_nonce",
+            "docs": [
+              "Enc<Shared, Pack<SharesOpening>> (shares, salt, ok) for the owner's key."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "opening",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "name": "agent_nonce",
+            "docs": [
+              "Enc<Shared, Pack<BalView>> (shares, ok) for the agent's key."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "agent_view",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "name": "commitment",
+            "docs": [
+              "SHA3-256(shares ‖ salt)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "funded",
+            "type": "bool"
+          },
+          {
+            "name": "exited",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "MXEAccount",
       "docs": [
         "A MPC Execution Environment."
@@ -6199,6 +10036,25 @@
                 }
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MintCap",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "max_in",
+            "docs": [
+              "The most of this mint one order may spend (or, removing liquidity, take out)."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -7291,6 +11147,9 @@
           },
           {
             "name": "price_source",
+            "docs": [
+              "`PRICE_SOURCE_*`, plus `HUB_FLAG`. Read it with `source()` and `on_hub()`."
+            ],
             "type": "u8"
           },
           {
@@ -7354,7 +11213,8 @@
           {
             "name": "settle_since",
             "docs": [
-              "Slot the in-flight settle was queued at; 0 when none is."
+              "Slot the in-flight settle was queued at, or the last one failed at (`settle_failing`); 0 when",
+              "there is neither."
             ],
             "type": "u64"
           },
@@ -7362,7 +11222,8 @@
             "name": "closing",
             "docs": [
               "The epoch is due and a settle was asked for while swaps were still in flight: new swaps are",
-              "refused until the settle lands, so the in-flight ones can drain."
+              "refused until the settle lands, so the in-flight ones can drain. With `settle_since` set, it",
+              "means the last settle failed and may be retried."
             ],
             "type": "bool"
           },
@@ -7376,6 +11237,9 @@
           },
           {
             "name": "exit_mode_slot",
+            "docs": [
+              "Before exit mode: when the settle first failed, 0 if it hasn't since one last landed."
+            ],
             "type": "u64"
           },
           {
@@ -7451,6 +11315,18 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PoolMigrated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pool",
+            "type": "pubkey"
           }
         ]
       }
@@ -7775,6 +11651,188 @@
       }
     },
     {
+      "name": "ProvideAmmV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "ProvideAmmV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProvideAmmV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_8",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_9",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_10",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                3
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "ProvideV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
@@ -7868,6 +11926,188 @@
       }
     },
     {
+      "name": "ProvideV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "ProvideV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProvideV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_8",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_9",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_10",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                3
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "Redeemed",
       "type": {
         "kind": "struct",
@@ -7887,6 +12127,21 @@
           {
             "name": "base",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RequestFailed",
+      "docs": [
+        "The computation failed, and the request was released with nothing changed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "holder",
+            "type": "pubkey"
           }
         ]
       }
@@ -8066,6 +12321,21 @@
                 18
               ]
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettleFailed",
+      "docs": [
+        "The settle's computation failed: ask for it again."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "u64"
           }
         ]
       }
@@ -8256,6 +12526,146 @@
       }
     },
     {
+      "name": "SwapAmmV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "SwapAmmV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapAmmV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "SwapV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
@@ -8342,6 +12752,146 @@
               "array": [
                 "u8",
                 32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "SwapV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_4",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_5",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_6",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "6"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
               ]
             }
           }
@@ -8487,6 +13037,89 @@
                   {
                     "kind": "const",
                     "value": "5"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "field_4",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "WithdrawV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "MXEEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "2"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "defined": {
+                "name": "SharedEncryptedStruct",
+                "generics": [
+                  {
+                    "kind": "const",
+                    "value": "1"
                   }
                 ]
               }

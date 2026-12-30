@@ -11,7 +11,7 @@ import { address, createNoopSigner } from "@solana/kit";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readCreateRent, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
+import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readHubFor, readCreateRent, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
 import { type CreateRent, MARKET_GAP_WARN_PCT, createRentLamports, createShortfall, openingPriceGap, parseUnits } from "@/lib/client/curveTrade";
 import { useShadePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
@@ -152,6 +152,7 @@ export function CreatePoolForm() {
             prevPool: slot.prevPool,
             baseAmount,
             quoteAmount,
+            hub: await readHubFor([baseMint, quoteMint]),
           })
         ).ixs,
       "Pool created",

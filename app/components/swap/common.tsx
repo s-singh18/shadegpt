@@ -1,10 +1,11 @@
 "use client";
 // What the Swap and Pool pages share: your opened private balance, units, and the MPC step runner.
+import { accountStamp } from "@shade/shared/privateAccount";
 import type { Instruction } from "@solana/kit";
 import { useState } from "react";
 import { useAction } from "@/lib/client/action";
 import { pollKeys, useLedger, useLedgerKey, useShadePool } from "@/lib/client/hooks";
-import { BASE_DECIMALS, QUOTE_DECIMALS, type StepOptions, agentCopyPending, ledgerIdle, openLedger, runStep, unlockLedgerKey } from "@/lib/client/shadePool";
+import { BASE_DECIMALS, QUOTE_DECIMALS, type StepOptions, NOT_COMPUTED, agentCopyPending, ledgerIdle, openLedger, readAccountIn, readLedger, runStep, unlockLedgerKey } from "@/lib/client/shadePool";
 import { sendInstructions } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 
@@ -21,6 +22,9 @@ export function parseAmount(text: string, a: Side): bigint | null {
   const n = BigInt((w || "0") + (f + "0".repeat(d)).slice(0, d));
   return n > 0n ? n : null;
 }
+
+/** A balance trades in one pool at a time: why an order here has to wait. */
+export const OTHER_POOL = "Your last order in another pool has to settle first, about a minute.";
 
 /** Your private balance, opened in this tab, with everything needed to act on it. */
 export function usePrivateBalance() {
@@ -70,7 +74,7 @@ export function useUnlock() {
 }
 
 /** Runs wallet actions with the toasts and reloads the rest of the app uses. */
-export function useShadeAction(reloadKeys?: string[]) {
+export function useShadeAction(reloadKeys?: string[], /** The curve pool the steps are on; the default is the oracle pool. */ curve?: string) {
   const { accountId, requireWallet } = useApp();
   const { run, busy } = useAction();
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +104,15 @@ export function useShadeAction(reloadKeys?: string[]) {
       async () => {
         setError(null);
         const wallet = await requireWallet();
-        return runStep(wallet, build, done ?? ledgerIdle(wallet.accountId), opts);
+        const read = () => (curve ? readAccountIn(curve, wallet.accountId) : readLedger(wallet.accountId));
+        const before = accountStamp(await read());
+        const verify = async () => {
+          const now = await read();
+          if (now?.hub && accountStamp(now) === before) throw new Error(NOT_COMPUTED);
+          await opts?.verify?.();
+        };
+        // A step with its own `done` may not touch your balance (starting a pool's first epoch).
+        return runStep(wallet, build, done ?? ledgerIdle(wallet.accountId), done && !curve ? opts : { ...opts, verify });
       },
       { success: typeof success === "function" ? () => success() : success, pending, reload, errorToast: false },
     ).then(finish);

@@ -3,7 +3,7 @@
 // trading vault (shade_vault) can move into it in one transaction per asset: the vault pays your
 // wallet's token account, and the pool shields from it, in the same transaction your wallet signs.
 // The vault program stays deployed; only your wallet can ever withdraw from it.
-import { initLedgerIx, ledgerAddress, shieldFromVaultIxs } from "@shade/shared/shadePool";
+import { shieldIxs } from "@shade/shared/privateAccount";
 import { address, createNoopSigner } from "@solana/kit";
 import { useVault } from "@/lib/client/hooks";
 import { SHADE_POOL, ledgerPublicKey } from "@/lib/client/shadePool";
@@ -29,17 +29,11 @@ export function MoveToPrivate({ hidden }: { hidden: boolean }) {
   const owner = createNoopSigner(address(accountId));
 
   const move = (a: Side) => {
-    const isBase = a === "SOL";
     const amount = vault.base[a];
     void step(
       `migrate-${a}`,
-      async (offset) => {
-        const ixs = await shieldFromVaultIxs({ cfg, vaultProgramId, owner, pool: pool.address, custody: isBase ? s.custodyBase : s.custodyQuote, offset, isBase, amount });
-        if (ledger) return ixs;
-        // First time: create the private balance under the key this tab derived.
-        const l = await ledgerAddress(cfg.programId, pool.address, accountId);
-        return [initLedgerIx({ programId: cfg.programId, owner: accountId, pool: pool.address, ledger: l, x25519: ledgerPublicKey(key!) }), ...ixs];
-      },
+      // The first time, this also opens the private balance under the key this tab derived.
+      (offset) => shieldIxs({ cfg, vaultProgramId, owner, pool: { address: pool.address, state: s }, account: ledger, side: a === "SOL" ? "base" : "quote", offset, amount, x25519: ledgerPublicKey(key!) }),
       `Moved ${fmtUnits(human(amount, a))} ${a} to your private balance`,
       "Shielding from your vault…",
     );

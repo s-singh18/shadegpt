@@ -64,7 +64,7 @@ describe("ShadePoolMarket", () => {
   it("named but not re-sealed yet: says it can't read the balance instead of reporting zero", async () => {
     venue.setDelegate(OWNER, delegate().publicKey, keys.solanaLedgerX25519For(OWNER).publicKey, { maxInQuote: 1n, maxInBase: 1n, maxTradesPerDay: 1 });
     await expect(market().balances(OWNER)).rejects.toBeInstanceOf(BalanceUnreadableError);
-    await expect(market().balances(OWNER)).rejects.toThrow(/next shield, swap or unshield/);
+    await expect(market().balances(OWNER)).rejects.toThrow(/sealed to it by your next swap/);
     venue.deposit(OWNER, x25519.getPublicKey(ownerX), {}); // the owner's next MPC step
     expect(await market().balances(OWNER)).toMatchObject({ USDC: 500, SOL: 0 });
   });

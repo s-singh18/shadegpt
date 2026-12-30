@@ -27,6 +27,8 @@ anchor-spl = { version = "1.2.2", default-features = false, features = ["token",
 arcium-client = { default-features = false, version = "=0.20.0-rc.4" }
 arcium-macros = "=0.20.0-rc.4"
 arcium-anchor = "=0.20.0-rc.4"
+# To check a failure's signatures (hub.rs `answer`). The version arcium-anchor uses.
+solana-falcon512 = "=0.2.1"
 sha3 = { version = "0.10", default-features = false }
 
 [lints.rust]

@@ -69,7 +69,7 @@ function expectMatchesIdl(name: string, ix: { data?: Uint8Array | ArrayLike<numb
 
 describe("curve pool instructions", () => {
   it("encode accounts and discriminators as the IDL lists them", async () => {
-    const { ix: init, pool } = await initAmmPoolIx({ programId: cfg.programId, creator: A, baseMint: B, quoteMint: C, creatorBase: D, creatorQuote: E, params: DEVNET_AMM_PARAMS, index: 0n, baseAmount: 1n, quoteAmount: 2n });
+    const { ix: init, pool } = await initAmmPoolIx({ programId: cfg.programId, creator: A, baseMint: B, quoteMint: C, creatorBase: D, creatorQuote: E, params: DEVNET_AMM_PARAMS, index: 0n, baseAmount: 1n, quoteAmount: 2n, hub: true });
     expectMatchesIdl("init_amm_pool", init);
     expect(init.accounts![5]!.address).toBe(pool);
     // No previous pool: Anchor's "absent" marker is the program id.
@@ -151,7 +151,7 @@ describe("curve pool accounts", () => {
 describe("creating a curve pool from a wallet", () => {
   it("wraps SOL, creates the pool and unwraps the rest in one transaction that fits", async () => {
     const creator = await generateKeyPairSigner();
-    const { ixs, pool } = await createAmmPoolFromWalletIxs({ programId: cfg.programId, creator, baseMint: WSOL_MINT, quoteMint: C, params: DEVNET_AMM_PARAMS, index: 0n, baseAmount: 1_000_000_000n, quoteAmount: 150_000_000n });
+    const { ixs, pool } = await createAmmPoolFromWalletIxs({ programId: cfg.programId, creator, baseMint: WSOL_MINT, quoteMint: C, params: DEVNET_AMM_PARAMS, index: 0n, baseAmount: 1_000_000_000n, quoteAmount: 150_000_000n, hub: { newCustody: [] } });
     expect(ixs.map((ix) => ix.programAddress)).toEqual([
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
       "11111111111111111111111111111111",

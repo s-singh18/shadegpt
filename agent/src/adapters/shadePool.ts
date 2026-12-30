@@ -30,37 +30,31 @@
 // seconds before the transaction lands. Keep the pool's max_price_age_secs short (5–15 s).
 import { type Amounts, type Asset, POOL_PRICE_SOURCE, type TradeProposal, accountDiscriminator, fromUnits, priceImpactBps, sha256Hex, toBaseUnits, zeroAmounts } from "@shade/shared";
 import {
+  HUB_FLAG,
   type EncryptedLpOrder,
   type EncryptedOrder,
-  type LedgerState,
   type PoolState,
   perpBookAddress,
   type ShadePoolConfig,
   POOL_PRICE_SOURCE_OFFSET,
   claimComputationRentIx,
   computationAddress,
-  decodeLedger,
   decodeMxeX25519,
   decodePool,
-  decryptOpening,
   encryptOrder,
   fillPrice,
   isCurvePool,
-  ledgerAddress,
-  ledgerCipher,
   mxeAddress,
-  openingMatches,
   poolAddress,
-  provideIx,
   quoteSwap,
   randomComputationOffset,
   refreshPriceIx,
   lpValue,
   valueOfShares,
   settleEpochIx,
-  swapIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
+import { type PrivateAccount, accountStamp, openAgentCopy, orderIxs, readPrivateAccounts } from "@shade/shared/privateAccount";
 import { type PerpBookState, decodePerpBook, perpHolds, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import {
   type Instruction,
@@ -106,9 +100,10 @@ export interface ShadePoolVenue {
   readonly cfg: ShadePoolConfig;
   /** The pool and its reserves, or null if the pool doesn't exist. */
   pool(): Promise<PoolView | null>;
-  ledger(owner: string): Promise<LedgerState | null>;
-  /** Many owners' ledgers, in order, in as few RPC calls as fit. Optional: else one ledger() each. */
-  ledgerMany?(owners: string[]): Promise<(LedgerState | null)[]>;
+  /** The owner's private account in this pool: its ledger, or the hub's balances once the pool is on the hub. */
+  ledger(owner: string): Promise<PrivateAccount | null>;
+  /** Many owners' accounts, in order, in as few RPC calls as fit. Optional: else one ledger() each. */
+  ledgerMany?(owners: string[]): Promise<(PrivateAccount | null)[]>;
   /** The MXE's x25519 key. Throws while keygen hasn't finished. */
   mxeKey(): Promise<Uint8Array>;
   slot(): Promise<bigint>;
@@ -149,6 +144,15 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     return value ? Buffer.from(value.data[0], "base64") : null;
   }
 
+  private async accounts(addrs: string[]): Promise<(Uint8Array | null)[]> {
+    const out: (Uint8Array | null)[] = [];
+    for (const group of chunks(addrs, MAX_ACCOUNTS_PER_RPC)) {
+      const { value } = await this.rpc.getMultipleAccounts(group.map((a) => address(a)), { encoding: "base64", commitment: "confirmed" }).send();
+      for (const v of value) out.push(v ? Buffer.from(v.data[0], "base64") : null);
+    }
+    return out;
+  }
+
   private async address(): Promise<string> {
     this.poolAddr ??= await poolAddress(this.cfg.programId, this.cfg.baseMint, this.cfg.quoteMint);
     return this.poolAddr;
@@ -165,20 +169,15 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
     return { address: addr, state, reserves: { base: amount(value[0]!), quote: amount(value[1]!) }, perps: value[2] ? decodePerpBook(Buffer.from(value[2].data[0], "base64")) : null };
   }
 
-  async ledger(owner: string): Promise<LedgerState | null> {
-    const data = await this.account(await ledgerAddress(this.cfg.programId, await this.address(), owner));
-    return data ? decodeLedger(data) : null;
+  async ledger(owner: string): Promise<PrivateAccount | null> {
+    return (await this.ledgerMany([owner]))[0] ?? null;
   }
 
-  async ledgerMany(owners: string[]): Promise<(LedgerState | null)[]> {
+  async ledgerMany(owners: string[]): Promise<(PrivateAccount | null)[]> {
     const pool = await this.address();
-    const addrs = await Promise.all(owners.map((o) => ledgerAddress(this.cfg.programId, pool, o)));
-    const out: (LedgerState | null)[] = [];
-    for (const group of chunks(addrs, MAX_ACCOUNTS_PER_RPC)) {
-      const { value } = await this.rpc.getMultipleAccounts(group.map((a) => address(a)), { encoding: "base64", commitment: "confirmed" }).send();
-      for (const v of value) out.push(v ? decodeLedger(Buffer.from(v.data[0], "base64")) : null);
-    }
-    return out;
+    const data = await this.account(pool);
+    if (!data) return owners.map(() => null);
+    return readPrivateAccounts(this.cfg.programId, { address: pool, state: decodePool(data) }, owners, (a) => this.accounts(a));
   }
 
   async mxeKey(): Promise<Uint8Array> {
@@ -218,28 +217,23 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
   }
 
   async queueSwap(p: { signerSecret: Uint8Array; owner: string; order: EncryptedOrder; priceAccount: string | null }) {
-    const view = await this.pool();
-    if (!view) throw new Error("the pool doesn't exist");
-    const signer = await createKeyPairSignerFromPrivateKeyBytes(p.signerSecret);
-    const offset = randomComputationOffset();
-    const ledger = await ledgerAddress(this.cfg.programId, view.address, p.owner);
-    const { reserveBase, reserveQuote } = view.state;
-    const ixs: Instruction[] = [];
-    if (p.priceAccount) ixs.push(refreshPriceIx({ programId: this.cfg.programId, pool: view.address, priceUpdate: p.priceAccount, reserveBase, reserveQuote }));
-    ixs.push(await swapIx({ cfg: this.cfg, payer: signer.address, pool: view.address, ledger, reserveBase, reserveQuote, offset, order: p.order }));
-    return { signature: await this.send(p.signerSecret, ixs), offset };
+    return this.queueOrder("swap", p);
   }
 
   async queueProvide(p: { signerSecret: Uint8Array; owner: string; order: EncryptedLpOrder; priceAccount: string | null }) {
-    const view = await this.pool();
+    return this.queueOrder("provide", p);
+  }
+
+  private async queueOrder(kind: "swap" | "provide", p: { signerSecret: Uint8Array; owner: string; order: EncryptedOrder | EncryptedLpOrder; priceAccount: string | null }) {
+    const [view, account] = await Promise.all([this.pool(), this.ledger(p.owner)]);
     if (!view) throw new Error("the pool doesn't exist");
+    if (!account) throw new Error("the owner has no private balance");
     const signer = await createKeyPairSignerFromPrivateKeyBytes(p.signerSecret);
     const offset = randomComputationOffset();
-    const ledger = await ledgerAddress(this.cfg.programId, view.address, p.owner);
     const { reserveBase, reserveQuote } = view.state;
     const ixs: Instruction[] = [];
     if (p.priceAccount) ixs.push(refreshPriceIx({ programId: this.cfg.programId, pool: view.address, priceUpdate: p.priceAccount, reserveBase, reserveQuote }));
-    ixs.push(await provideIx({ cfg: this.cfg, payer: signer.address, pool: view.address, ledger, reserveBase, reserveQuote, offset, order: p.order }));
+    ixs.push(...(await orderIxs({ cfg: this.cfg, kind, payer: signer.address, pool: view, account, offset, order: p.order })));
     return { signature: await this.send(p.signerSecret, ixs), offset };
   }
 
@@ -257,17 +251,19 @@ export class RpcShadePoolVenue implements ShadePoolVenue {
 
   async curvePools(): Promise<PoolView[]> {
     const disc = getBase58Decoder().decode(accountDiscriminator("Pool"));
-    const curve = getBase58Decoder().decode(Uint8Array.of(POOL_PRICE_SOURCE.curve));
-    const found = await this.rpc
-      .getProgramAccounts(address(this.cfg.programId), {
-        encoding: "base64",
-        commitment: "confirmed",
-        filters: [
-          { memcmp: { offset: 0n, bytes: disc as never, encoding: "base58" } },
-          { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: curve as never, encoding: "base58" } },
-        ],
-      })
-      .send();
+    // On the hub or not, a curve pool's price source differs by a flag.
+    const read = (source: number) =>
+      this.rpc
+        .getProgramAccounts(address(this.cfg.programId), {
+          encoding: "base64",
+          commitment: "confirmed",
+          filters: [
+            { memcmp: { offset: 0n, bytes: disc as never, encoding: "base58" } },
+            { memcmp: { offset: BigInt(POOL_PRICE_SOURCE_OFFSET), bytes: getBase58Decoder().decode(Uint8Array.of(source)) as never, encoding: "base58" } },
+          ],
+        })
+        .send();
+    const found = (await Promise.all([read(POOL_PRICE_SOURCE.curve), read(POOL_PRICE_SOURCE.curve | HUB_FLAG)])).flat();
     const pools = found.map((a) => ({ address: String(a.pubkey), state: decodePool(Buffer.from(a.account.data[0], "base64")) })).filter((p) => isCurvePool(p.state));
     const out: PoolView[] = [];
     for (const group of chunks(pools, MAX_ACCOUNTS_PER_RPC / 2)) {
@@ -311,18 +307,10 @@ function checkDecimals(s: PoolState) {
 }
 
 /** The opening the agent can read (its own copy), or null if the owner hasn't named this enclave's key. */
-export function readAgentBalance(ledger: LedgerState, ledgerSecret: Uint8Array, mxe: Uint8Array): { quote: bigint; base: bigint; shares: bigint; ok: boolean } | null {
-  if (!ledger.funded) return { quote: 0n, base: 0n, shares: 0n, ok: true };
-  try {
-    const o = decryptOpening(ledgerCipher(ledgerSecret, mxe), ledger.agentOpening);
-    return openingMatches(o, ledger.commitment) ? { quote: o.quote, base: o.base, shares: o.shares, ok: o.ok } : null;
-  } catch {
-    return null;
-  }
-}
+export const readAgentBalance = openAgentCopy;
 
 export const AGENT_COPY_PENDING =
-  "Can't read your private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent. Make one on the Swap page; holding until then.";
+  "Can't read your private balance yet: the agent's copy is sealed to it by your next swap after you name the agent. Make one on the Swap page; holding until then.";
 
 /**
  * The owner's private balance holds funds but doesn't name this enclave's key: never named, named
@@ -335,7 +323,7 @@ export const NO_AGENT_ACCESS =
 const bytesEqual = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** Whether the owner's ledger names the holder of this x25519 secret as its delegate right now. */
-export const namesAgent = (ledger: LedgerState, ledgerSecret: Uint8Array) => !!ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(ledgerSecret));
+export const namesAgent = (ledger: PrivateAccount, ledgerSecret: Uint8Array) => !!ledger.delegate && bytesEqual(ledger.delegateX25519, x25519PublicKey(ledgerSecret));
 
 // ---- market -------------------------------------------------------------------------------------
 
@@ -367,7 +355,7 @@ export class ShadePoolMarket implements Market {
     return out;
   }
 
-  private async balanceOf(accountId: string, ledger: LedgerState | null): Promise<Amounts> {
+  private async balanceOf(accountId: string, ledger: PrivateAccount | null): Promise<Amounts> {
     const out = zeroAmounts();
     if (!ledger || ledger.exited) return out;
     const secret = this.ledgerKeyFor(accountId);
@@ -503,7 +491,9 @@ export class ConfidentialSwapExecutor implements Executor {
     if (ledger.day === day && ledger.tradesToday >= ledger.maxTradesPerDay) return fail("The daily trade limit you set on your private balance is used up.", null, "onchain_daily_limit");
     const mxe = await this.venue.mxeKey();
     const bal = readAgentBalance(ledger, key.secretKey, mxe);
-    if (!bal) return fail("Can't read the private balance yet: the pool re-seals the agent's copy at your next shield, swap or unshield after you name the agent.");
+    if (!bal) return fail("Can't read the private balance yet: the agent's copy is sealed to it by your next swap after you name the agent.");
+    const waits = ledger.waitsFor[buyBase ? "quote" : "base"] ?? ledger.waitsFor[buyBase ? "base" : "quote"];
+    if (waits) return fail("This private balance has an order in another pool whose epoch hasn't settled yet; try again next tick.", null, "unsettled_elsewhere");
     if (amountIn > (buyBase ? bal.quote : bal.base)) return fail("The private balance is short for this trade.", null, "private_balance_short");
 
     // Post a fresh price first (live only), so the re-price below reads it and refresh_price can
@@ -540,6 +530,7 @@ export class ConfidentialSwapExecutor implements Executor {
     }
     if (!after || after.pendingSince !== 0n) return { status: "submitted", intentHash: signature, settled: false, note: "Queued; the encrypted result hasn't landed yet." };
     await this.venue.claimRent(agentKey.secretKey, offset).catch(() => false);
+    if (accountStamp(after) === accountStamp(ledger)) return fail("The Arcium cluster couldn't compute this order, so nothing moved; try again next tick.", signature);
     const result = readAgentBalance(after, key.secretKey, mxe);
     if (!result?.ok) return fail("The pool's circuit refused the order (balance, cap or reserve); nothing moved.", signature);
     return { status: "submitted", intentHash: signature, settled: true, note: null };
@@ -614,8 +605,11 @@ export class PoolKeeper {
   private async decide(view: PoolView, seed: boolean): Promise<KeeperOutcome> {
     const s = view.state;
     if (s.exitMode) return "exit-mode";
-    if (s.settleSince !== 0n) return "in-flight";
+    const failed = s.settleSince !== 0n && s.closing;
+    if (s.settleSince !== 0n && !failed) return "in-flight";
     await this.claimPending();
+    // The last settle's computation failed: nothing moved, and it can be asked for again.
+    if (failed) return seed || s.flowSeeded ? this.settle(s.flowSeeded ? "settled" : "first-epoch", seed ? undefined : view.address) : "not-due";
     if (!s.flowSeeded) return seed ? this.settle("first-epoch") : "not-due";
     const due = s.ordersInEpoch >= Math.max(s.minOrders, 1) && (await this.venue.slot()) >= s.epochStartSlot + s.epochSlots;
     if (!due) return "not-due";

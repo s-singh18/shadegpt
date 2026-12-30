@@ -3,16 +3,21 @@
 // up. Shielded: private, and what swaps and agents spend. The moves themselves are public (amount and
 // wallet); what you hold afterwards, and every swap in between, is not. Shown on the
 // swap page, in the account drawer and on the pool page.
-import { depositFromWalletIxs, initLedgerIx, ledgerAddress, unwrapSolIxs, withdrawSettled, withdrawToWalletIxs } from "@shade/shared/shadePool";
+import { type Side as Asset, shieldIxs, unshieldIxs } from "@shade/shared/privateAccount";
+import { claimToWalletIxs } from "@shade/shared/shadeHub";
+import { unwrapSolIxs } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useEffect, useRef, useState } from "react";
 import { useShadePool, useWalletHoldings } from "@/lib/client/hooks";
 import { SHADE_POOL, ledgerPublicKey, ledgerRentSol, openLedger, readLedger } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { MASK } from "../account/Holdings";
+import { OldBalanceCard } from "../pool/OldBalanceCard";
 import { Button, ErrorNote, cx, fmtUnits } from "../ui";
-import { type Side, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
+import { type Side, decimalsOf, human, parseAmount, usePrivateBalance, useShadeAction, useUnlock } from "./common";
 import { amountText, walletSpendable } from "./funding";
+
+const assetOf = (side: Side): Asset => (side === "SOL" ? "base" : "quote");
 
 /** Shielding and unshielding, with what each needs to know first. */
 function useShield() {
@@ -26,16 +31,12 @@ function useShield() {
   const shield = async (side: Side, amount: bigint): Promise<boolean> => {
     if (!SHADE_POOL || !pool || !s || !key || !accountId) return false;
     const cfg = SHADE_POOL;
-    const isBase = side === "SOL";
     return step(
       "shield",
       async (offset) => {
+        // The first shield also opens your private balance, under the key this tab derived.
         const owner = createNoopSigner(address(accountId));
-        const ixs = await depositFromWalletIxs({ cfg, owner, pool: pool.address, custody: isBase ? s.custodyBase : s.custodyQuote, offset, isBase, amount });
-        // The first shield also creates your ledger, under the key this tab derived.
-        if (ledger) return ixs;
-        const l = await ledgerAddress(cfg.programId, pool.address, accountId);
-        return [initLedgerIx({ programId: cfg.programId, owner: accountId, pool: pool.address, ledger: l, x25519: ledgerPublicKey(key) }), ...ixs];
+        return shieldIxs({ cfg, owner, pool: { address: pool.address, state: s }, account: ledger, side: assetOf(side), offset, amount, x25519: ledgerPublicKey(key) });
       },
       `Shielded ${fmtUnits(human(amount, side))} ${side}`,
       "Shielding into your private balance…",
@@ -45,7 +46,7 @@ function useShield() {
   const unwrap = () => send("unwrap", () => unwrapSolIxs(createNoopSigner(address(accountId!))), "Unwrapped to SOL");
 
   const unshield = async (side: Side, amount: bigint): Promise<boolean> => {
-    if (!SHADE_POOL || !pool || !accountId) return false;
+    if (!SHADE_POOL || !pool || !s || !accountId) return false;
     const cfg = SHADE_POOL;
     const isBase = side === "SOL";
     const owner = createNoopSigner(address(accountId));
@@ -57,7 +58,7 @@ function useShield() {
     };
     const ok = await step(
       "unshield",
-      (offset) => withdrawToWalletIxs({ cfg, owner, pool: pool.address, offset, isBase, amount }),
+      (offset) => unshieldIxs({ cfg, owner, pool: { address: pool.address, state: s }, account: ledger, side: assetOf(side), offset, amount }),
       `Unshielded ${fmtUnits(human(amount, side))} ${side}`,
       "Unshielding to your wallet…",
       undefined,
@@ -87,7 +88,12 @@ function useShield() {
     spendable: (side: Side) => (wallet ? walletSpendable(wallet[side], side) : null),
     ready: !!pool && !!s && !!pool.mxeKey && pool.compDefsReady && s.flowSeeded && !s.exitMode,
     pending: !!ledger && ledger.pendingSince !== 0n,
-    settled: !ledger || !s || withdrawSettled(ledger, s),
+    settled: (side: Side) => !ledger || ledger.settled[assetOf(side)],
+    /** Tokens a request left waiting for you in the hub, in base units. */
+    claimable: (side: Side) => ledger?.claimable[assetOf(side)] ?? 0n,
+    claim: (side: Side) => send(`claim-${side}`, () => claimToWalletIxs({ programId: SHADE_POOL!.programId, owner: createNoopSigner(address(accountId!)), mint: side === "SOL" ? s!.baseMint : s!.quoteMint }), `Claimed ${side} to your wallet`),
+    onHub: !!s?.onHub,
+    pool,
   };
 }
 
@@ -149,7 +155,8 @@ function Pocket({ out = false, shield: sh, side, setSide, hidden, locked, unlock
   const [typed, setTyped] = useState<{ side: Side; text: string }>({ side, text: "" });
   const text = typed.side === side ? typed.text : "";
   const setText = (t: string) => setTyped({ side, text: t });
-  const { busy, key, ledger, wallet, ready, pending, settled } = sh;
+  const { busy, key, ledger, wallet, ready, pending, onHub } = sh;
+  const settled = sh.settled(side);
   const amount = parseAmount(text, side);
   const max = out ? sh.shielded(side) : sh.spendable(side);
   const verb = out ? "Unshield" : "Shield";
@@ -157,8 +164,8 @@ function Pocket({ out = false, shield: sh, side, setSide, hidden, locked, unlock
   const opens = !out && !!key && !ledger;
   const [rent, setRent] = useState<number | null>(null);
   useEffect(() => {
-    if (opens) ledgerRentSol().then(setRent, () => {}); // the note reads fine without the number
-  }, [opens]);
+    if (opens) ledgerRentSol(onHub).then(setRent, () => {}); // the note reads fine without the number
+  }, [opens, onHub]);
 
   let label = verb;
   let disabled = true;
@@ -319,7 +326,20 @@ export function ShieldPanel({ ask, onAskDone, hidden = false, locked = false, on
           </Button>
         </div>
       )}
+      {SIDES.filter((a) => shield.claimable(a) > 0n).map((a) => (
+        <div key={a} className="flex items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/5 p-3" data-testid="claimable">
+          <p className="text-xs text-dim">
+            {hidden ? MASK : fmtUnits(human(shield.claimable(a), a))} {a} couldn&apos;t be delivered and is waiting for you.
+          </p>
+          <Button variant="ghost" className="px-2 py-1.5 text-xs" loading={busy === `claim-${a}`} disabled={!!busy || locked} onClick={() => void shield.claim(a)}>
+            Claim
+          </Button>
+        </div>
+      ))}
       {unreadable && <p className="text-xs text-warn">This private balance doesn&apos;t open with this wallet&apos;s key.</p>}
+      {SHADE_POOL && shield.pool?.state && (
+        <OldBalanceCard cfg={SHADE_POOL} pool={shield.pool.address} state={shield.pool.state} mxeKey={shield.pool.mxeKey} base={{ symbol: "SOL", decimals: decimalsOf("SOL") }} quote={{ symbol: "USDC", decimals: decimalsOf("USDC") }} />
+      )}
     </div>
   );
 }

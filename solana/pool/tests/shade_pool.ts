@@ -54,6 +54,7 @@ const { PythSolanaReceiver } = requireCjs("@pythnetwork/pyth-solana-receiver") a
 import * as fs from "fs";
 import * as os from "os";
 import { expect } from "chai";
+import { makePoolLegacy, prepareHub } from "./legacyPool";
 
 /** Offset 0 is the Arcium localnet; anything else (456) is devnet. */
 const LOCALNET = (process.env.ARCIUM_CLUSTER_OFFSET ?? "0") === "0";
@@ -627,7 +628,9 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     if (reused) {
       expect(reused.exitMode, `the reused pool ${pool.toBase58()} is in exit mode; move ${FIXTURES_PATH} aside to start over`).to.equal(false);
       console.log(`  reusing pool ${pool.toBase58()} (epoch ${reused.epoch})`);
-    } else await program.methods
+    } else {
+      await prepareHub(program, lp, [baseMint, quoteMint]);
+      await program.methods
       .initPool({
         feeBps: Number(FEE_BPS),
         epochSlots: new anchor.BN(EPOCH_SLOTS),
@@ -651,6 +654,8 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
       .accounts({ payer: lp.publicKey, baseMint, quoteMint })
       .signers([lp])
       .rpc({ commitment: "confirmed" });
+      await makePoolLegacy(program, lp, pool, baseMint, quoteMint);
+    }
     const p = await program.account.pool.fetch(pool);
     expect(p.custodyBase.equals(custodyBase) && p.reserveQuote.equals(reserveQuote)).to.equal(true);
     expect(p.lpAuthority.equals(lp.publicKey)).to.equal(true);
@@ -1254,6 +1259,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     });
 
     if (!(await program.account.pool.fetchNullable(pool2, "confirmed"))) {
+      await prepareHub(program, lp, [b2, q2]);
       await program.methods
         .initPool(params(PYTH_SOL_USD_FEED, 100))
         .accounts({ payer: lp.publicKey, baseMint: b2, quoteMint: q2 })
@@ -1319,6 +1325,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const pda3 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool3.toBuffer(), mint.toBuffer()], program.programId)[0];
     const otherFeed = Buffer.from(PYTH_SOL_USD_FEED);
     otherFeed[0] ^= 0xff;
+    await prepareHub(program, lp, [b3, q3]);
     await program.methods
       .initPool(params(otherFeed, 100))
       .accounts({ payer: lp.publicKey, baseMint: b3, quoteMint: q3 })
@@ -1331,6 +1338,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const q4 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
     const [pool4] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b4.toBuffer(), q4.toBuffer()], program.programId);
     const pda4 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool4.toBuffer(), mint.toBuffer()], program.programId)[0];
+    await prepareHub(program, lp, [b4, q4]);
     await program.methods
       .initPool(params(PYTH_SOL_USD_FEED, 0))
       .accounts({ payer: lp.publicKey, baseMint: b4, quoteMint: q4 })
@@ -1344,6 +1352,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     const q5 = await createMint(conn, lp, lp.publicKey, null, QUOTE_DECIMALS, undefined, { commitment: "confirmed" });
     const [pool5] = PublicKey.findProgramAddressSync([Buffer.from(POOL_SEED), b5.toBuffer(), q5.toBuffer()], program.programId);
     const pda5 = (seed: string, mint: PublicKey) => PublicKey.findProgramAddressSync([Buffer.from(seed), pool5.toBuffer(), mint.toBuffer()], program.programId)[0];
+    await prepareHub(program, lp, [b5, q5]);
     await program.methods
       .initPool(params(PYTH_SOL_USD_FEED, 100, 60))
       .accounts({ payer: lp.publicKey, baseMint: b5, quoteMint: q5 })

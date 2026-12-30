@@ -1162,4 +1162,611 @@ mod circuits {
             c.reveal(),
         )
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // v5: shared custody ("the hub"). A user's money is one encrypted `Bal` per mint, held in one
+    // program-wide token account per mint, and any pool can trade it. LP shares live in their own
+    // account per pool. Pricing is v2's and v4's, unchanged; only where the money sits differs.
+    //
+    // A pool's tokens cross between the hub and its reserve only when its epoch settles. Until then a
+    // balance records what the order moved: `owed_in` is still in the pool's reserve, `owed_out` is
+    // still in the hub. The program keeps which pool and epoch that is, lets a balance be unsettled in
+    // one pool at a time, and passes `reset` once that epoch has settled. Exit mode opens these fields
+    // to work out which account holds what, without the cluster.
+    //
+    // Both owed fields are bounded by the pool's Flow totals for the epoch, which every circuit keeps
+    // inside u64, so they never overflow. Everything stored is packed: two balances must fit a callback.
+    // ---------------------------------------------------------------------------------------------
+
+    #[derive(Copy, Clone)]
+    pub struct Bal {
+        pub amount: u64,
+        /// Credited to `amount` this epoch by the unsettled pool: still in its reserve.
+        pub owed_in: u64,
+        /// Debited from `amount` this epoch: still in the hub.
+        pub owed_out: u64,
+    }
+
+    /// The owner's view of a balance, with what opens its commitment in exit mode.
+    #[derive(Copy, Clone)]
+    pub struct BalOpening {
+        pub amount: u64,
+        pub owed_in: u64,
+        pub owed_out: u64,
+        pub salt: u128,
+        /// false when the last request was refused; nothing changed then.
+        pub ok: bool,
+    }
+
+    /// The agent's view: no salt, since only the owner exits.
+    #[derive(Copy, Clone)]
+    pub struct BalView {
+        pub amount: u64,
+        pub ok: bool,
+    }
+
+    #[derive(Copy, Clone)]
+    pub struct Shares {
+        pub shares: u64,
+    }
+
+    #[derive(Copy, Clone)]
+    pub struct SharesOpening {
+        pub shares: u64,
+        pub salt: u128,
+        pub ok: bool,
+    }
+
+    /// How to read a stored balance. `fresh`: the account was never written, so it is zero. `reset`:
+    /// the epoch its owed fields belong to has settled, so they are zero.
+    pub struct BalState {
+        pub fresh: bool,
+        pub reset: bool,
+    }
+
+    fn load_bal(stored: Bal, st: BalState) -> Bal {
+        Bal {
+            amount: if st.fresh { 0 } else { stored.amount },
+            owed_in: if st.fresh || st.reset { 0 } else { stored.owed_in },
+            owed_out: if st.fresh || st.reset { 0 } else { stored.owed_out },
+        }
+    }
+
+    /// Take `minus` out for the pool and add `plus` from it. The caller has checked that both fit.
+    fn shift(b: &Bal, plus: u128, minus: u128) -> Bal {
+        Bal {
+            amount: ((b.amount as u128) + plus - minus) as u64,
+            owed_in: ((b.owed_in as u128) + plus) as u64,
+            owed_out: ((b.owed_out as u128) + minus) as u64,
+        }
+    }
+
+    /// SHA3-256(amount ‖ owed_in ‖ owed_out ‖ salt), 40 bytes: the exit-mode anchor.
+    fn commit_bal(b: &Bal, salt: u128) -> [u8; 32] {
+        commit(&Balances { quote: b.amount, base: b.owed_in, shares: b.owed_out }, salt)
+    }
+
+    /// SHA3-256(shares ‖ salt), 24 bytes.
+    fn commit_shares(shares: u64, salt: u128) -> [u8; 32] {
+        let mut msg = [0u8; 24];
+        let h = shares.to_le_bytes();
+        let t = salt.to_le_bytes();
+        for i in 0..8 {
+            msg[i] = h[i];
+        }
+        for i in 0..16 {
+            msg[8 + i] = t[i];
+        }
+        SHA3_256::new().digest(&msg)
+    }
+
+    fn bal_opening(b: &Bal, salt: u128, ok: bool) -> Pack<BalOpening> {
+        Pack::new(BalOpening { amount: b.amount, owed_in: b.owed_in, owed_out: b.owed_out, salt, ok })
+    }
+
+    fn bal_view(b: &Bal, ok: bool) -> Pack<BalView> {
+        Pack::new(BalView { amount: b.amount, ok })
+    }
+
+    /// Credit a public deposit. As deposit_v2: it can't be refused, since the tokens are already in the
+    /// hub, and can't overflow, since every unit is backed by a token.
+    #[instruction]
+    pub fn deposit_v5(
+        stored: Enc<Mxe, Pack<Bal>>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        st: BalState,
+        amount: u64,
+    ) -> (Enc<Mxe, Pack<Bal>>, Enc<Shared, Pack<BalOpening>>, Enc<Shared, Pack<BalView>>, [u8; 32]) {
+        let mut b = load_bal(stored.to_arcis().unpack(), st);
+        b.amount = b.amount + amount;
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit_bal(&b, salt);
+        (
+            Mxe::get().from_arcis(Pack::new(b)),
+            Shared::new(owner_key).from_arcis(bal_opening(&b, salt, true)),
+            Shared::new(agent_key).from_arcis(bal_view(&b, true)),
+            c.reveal(),
+        )
+    }
+
+    /// A public withdrawal: only whether it was allowed is revealed. The program refuses one while the
+    /// balance is unsettled, so the hub holds all of `amount`.
+    #[instruction]
+    pub fn withdraw_v5(
+        stored: Enc<Mxe, Pack<Bal>>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        st: BalState,
+        amount: u64,
+    ) -> (Enc<Mxe, Pack<Bal>>, Enc<Shared, Pack<BalOpening>>, Enc<Shared, Pack<BalView>>, [u8; 32], bool) {
+        let mut b = load_bal(stored.to_arcis().unpack(), st);
+        let ok = amount <= b.amount;
+        if ok {
+            b.amount = b.amount - amount;
+        }
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit_bal(&b, salt);
+        (
+            Mxe::get().from_arcis(Pack::new(b)),
+            Shared::new(owner_key).from_arcis(bal_opening(&b, salt, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&b, ok)),
+            c.reveal(),
+            ok.reveal(),
+        )
+    }
+
+    /// swap_v2 on hub balances: the same prices, checks and refusals.
+    #[instruction]
+    pub fn swap_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
+        order: Enc<Shared, Order>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        st_quote: BalState,
+        st_base: BalState,
+        ask: u64,
+        bid: u64,
+        base_scale: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+        reserve_quote: u64,
+        reserve_base: u64,
+    ) -> (
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Flow>,
+        [[u8; 32]; 2],
+    ) {
+        let q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let b = load_bal(stored_base.to_arcis().unpack(), st_base);
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        // Arcis integer semantics (0.20.0-rc.4): `+` is field addition and never wraps, so a u64 sum
+        // past u64::MAX silently stays a larger value typed u64, later truncated by to_le_bytes and
+        // reveal; `as u64` truncates mod 2^64. So every result is computed in u128, checked against
+        // u64::MAX inside `ok`, and narrowed only once it is known to fit.
+        let max = u64::MAX as u128;
+        let amount = o.amount as u128;
+        // amount × price overflows u64. Both round down, in the pool's favour.
+        let base_out = amount * (base_scale as u128) / (ask as u128);
+        let quote_out = amount * (bid as u128) / (base_scale as u128);
+        let out = if o.buy_base { base_out } else { quote_out };
+
+        let covered = if o.buy_base { o.amount <= q.amount } else { o.amount <= b.amount };
+        let capped = if o.buy_base { o.amount <= max_in_quote } else { o.amount <= max_in_base };
+        // A fill that rounds to zero would take the amount and credit nothing. Zero itself stays a
+        // valid no-op order (keeper dummies).
+        let filled = o.amount == 0 || out > 0;
+
+        // This order's effect, in u128: the credited balance and the flow totals.
+        let credited = if o.buy_base { (b.amount as u128) + base_out } else { (q.amount as u128) + quote_out };
+        let quote_in = if o.buy_base { (f.quote_in as u128) + amount } else { f.quote_in as u128 };
+        let base_in = if o.buy_base { f.base_in as u128 } else { (f.base_in as u128) + amount };
+        let base_paid = if o.buy_base { (f.base_out as u128) + base_out } else { f.base_out as u128 };
+        let quote_paid = if o.buy_base { f.quote_out as u128 } else { (f.quote_out as u128) + quote_out };
+        let fits = credited <= max && quote_in <= max && base_in <= max && base_paid <= max && quote_paid <= max;
+        // The pool pays out of its reserve plus what this epoch's users paid in.
+        let solvent = base_paid <= (reserve_base as u128) + base_in && quote_paid <= (reserve_quote as u128) + quote_in;
+
+        let ok = covered && capped && filled && fits && solvent;
+        let mut nq = q;
+        let mut nb = b;
+        if ok {
+            if o.buy_base {
+                nq = shift(&q, 0, amount);
+                nb = shift(&b, base_out, 0);
+            } else {
+                nb = shift(&b, 0, amount);
+                nq = shift(&q, quote_out, 0);
+            }
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+        }
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
+        let cq = commit_bal(&nq, salt_q);
+        let cb = commit_bal(&nb, salt_b);
+        (
+            Mxe::get().from_arcis(Pack::new(nq)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nq, salt_q, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nq, ok)),
+            Mxe::get().from_arcis(Pack::new(nb)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nb, salt_b, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nb, ok)),
+            flow_in.owner.from_arcis(f),
+            [cq, cb].reveal(),
+        )
+    }
+
+    /// swap_amm_v4 on hub balances: the same prices, checks and refusals.
+    #[instruction]
+    pub fn swap_amm_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
+        order: Enc<Shared, AmmOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        st_quote: BalState,
+        st_base: BalState,
+        price_quote: u64,
+        price_base: u64,
+        reserve_quote: u64,
+        reserve_base: u64,
+        fee_bps: u64,
+        max_flow_bps: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+    ) -> (
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Flow>,
+        [[u8; 32]; 2],
+    ) {
+        let q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let b = load_bal(stored_base.to_arcis().unpack(), st_base);
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        // u128 throughout, narrowed only once known to fit (see swap_v2 on Arcis integer semantics).
+        let max = u64::MAX as u128;
+        let bps = 10_000u128;
+        let amount = o.amount as u128;
+        let pq = price_quote as u128;
+        let pb = price_base as u128;
+        let a = amount * (bps - fee_bps as u128) / bps;
+
+        // Both directions, each with public divisors; the hidden side only selects.
+        let out_buy = amm_out(a, f.quote_in as u128, pq, pb);
+        let out_sell = amm_out(a, f.base_in as u128, pb, pq);
+        let out = if o.buy_base { out_buy } else { out_sell };
+        let under_cap_buy = ((f.quote_in as u128) + amount) * bps <= pq * (max_flow_bps as u128);
+        let under_cap_sell = ((f.base_in as u128) + amount) * bps <= pb * (max_flow_bps as u128);
+        let under_cap = if o.buy_base { under_cap_buy } else { under_cap_sell };
+
+        let covered = if o.buy_base { o.amount <= q.amount } else { o.amount <= b.amount };
+        let capped = if o.buy_base { o.amount <= max_in_quote } else { o.amount <= max_in_base };
+        let filled = o.amount == 0 || out > 0;
+        let enough = o.amount == 0 || out >= (o.min_out as u128);
+
+        let credited = if o.buy_base { (b.amount as u128) + out } else { (q.amount as u128) + out };
+        let quote_in = if o.buy_base { (f.quote_in as u128) + amount } else { f.quote_in as u128 };
+        let base_in = if o.buy_base { f.base_in as u128 } else { (f.base_in as u128) + amount };
+        let base_paid = if o.buy_base { (f.base_out as u128) + out } else { f.base_out as u128 };
+        let quote_paid = if o.buy_base { f.quote_out as u128 } else { (f.quote_out as u128) + out };
+        let fits = credited <= max && quote_in <= max && base_in <= max && base_paid <= max && quote_paid <= max;
+        let solvent = base_paid <= (reserve_base as u128) + base_in && quote_paid <= (reserve_quote as u128) + quote_in;
+
+        let ok = covered && capped && under_cap && filled && enough && fits && solvent;
+        let mut nq = q;
+        let mut nb = b;
+        if ok {
+            if o.buy_base {
+                nq = shift(&q, 0, amount);
+                nb = shift(&b, out, 0);
+            } else {
+                nb = shift(&b, 0, amount);
+                nq = shift(&q, out, 0);
+            }
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+        }
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
+        let cq = commit_bal(&nq, salt_q);
+        let cb = commit_bal(&nb, salt_b);
+        (
+            Mxe::get().from_arcis(Pack::new(nq)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nq, salt_q, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nq, ok)),
+            Mxe::get().from_arcis(Pack::new(nb)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nb, salt_b, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nb, ok)),
+            flow_in.owner.from_arcis(f),
+            [cq, cb].reveal(),
+        )
+    }
+
+    /// provide_v2 on hub balances and an LP position: the same prices, checks and refusals.
+    #[instruction]
+    pub fn provide_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
+        stored_shares: Enc<Mxe, Pack<Shares>>,
+        order: Enc<Shared, LpOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        st_quote: BalState,
+        st_base: BalState,
+        fresh_shares: bool,
+        ask: u64,
+        bid: u64,
+        base_scale: u64,
+        reserve_value: u64,
+        total_shares: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+        reserve_quote: u64,
+        reserve_base: u64,
+    ) -> (
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Flow>,
+        Enc<Mxe, Pack<Shares>>,
+        Enc<Shared, Pack<SharesOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        [[u8; 32]; 3],
+    ) {
+        let q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let b = load_bal(stored_base.to_arcis().unpack(), st_base);
+        let held = if fresh_shares { 0 } else { stored_shares.to_arcis().unpack().shares };
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        let max = u64::MAX as u128;
+        let amount = o.amount as u128;
+        let rv = reserve_value as u128;
+        let ts = total_shares as u128;
+
+        // Add: value the asset paid in, then mint at the value per share. All round down.
+        let add_value = if o.is_base { amount * (bid as u128) / (base_scale as u128) } else { amount };
+        let minted = add_value * ts / rv;
+        // Remove: the value of the shares burned, paid as the chosen asset. All round down.
+        let remove_value = amount * rv / ts;
+        let paid = if o.is_base { remove_value * (base_scale as u128) / (ask as u128) } else { remove_value };
+
+        let covered = if o.add {
+            if o.is_base { o.amount <= b.amount } else { o.amount <= q.amount }
+        } else {
+            o.amount <= held
+        };
+        // The delegate's caps bound the asset that moves: paid in when adding, paid out when removing.
+        let moved = if o.add { amount } else { paid };
+        let capped = if o.is_base { moved <= max_in_base as u128 } else { moved <= max_in_quote as u128 };
+        let filled = o.amount == 0 || (if o.add { minted > 0 } else { paid > 0 });
+
+        // Balances after the order, in u128.
+        let new_shares = if o.add { (held as u128) + minted } else { (held as u128) - amount };
+        let quote_after = if o.is_base {
+            q.amount as u128
+        } else if o.add {
+            (q.amount as u128) - amount
+        } else {
+            (q.amount as u128) + paid
+        };
+        let base_after = if !o.is_base {
+            b.amount as u128
+        } else if o.add {
+            (b.amount as u128) - amount
+        } else {
+            (b.amount as u128) + paid
+        };
+        // Flow totals after the order. A covered order never underflows the subtractions above; an
+        // uncovered one is refused and its values discarded.
+        let quote_in = if o.add && !o.is_base { (f.quote_in as u128) + amount } else { f.quote_in as u128 };
+        let base_in = if o.add && o.is_base { (f.base_in as u128) + amount } else { f.base_in as u128 };
+        let quote_paid = if !o.add && !o.is_base { (f.quote_out as u128) + paid } else { f.quote_out as u128 };
+        let base_paid = if !o.add && o.is_base { (f.base_out as u128) + paid } else { f.base_out as u128 };
+        let minted_total = if o.add { (f.shares_minted as u128) + minted } else { f.shares_minted as u128 };
+        let burned_total = if o.add { f.shares_burned as u128 } else { (f.shares_burned as u128) + amount };
+
+        let fits = new_shares <= max
+            && quote_after <= max
+            && base_after <= max
+            && quote_in <= max
+            && base_in <= max
+            && quote_paid <= max
+            && base_paid <= max
+            && minted_total <= max
+            && burned_total <= max;
+        let solvent = base_paid <= (reserve_base as u128) + base_in && quote_paid <= (reserve_quote as u128) + quote_in;
+
+        let ok = covered && capped && filled && fits && solvent;
+        let mut nq = q;
+        let mut nb = b;
+        let mut ns = held;
+        if ok {
+            if o.add {
+                if o.is_base {
+                    nb = shift(&b, 0, amount);
+                } else {
+                    nq = shift(&q, 0, amount);
+                }
+            } else {
+                if o.is_base {
+                    nb = shift(&b, paid, 0);
+                } else {
+                    nq = shift(&q, paid, 0);
+                }
+            }
+            ns = new_shares as u64;
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+            f.shares_minted = minted_total as u64;
+            f.shares_burned = burned_total as u64;
+        }
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
+        let cq = commit_bal(&nq, salt_q);
+        let cb = commit_bal(&nb, salt_b);
+        let salt_s = ArcisRNG::gen_uniform::<u128>();
+        let cs = commit_shares(ns, salt_s);
+        (
+            Mxe::get().from_arcis(Pack::new(nq)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nq, salt_q, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nq, ok)),
+            Mxe::get().from_arcis(Pack::new(nb)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nb, salt_b, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nb, ok)),
+            flow_in.owner.from_arcis(f),
+            Mxe::get().from_arcis(Pack::new(Shares { shares: ns })),
+            Shared::new(owner_key).from_arcis(Pack::new(SharesOpening { shares: ns, salt: salt_s, ok })),
+            Shared::new(agent_key).from_arcis(Pack::new(BalView { amount: ns, ok })),
+            [cq, cb, cs].reveal(),
+        )
+    }
+
+    /// provide_amm_v4 on hub balances and an LP position: the same prices, checks and refusals.
+    #[instruction]
+    pub fn provide_amm_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
+        stored_shares: Enc<Mxe, Pack<Shares>>,
+        order: Enc<Shared, AmmLpOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        flow_in: Enc<Mxe, Flow>,
+        st_quote: BalState,
+        st_base: BalState,
+        fresh_shares: bool,
+        reserve_quote: u64,
+        reserve_base: u64,
+        total_shares: u64,
+        max_in_quote: u64,
+        max_in_base: u64,
+    ) -> (
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Pack<Bal>>,
+        Enc<Shared, Pack<BalOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        Enc<Mxe, Flow>,
+        Enc<Mxe, Pack<Shares>>,
+        Enc<Shared, Pack<SharesOpening>>,
+        Enc<Shared, Pack<BalView>>,
+        [[u8; 32]; 3],
+    ) {
+        let q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let b = load_bal(stored_base.to_arcis().unpack(), st_base);
+        let held = if fresh_shares { 0 } else { stored_shares.to_arcis().unpack().shares };
+        let o = order.to_arcis();
+        let mut f = flow_in.to_arcis();
+        let max = u64::MAX as u128;
+        let rq = reserve_quote as u128;
+        let rb = reserve_base as u128;
+        let ts = total_shares as u128;
+        let offer_q = o.quote as u128;
+        let offer_b = o.base as u128;
+        let burn = o.shares as u128;
+
+        // Add.
+        let by_quote = offer_q * ts / rq;
+        let by_base = offer_b * ts / rb;
+        let minted = if by_quote < by_base { by_quote } else { by_base };
+        let used_q = ceil_div(minted * rq, ts);
+        let used_b = ceil_div(minted * rb, ts);
+        // Remove.
+        let out_q = burn * rq / ts;
+        let out_b = burn * rb / ts;
+
+        let noop = if o.add { o.quote == 0 && o.base == 0 } else { o.shares == 0 };
+        let covered = if o.add { o.quote <= q.amount && o.base <= b.amount } else { o.shares <= held };
+        // The delegate's caps bound what moves: taken in when adding, paid out when removing.
+        let moved_q = if o.add { used_q } else { out_q };
+        let moved_b = if o.add { used_b } else { out_b };
+        let capped = moved_q <= max_in_quote as u128 && moved_b <= max_in_base as u128;
+        let filled = noop || (if o.add { minted > 0 } else { out_q > 0 || out_b > 0 });
+
+        let new_shares = if o.add { (held as u128) + minted } else { (held as u128) - burn };
+        let quote_after = if o.add { (q.amount as u128) - used_q } else { (q.amount as u128) + out_q };
+        let base_after = if o.add { (b.amount as u128) - used_b } else { (b.amount as u128) + out_b };
+        let quote_in = if o.add { (f.quote_in as u128) + used_q } else { f.quote_in as u128 };
+        let base_in = if o.add { (f.base_in as u128) + used_b } else { f.base_in as u128 };
+        let quote_paid = if o.add { f.quote_out as u128 } else { (f.quote_out as u128) + out_q };
+        let base_paid = if o.add { f.base_out as u128 } else { (f.base_out as u128) + out_b };
+        let minted_total = if o.add { (f.shares_minted as u128) + minted } else { f.shares_minted as u128 };
+        let burned_total = if o.add { f.shares_burned as u128 } else { (f.shares_burned as u128) + burn };
+
+        let fits = new_shares <= max
+            && quote_after <= max
+            && base_after <= max
+            && quote_in <= max
+            && base_in <= max
+            && quote_paid <= max
+            && base_paid <= max
+            && minted_total <= max
+            && burned_total <= max;
+        let solvent = base_paid <= rb + base_in && quote_paid <= rq + quote_in;
+
+        let ok = covered && capped && filled && fits && solvent;
+        let mut nq = q;
+        let mut nb = b;
+        let mut ns = held;
+        if ok {
+            if o.add {
+                nq = shift(&q, 0, used_q);
+                nb = shift(&b, 0, used_b);
+            } else {
+                nq = shift(&q, out_q, 0);
+                nb = shift(&b, out_b, 0);
+            }
+            ns = new_shares as u64;
+            f.quote_in = quote_in as u64;
+            f.quote_out = quote_paid as u64;
+            f.base_in = base_in as u64;
+            f.base_out = base_paid as u64;
+            f.shares_minted = minted_total as u64;
+            f.shares_burned = burned_total as u64;
+        }
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
+        let cq = commit_bal(&nq, salt_q);
+        let cb = commit_bal(&nb, salt_b);
+        let salt_s = ArcisRNG::gen_uniform::<u128>();
+        let cs = commit_shares(ns, salt_s);
+        (
+            Mxe::get().from_arcis(Pack::new(nq)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nq, salt_q, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nq, ok)),
+            Mxe::get().from_arcis(Pack::new(nb)),
+            Shared::new(owner_key).from_arcis(bal_opening(&nb, salt_b, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&nb, ok)),
+            flow_in.owner.from_arcis(f),
+            Mxe::get().from_arcis(Pack::new(Shares { shares: ns })),
+            Shared::new(owner_key).from_arcis(Pack::new(SharesOpening { shares: ns, salt: salt_s, ok })),
+            Shared::new(agent_key).from_arcis(Pack::new(BalView { amount: ns, ok })),
+            [cq, cb, cs].reveal(),
+        )
+    }
 }

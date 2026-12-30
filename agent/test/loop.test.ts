@@ -1094,7 +1094,7 @@ describe("shade_pool (MARKET=shadepool) through the tick loop", () => {
     const id = addStrategy({}, OWNER, OWNER);
     const run = () => tick({ ...poolDeps(counting), evalOverrideMs: 5 * 60_000 });
     await run();
-    expect(receipts(app.last)).toMatchObject([{ status: "error", note: expect.stringMatching(/next shield, swap or unshield/) }]);
+    expect(receipts(app.last)).toMatchObject([{ status: "error", note: expect.stringMatching(/sealed to it by your next swap/) }]);
     expect(app.last.approvals).toEqual([]);
     expect(app.last.agentSolanaDelegates).toHaveLength(1); // the keys are still published
     clock += 60_000;

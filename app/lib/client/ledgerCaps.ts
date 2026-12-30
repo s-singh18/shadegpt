@@ -1,11 +1,11 @@
 // The limits the owner set on chain for the agent (Agent access): the enclave refuses a trade over
 // them before sending, so a Copilot card can say so before you approve one that can't execute.
-import type { LedgerState } from "@shade/shared/shadePool";
+import type { PrivateAccount } from "@shade/shared/privateAccount";
 
 const DECIMALS = { SOL: 9, USDC: 6 } as const;
 const SECONDS_PER_DAY = 86_400;
 
-type Caps = Pick<LedgerState, "maxInBase" | "maxInQuote" | "maxTradesPerDay" | "day" | "tradesToday">;
+type Caps = Pick<PrivateAccount, "maxInBase" | "maxInQuote" | "maxTradesPerDay" | "day" | "tradesToday">;
 
 /**
  * Why the on-chain caps would refuse this proposal, or null when they allow it (or don't apply:

@@ -581,12 +581,12 @@ fn take<const N: usize>(raw: &mut &[u8], out: &mut [[u8; 32]; N]) -> Result<()> 
     Ok(())
 }
 /// Enc<Mxe, _>: nonce ‖ ciphertexts.
-fn take_mxe<const N: usize>(raw: &mut &[u8], nonce: &mut u128, out: &mut [[u8; 32]; N]) -> Result<()> {
+pub fn take_mxe<const N: usize>(raw: &mut &[u8], nonce: &mut u128, out: &mut [[u8; 32]; N]) -> Result<()> {
     *nonce = AnchorDeserialize::deserialize(raw)?;
     take(raw, out)
 }
 /// Enc<Shared, _>: the reader's key ‖ nonce ‖ ciphertexts.
-fn take_shared<const N: usize>(raw: &mut &[u8], key: &mut [u8; 32], nonce: &mut u128, out: &mut [[u8; 32]; N]) -> Result<()> {
+pub fn take_shared<const N: usize>(raw: &mut &[u8], key: &mut [u8; 32], nonce: &mut u128, out: &mut [[u8; 32]; N]) -> Result<()> {
     *key = AnchorDeserialize::deserialize(raw)?;
     take_mxe(raw, nonce, out)
 }
@@ -630,6 +630,7 @@ pub fn start_perp(a: &mut Perp, order_pubkey: [u8; 32], order_nonce: u128, order
     let now = Clock::get()?;
     let (pool, b, l, pl) = (&mut a.pool, &mut a.perp_book, &mut a.ledger, &a.perp_ledger);
     require!(!pool.exit_mode, PoolError::ExitMode);
+    pool.require_legacy()?; // Positions still margin from a legacy ledger.
     require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
     require!(now.unix_timestamp >= b.starts_at, PoolError::PerpsNotStarted);
     // Humans first: the delegate can't trade perps. The circuit has the same rule.
@@ -697,6 +698,7 @@ pub fn start_liquidation(a: &mut Liquidate) -> Result<ArgumentList> {
     let now = Clock::get()?;
     let (pool, b, l, pl) = (&mut a.pool, &a.perp_book, &mut a.ledger, &mut a.perp_ledger);
     require!(!pool.exit_mode, PoolError::ExitMode);
+    pool.require_legacy()?; // Positions still margin from a legacy ledger.
     // Not while a settle is in flight. While one is only waiting for orders to land, the keeper still may.
     require!(pool.settle_since == 0, PoolError::Settling);
     if a.payer.key() != b.keeper {
@@ -976,6 +978,8 @@ callback_accounts!(SettleEpochV3Callback, "settle_epoch_v3", COMP_DEF_OFFSET_SET
     #[account(mut)]
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
+    #[account(mut)]
+    pub hub: Option<Box<Account<'info, Hub>>>,
 });
 
 // ---- events --------------------------------------------------------------------------------------
