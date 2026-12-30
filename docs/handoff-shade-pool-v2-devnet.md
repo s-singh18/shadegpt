@@ -181,7 +181,22 @@ Playwright checks for the curve pools (on devnet since 2026-12-29; see `solana/p
 - C23. **Two-pool hooks:** switching between the two pools never shows one pool's balances, epoch or pending swap on the other (the app's single-pool hooks are getting a pool parameter, so this is where it could break).
 - C24. **Agent on a curve pool**, if planned: an over-cap or min_out refusal comes back with its own reason code in `recent_outcomes`, like the oracle pool refusals.
 
-Order: C1–C10 cost nothing and can run as soon as the pool page is finished. C13 is the smoke test; C15, C16 and C20 are the likeliest to find real bugs.
+**Ranged pool (Phase B, price range)**
+
+The program on devnet has supported a pool-wide price range since 2026-12-29 (slot 538607464, the 1,117,560-byte build in `solana/pool/target/devnet-v5`). Ranged test pool: SOL/USDC at 1%, range 50–70 USDC per SOL, `Dx6TwiT5fH9d48j36pNipkSp6FPfbzKQfJs5i4Z8dumx`. It was created from the deploy wallet with 0.05 SOL + 3 USDC. Opening price 59.228063, 5,961,403 shares (1,000 locked), first settle in 3.0 s; the creator lock lasts until 2026-12-31 03:32 UTC. Swaps price from its virtual reserves, 0.623792887 SOL · 36.946045 USDC, so the flow cap is 10% of those (3.694604 USDC, 0.062379288 SOL), not of the real reserves. A swap that would take more than the real reserve on the out side, that is past a bound, is refused. **The localnet ranged-pool test (`tests/shade_pool_amm.ts`) hasn't run yet**, so R4–R7 are the first time a range-priced fill or a refusal at a bound goes through the MPC. The amounts below come from `amm.ts` and hold only for the epoch's first order on each side. After a fill, quote again.
+
+- R1. **Pool page**, read-only: the Pool card shows Range "50 – 70 USDC", price 59.2281, reserves 0.05 SOL · 3 USDC, fee 1%, status "live #0", and the creator lock.
+    - ✅ 2026-12-29 (03:33 UTC 12-30), no wallet: all as listed, value 5.9614 USDC, the `PreviewNote` showing, no console errors. Chain read: `price` 59228063, `curvePoolRange` 50000000/70000000, index 0.
+- R2. **Quote**, read-only: buy 0.5 USDC → 0.00824555 SOL; sell 0.005 SOL → 0.290851 USDC. The range is what makes these fill well: buy 0.3 USDC quotes 0.004974195 SOL here, while a full-range pool with the same 0.05 SOL + 3 USDC would pay 0.00445995. On that pool 0.3 USDC would already be its whole flow cap, and 0.5 USDC would be refused.
+- R3. **Refused past the range in the UI**, read-only: buy 3.279512 USDC quotes 0.049999996 SOL; 3.279513 shows "More than the pool holds: this would take the price past its range…" with the button disabled and no minimum shown. Sell 0.056170751 SOL quotes 3 USDC (all of the real quote); 0.056170752 is refused the same way. Both edges are under the flow cap, so the range note, not the cap note, must show. Over 3.694604 USDC or 0.062379288 SOL, the cap note shows instead.
+- R4. **Smoke test** (Phantom; shield a few USDC and about 0.01 SOL, plus fees): buy 0.5 USDC. The private balance changes by the quote, the order stays pending until the keeper settles, and then the price rises from 59.2281 and stays at or below 70. After settle, the reserves read [0.05 SOL − out, 3.495 USDC] (the fee stays in the reserve), and the price equals `curveSpotPrice` on them.
+- R5. **Sell back** in a later epoch: a small sell fills, the price falls, and it stays at or above 50.
+- R6. **Refusal at a bound on chain**: an order just past the R3 edge that gets past the UI (set the input directly, or hand-build the order) is refused by the circuit's solvency check. Nothing moves, the opening says refused, and the UI says why. This is the check the localnet test would have covered.
+- R7. **At the bound**: after a buy that leaves the real base near 0, the page shows the "at its top" pill. A further buy is refused, and a sell still fills. Needs a fill of about 3.28 USDC, which is within the cap in a fresh epoch.
+- R8. **Two-sided liquidity** on a ranged pool: an add at the reserve ratio mints shares pro rata on the *real* reserves (`provide_amm` is unchanged), and a remove pays out both sides pro rata. After R7 (one side near 0), an add needs both sides and is refused or corrected for the empty side.
+- R9. **Creator removal** after 2026-12-31 03:32 UTC: the deploy wallet takes its 5,960,403 shares back, both sides pro rata, leaving the 1,000 locked. Ask first. Then give the proceeds back to Phantom `2H89…aB4`.
+
+Order: C1–C10 cost nothing and can run as soon as the pool page is finished. C13 is the smoke test; C15, C16 and C20 are the likeliest to find real bugs. On the ranged pool, R1–R3 cost nothing; R4 is the smoke test; R6 and R7 are the likeliest to find real bugs.
 
 ## Steps (done; kept as the record)
 
