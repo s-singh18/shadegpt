@@ -3,7 +3,7 @@
 import { liquidationPrice } from "@shade/shared";
 import { useState } from "react";
 import { PERP_SYMBOLS, fmtPrice } from "@/lib/perps/markets";
-import { type HistoryRow, type OpenedPosition, type PerpsView, REFUSAL_TEXT, livePnl } from "@/lib/perps/view";
+import { ELSEWHERE, type HistoryRow, type OpenedPosition, type PerpsView, REFUSAL_TEXT, type WaitingPayout, livePnl } from "@/lib/perps/view";
 import { parseAmount } from "../swap/common";
 import { Button, ErrorNote, Pill, Tabs, cx, fmtUnits, tabPanelId } from "../ui";
 
@@ -17,6 +17,7 @@ const SideTag = ({ market, isLong }: { market: number; isLong: boolean }) => (
     {PERP_SYMBOLS[market]} <span className={isLong ? "text-good" : "text-bad"}>{isLong ? "Long" : "Short"}</span>
   </>
 );
+const amounts = (p: { quote: bigint; base: bigint }) => `${fmtUnits(Number(p.quote) / 1e6)} USDC${p.base > 0n ? ` + ${fmtUnits(Number(p.base) / 1e9)} SOL` : ""}`;
 const Quiet = ({ children }: { children: React.ReactNode }) => <p className="px-3 py-8 text-center text-sm text-faint">{children}</p>;
 
 const KIND: Record<HistoryRow["kind"], string> = { opened: "Opened", closed: "Closed", liquidated: "Liquidated", added: "Added collateral" };
@@ -77,7 +78,7 @@ export function Positions({ view, empty, tab, onTab }: { view: PerpsView; empty?
                 onChange={(e) => setText(e.target.value.replace(",", "."))}
                 className="w-20 rounded-sm border border-line bg-panel-2 px-2 py-1 text-sm outline-none focus:border-accent/60"
               />
-              <Button type="submit" variant="ghost" className="px-2 py-1 text-xs" loading={view.busy === `add:${p.id}`} disabled={waiting}>
+              <Button type="submit" variant="ghost" className="px-2 py-1 text-xs" loading={view.busy === `add:${p.id}`} disabled={waiting || view.elsewhere}>
                 Add
               </Button>
               <button type="button" className="px-1 text-xs text-dim hover:text-text" onClick={() => setAdding(null)}>
@@ -89,7 +90,8 @@ export function Positions({ view, empty, tab, onTab }: { view: PerpsView; empty?
               <Button
                 variant="ghost"
                 className="px-2 py-1 text-xs"
-                disabled={waiting}
+                disabled={waiting || view.elsewhere}
+                title={view.elsewhere ? ELSEWHERE : undefined}
                 onClick={() => {
                   setAdding(p.id);
                   setText("");
@@ -107,6 +109,19 @@ export function Positions({ view, empty, tab, onTab }: { view: PerpsView; empty?
       </tr>
     );
   };
+
+  const payout = (p: WaitingPayout) => (
+    <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2.5" data-testid="payout-row">
+      <span>
+        <span className="font-mono">{amounts(p)}</span> <span className="text-dim">from a closed position. {p.ready ? "It moves to your private balance by itself in a minute, or you can move it now." : "It moves to your private balance once this epoch settles."}</span>
+      </span>
+      {p.ready && (
+        <Button variant="ghost" className="px-2 py-1 text-xs" loading={view.busy === `collect:${p.id}`} disabled={waiting} onClick={() => void report(view.collect(p.id))}>
+          Move now
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <section className="rounded-md border border-line-bright/70 bg-panel/85 backdrop-blur" aria-label={live ? "Your positions" : "Your sample positions"}>
@@ -142,6 +157,7 @@ export function Positions({ view, empty, tab, onTab }: { view: PerpsView; empty?
               <tbody>{view.positions.map(row)}</tbody>
             </table>
           ))}
+        {tab === "positions" && view.payouts.map(payout)}
         {tab === "orders" && <Quiet>Limit orders, take profit and stop loss are planned.</Quiet>}
         {tab === "history" &&
           (view.history.length === 0 ? (
@@ -174,7 +190,7 @@ export function Positions({ view, empty, tab, onTab }: { view: PerpsView; empty?
                       {h.kind === "liquidated" && !h.payout
                         ? "what was left is in your private balance"
                         : h.payout
-                        ? `received ${fmtUnits(Number(h.payout.quote) / 1e6)} USDC${h.payout.base > 0n ? ` + ${fmtUnits(Number(h.payout.base) / 1e9)} SOL` : ""}`
+                        ? `received ${amounts(h.payout)}`
                         : `put in ${fmtUnits(Number(h.amount ?? 0n) / 1e6)} USDC`}
                     </Td>
                   </tr>

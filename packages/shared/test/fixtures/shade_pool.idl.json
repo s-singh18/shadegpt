@@ -176,6 +176,238 @@
       "args": []
     },
     {
+      "name": "collect",
+      "docs": [
+        "Move a payout, left in a position's account by a liquidation or a close, to its owner's balances. By",
+        "the owner or the keeper, once the payout's epoch has settled. The amount stays hidden."
+      ],
+      "discriminator": [
+        208,
+        47,
+        194,
+        155,
+        17,
+        98,
+        82,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "mempool_account",
+          "writable": true
+        },
+        {
+          "name": "executing_pool",
+          "writable": true
+        },
+        {
+          "name": "computation_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "cluster_account",
+          "writable": true
+        },
+        {
+          "name": "pool_account",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clock_account",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_ledger",
+            "perp_book"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "writable": true,
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "perp_ledger"
+        },
+        {
+          "name": "perp_book",
+          "docs": [
+            "Names the keeper, the one other account that may collect."
+          ]
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show whether its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "computation_offset",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "collect_v5_callback",
+      "discriminator": [
+        57,
+        229,
+        88,
+        185,
+        169,
+        31,
+        194,
+        249
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "hub",
+          "writable": true
+        },
+        {
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "CollectV5Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "deposit",
       "docs": [
         "The owner moves tokens into custody now; the encrypted credit lands at the callback. Until",
@@ -515,13 +747,6 @@
               }
             ]
           }
-        },
-        {
-          "name": "perp_ledger",
-          "docs": [
-            "Instead of `ledger`: a position whose liquidation never landed."
-          ],
-          "optional": true
         }
       ],
       "args": []
@@ -573,6 +798,155 @@
       "args": []
     },
     {
+      "name": "exit_payout",
+      "docs": [
+        "Pool or hub exit mode: the owner opens a payout nobody collected, and is paid it from where its",
+        "tokens are: the hub once its epoch settled, else the reserve."
+      ],
+      "discriminator": [
+        211,
+        183,
+        31,
+        146,
+        32,
+        157,
+        246,
+        232
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "relations": [
+            "perp_ledger"
+          ]
+        },
+        {
+          "name": "perp_ledger",
+          "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "custody_base",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool.base_mint",
+                "account": "Pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "custody_quote",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98,
+                  95,
+                  99,
+                  117,
+                  115,
+                  116,
+                  111,
+                  100,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pool.quote_mint",
+                "account": "Pool"
+              }
+            ]
+          }
+        },
+        {
+          "name": "reserve_base",
+          "writable": true
+        },
+        {
+          "name": "reserve_quote",
+          "writable": true
+        },
+        {
+          "name": "owner_base",
+          "writable": true
+        },
+        {
+          "name": "owner_quote",
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "quote",
+          "type": "u64"
+        },
+        {
+          "name": "base",
+          "type": "u64"
+        },
+        {
+          "name": "salt",
+          "type": "u128"
+        }
+      ]
+    },
+    {
       "name": "exit_perp",
       "docs": [
         "Exit mode: the owner opens one position's commitment and is paid what closing it is worth at the",
@@ -610,6 +984,12 @@
         {
           "name": "perp_ledger",
           "writable": true
+        },
+        {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
         },
         {
           "name": "reserve_base",
@@ -689,12 +1069,19 @@
         {
           "name": "holder",
           "docs": [
-            "Whose order on this pool stalled. Neither this nor `ledger`: the pool's settle did."
+            "Whose order on this pool stalled. None of this, `ledger` and `perp_ledger`: the pool's settle did."
           ],
           "optional": true
         },
         {
           "name": "ledger",
+          "optional": true
+        },
+        {
+          "name": "perp_ledger",
+          "docs": [
+            "A position whose liquidation stalled."
+          ],
           "optional": true
         },
         {
@@ -2774,6 +3161,51 @@
       "args": []
     },
     {
+      "name": "init_collect_comp_def",
+      "discriminator": [
+        120,
+        132,
+        74,
+        149,
+        90,
+        206,
+        241,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_deposit_comp_def",
       "discriminator": [
         115,
@@ -3524,23 +3956,19 @@
           }
         },
         {
-          "name": "ledger",
+          "name": "holder",
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  104,
+                  111,
                   108,
-                  101,
                   100,
-                  103,
                   101,
                   114
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "pool"
               },
               {
                 "kind": "account",
@@ -4162,8 +4590,9 @@
       "docs": [
         "Check a position at the oracle mid and close it if it is underwater. The keeper calls it when its",
         "own copy says so; anyone may, as a backstop, once per `liq_cooldown_slots`. A healthy position is",
-        "left as it was. Queued ahead of everything else on the pool: every other computation here has",
-        "priority 0, fixed, so no trader can outbid a liquidation."
+        "left as it was. What is left for the owner waits in the position's account, for `collect`. Queued",
+        "ahead of everything else on the pool: every other computation here has priority 0, fixed, so no",
+        "trader can outbid a liquidation."
       ],
       "discriminator": [
         223,
@@ -4257,13 +4686,30 @@
           "name": "pool",
           "writable": true,
           "relations": [
-            "ledger",
+            "perp_ledger",
             "perp_book"
           ]
         },
         {
-          "name": "ledger",
-          "writable": true,
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
+          "docs": [
+            "Only for the owner's key. Never written, so nothing the owner has in flight matters."
+          ],
           "relations": [
             "perp_ledger"
           ]
@@ -4290,16 +4736,16 @@
       ]
     },
     {
-      "name": "liquidate_v3_callback",
+      "name": "liquidate_v5_callback",
       "discriminator": [
-        10,
-        234,
-        34,
-        114,
-        236,
-        16,
-        141,
-        247
+        205,
+        59,
+        240,
+        240,
+        227,
+        29,
+        241,
+        74
       ],
       "accounts": [
         {
@@ -4323,15 +4769,15 @@
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
         {
-          "name": "ledger",
-          "writable": true
-        },
-        {
-          "name": "perp_ledger",
+          "name": "hub",
           "writable": true
         },
         {
           "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
           "writable": true
         },
         {
@@ -4350,7 +4796,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "LiquidateV3Output"
+                      "name": "LiquidateV5Output"
                     }
                   }
                 }
@@ -4583,8 +5029,12 @@
       "name": "perp",
       "docs": [
         "Queue an encrypted perps order (kind, market, is_long, size, collateral): open, close, or add",
-        "collateral. The owner only. What it does, and in which market, stays hidden; a refusal changes",
-        "nothing and shows only in the owner's openings. Needs a fresh price in every market."
+        "collateral, sealed to the owner's own key. The owner only. What it does, and in which market, stays",
+        "hidden; a refusal changes nothing and shows only in the owner's openings. Needs a fresh price in",
+        "every market.",
+        "",
+        "While a balance is settling in another pool, only a close can go through. It is then recognisable as",
+        "one, and pays into the position's account, for `collect`."
       ],
       "discriminator": [
         125,
@@ -4678,11 +5128,27 @@
           "name": "pool",
           "writable": true,
           "relations": [
+            "perp_ledger",
             "perp_book"
           ]
         },
         {
-          "name": "ledger",
+          "name": "hub",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  117,
+                  98
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holder",
           "writable": true,
           "relations": [
             "perp_ledger"
@@ -4697,6 +5163,23 @@
           "writable": true
         },
         {
+          "name": "balance_quote"
+        },
+        {
+          "name": "balance_base"
+        },
+        {
+          "name": "unsettled_quote",
+          "docs": [
+            "Each balance's unsettled pool, when it is another one, to show whether its epoch has settled."
+          ],
+          "optional": true
+        },
+        {
+          "name": "unsettled_base",
+          "optional": true
+        },
+        {
           "name": "reserve_base"
         },
         {
@@ -4707,15 +5190,6 @@
         {
           "name": "computation_offset",
           "type": "u64"
-        },
-        {
-          "name": "order_pubkey",
-          "type": {
-            "array": [
-              "u8",
-              32
-            ]
-          }
         },
         {
           "name": "order_nonce",
@@ -4738,16 +5212,16 @@
       ]
     },
     {
-      "name": "perp_v3_callback",
+      "name": "perp_v5_callback",
       "discriminator": [
-        112,
+        69,
+        104,
+        161,
+        46,
+        148,
         12,
-        3,
-        15,
-        88,
-        232,
-        13,
-        107
+        123,
+        88
       ],
       "accounts": [
         {
@@ -4771,15 +5245,27 @@
           "address": "Sysvar1nstructions1111111111111111111111111"
         },
         {
-          "name": "ledger",
+          "name": "hub",
           "writable": true
         },
         {
-          "name": "perp_ledger",
+          "name": "holder",
+          "writable": true
+        },
+        {
+          "name": "balance_quote",
+          "writable": true
+        },
+        {
+          "name": "balance_base",
           "writable": true
         },
         {
           "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "perp_ledger",
           "writable": true
         },
         {
@@ -4798,7 +5284,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "PerpV3Output"
+                      "name": "PerpV5Output"
                     }
                   }
                 }
@@ -7752,6 +8238,19 @@
       ]
     },
     {
+      "name": "LiquidationFailed",
+      "discriminator": [
+        229,
+        133,
+        111,
+        236,
+        120,
+        196,
+        104,
+        59
+      ]
+    },
+    {
       "name": "LiquidityChanged",
       "discriminator": [
         132,
@@ -7762,6 +8261,19 @@
         99,
         40,
         28
+      ]
+    },
+    {
+      "name": "PayoutCollected",
+      "discriminator": [
+        209,
+        167,
+        171,
+        94,
+        239,
+        48,
+        45,
+        120
       ]
     },
     {
@@ -8167,6 +8679,16 @@
       "code": 6056,
       "name": "NothingToSettle",
       "msg": "That balance has nothing left unsettled in this pool"
+    },
+    {
+      "code": 6057,
+      "name": "PayoutPending",
+      "msg": "This position account holds a payout that must be collected first"
+    },
+    {
+      "code": 6058,
+      "name": "NoPayout",
+      "msg": "This position account holds no payout"
     }
   ],
   "types": [
@@ -8835,6 +9357,105 @@
           {
             "name": "falcon_pubkeys",
             "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CollectV5Output",
+      "docs": [
+        "The output of the callback instruction. Provided as a struct with ordered fields",
+        "as anchor does not support tuples and tuple structs yet."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "CollectV5OutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CollectV5OutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "MXEEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "1"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "field_1",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "SharedEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "2"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "field_2",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "SharedEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "1"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "field_3",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
+              ]
+            }
           }
         ]
       }
@@ -9722,7 +10343,7 @@
       }
     },
     {
-      "name": "LiquidateV3Output",
+      "name": "LiquidateV5Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -9734,7 +10355,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "LiquidateV3OutputStruct0"
+                "name": "LiquidateV5OutputStruct0"
               }
             }
           }
@@ -9742,7 +10363,7 @@
       }
     },
     {
-      "name": "LiquidateV3OutputStruct0",
+      "name": "LiquidateV5OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -9754,7 +10375,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "3"
+                    "value": "2"
                   }
                 ]
               }
@@ -9768,7 +10389,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "5"
+                    "value": "8"
                   }
                 ]
               }
@@ -9782,7 +10403,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "5"
+                    "value": "2"
                   }
                 ]
               }
@@ -9796,7 +10417,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "2"
+                    "value": "6"
                   }
                 ]
               }
@@ -9806,11 +10427,11 @@
             "name": "field_4",
             "type": {
               "defined": {
-                "name": "SharedEncryptedStruct",
+                "name": "MXEEncryptedStruct",
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "8"
+                    "value": "6"
                   }
                 ]
               }
@@ -9819,65 +10440,14 @@
           {
             "name": "field_5",
             "type": {
-              "defined": {
-                "name": "SharedEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "2"
-                  }
-                ]
-              }
+              "array": [
+                "u8",
+                32
+              ]
             }
           },
           {
             "name": "field_6",
-            "type": {
-              "defined": {
-                "name": "MXEEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "6"
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "name": "field_7",
-            "type": {
-              "defined": {
-                "name": "MXEEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "6"
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "name": "field_8",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "field_9",
-            "type": {
-              "array": [
-                "u8",
-                32
-              ]
-            }
-          },
-          {
-            "name": "field_10",
             "type": "bool"
           }
         ]
@@ -9895,6 +10465,21 @@
           {
             "name": "liquidated",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LiquidationFailed",
+      "docs": [
+        "The computation failed: nothing changed, and it can be asked for again."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perp_ledger",
+            "type": "pubkey"
           }
         ]
       }
@@ -10500,6 +11085,18 @@
       }
     },
     {
+      "name": "PayoutCollected",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "perp_ledger",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "PerpBook",
       "type": {
         "kind": "struct",
@@ -10715,8 +11312,11 @@
     {
       "name": "PerpLedger",
       "docs": [
-        "One isolated position: `[PERP_LEDGER_SEED, ledger, slot]`. Its existence is public; whether it holds",
-        "anything, and in which market, is not."
+        "One isolated position: `[PERP_LEDGER_SEED, pool, owner, slot]`. Its existence is public; whether it holds",
+        "anything, and in which market, is not.",
+        "",
+        "A payout waiting here is a position of size 0 with `is_long` set, its quote in `collateral` and its base",
+        "in `entry` (the circuits' `payout_slot`)."
       ],
       "type": {
         "kind": "struct",
@@ -10812,7 +11412,10 @@
             "type": "pubkey"
           },
           {
-            "name": "ledger",
+            "name": "holder",
+            "docs": [
+              "The owner's `Holder`."
+            ],
             "type": "pubkey"
           },
           {
@@ -10822,7 +11425,7 @@
           {
             "name": "used",
             "docs": [
-              "An order has landed here, so `pos` is readable."
+              "An order has landed here since the last payout was collected, so `pos` is readable."
             ],
             "type": "bool"
           },
@@ -10841,20 +11444,31 @@
             "type": "u64"
           },
           {
-            "name": "prior_swap_epoch",
-            "docs": [
-              "`Ledger::swap_epoch` before it, put back if the position turns out healthy."
-            ],
+            "name": "last_check_slot",
             "type": "u64"
           },
           {
-            "name": "last_check_slot",
+            "name": "to_slot",
+            "docs": [
+              "The order in flight may not change the balances, because one was settling in another pool."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "payout_pending",
+            "docs": [
+              "`pos` is a payout, not a position. Its tokens are in the hub once `Pool::epoch` reaches `payout_epoch`."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "payout_epoch",
             "type": "u64"
           },
           {
             "name": "exited",
             "docs": [
-              "Exit mode: the position has been paid out."
+              "Exit mode: the position or its payout has been paid."
             ],
             "type": "bool"
           },
@@ -11036,7 +11650,7 @@
       }
     },
     {
-      "name": "PerpV3Output",
+      "name": "PerpV5Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -11048,7 +11662,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "PerpV3OutputStruct0"
+                "name": "PerpV5OutputStruct0"
               }
             }
           }
@@ -11056,7 +11670,7 @@
       }
     },
     {
-      "name": "PerpV3OutputStruct0",
+      "name": "PerpV5OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -11068,7 +11682,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "3"
+                    "value": "2"
                   }
                 ]
               }
@@ -11082,7 +11696,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "5"
+                    "value": "8"
                   }
                 ]
               }
@@ -11096,7 +11710,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "5"
+                    "value": "2"
                   }
                 ]
               }
@@ -11110,7 +11724,7 @@
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "2"
+                    "value": "6"
                   }
                 ]
               }
@@ -11120,11 +11734,11 @@
             "name": "field_4",
             "type": {
               "defined": {
-                "name": "SharedEncryptedStruct",
+                "name": "MXEEncryptedStruct",
                 "generics": [
                   {
                     "kind": "const",
-                    "value": "8"
+                    "value": "6"
                   }
                 ]
               }
@@ -11133,48 +11747,6 @@
           {
             "name": "field_5",
             "type": {
-              "defined": {
-                "name": "SharedEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "2"
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "name": "field_6",
-            "type": {
-              "defined": {
-                "name": "MXEEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "6"
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "name": "field_7",
-            "type": {
-              "defined": {
-                "name": "MXEEncryptedStruct",
-                "generics": [
-                  {
-                    "kind": "const",
-                    "value": "6"
-                  }
-                ]
-              }
-            }
-          },
-          {
-            "name": "field_8",
-            "type": {
               "array": [
                 "u8",
                 32
@@ -11182,11 +11754,77 @@
             }
           },
           {
+            "name": "field_6",
+            "type": "bool"
+          },
+          {
+            "name": "field_7",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "MXEEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "1"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "field_8",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "SharedEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "2"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
             "name": "field_9",
             "type": {
               "array": [
-                "u8",
-                32
+                {
+                  "defined": {
+                    "name": "SharedEncryptedStruct",
+                    "generics": [
+                      {
+                        "kind": "const",
+                        "value": "1"
+                      }
+                    ]
+                  }
+                },
+                2
+              ]
+            }
+          },
+          {
+            "name": "field_10",
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                2
               ]
             }
           }

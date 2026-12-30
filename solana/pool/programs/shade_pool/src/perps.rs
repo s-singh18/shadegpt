@@ -1,11 +1,17 @@
 // Perps on an oracle pool: leveraged SOL, BTC and ETH positions, margined in USDC, isolated, against the
-// same reserve that fills swaps. The spec is packages/shared/src/perps.ts; the circuits (perp_v3,
-// liquidate_v3, settle_epoch_v3) check every order against it, and this file mirrors the public half:
+// same reserve that fills swaps. The spec is packages/shared/src/perps.ts; the circuits (perp_v5,
+// liquidate_v5, collect_v5, settle_epoch_v3) check every order against it, and this file mirrors the public half:
 // quotes, epoch limits, borrow indexes, what the reserve owes traders, and exit mode. Both read the
 // golden vectors in tests/fixtures/perp-vectors.txt.
 //
-// A pool runs perps once `init_perps` has created its `PerpBook`. `Pool` and `Ledger` keep their layout,
-// so pools made before this keep loading. Every instruction that values or pays out the reserve also
+// Margin comes from the owner's hub balances (hub.rs), so perps run only on a pool that is on the hub. An
+// open or added collateral leaves a balance, a close returns to them, all settled with the pool's epoch.
+// Two results go to the position's own account instead, as a payout that `collect` moves to the balances
+// once the epoch has settled: a liquidation, which must never wait for anything the owner controls, and a
+// close made while a balance is still settling in another pool.
+//
+// A pool runs perps once `init_perps` has created its `PerpBook`. `Pool` keeps its layout, so pools made
+// before this keep loading. Every instruction that values or pays out the reserve also
 // takes the book's address: a PDA, so a caller can't leave it out, and an empty account when the pool has
 // no perps, which then behaves exactly as before.
 //
@@ -68,11 +74,6 @@ const MAX_PRICE_AGE_SECS: u64 = 86_400;
 /// Liquidations accept a confidence this many times wider than trades do. A volatile market widens it, and
 /// that is when positions must still be closed.
 const LIQ_CONF_X: u64 = 4;
-
-/// Set on `Ledger::swap_epoch` while a liquidation is in flight: no epoch ever reaches it, so `withdraw`
-/// waits. The low bits name the position's slot, so a healthy result puts the old value back only if the
-/// mark is still its own: an order, or another slot's check, may have replaced it since.
-pub const LIQUIDATING: u64 = 1 << 63;
 
 const POS_LEN: u32 = 16 + 32 * 2;
 const BOOK_LEN: u32 = 16 + 32 * 6;
@@ -239,10 +240,14 @@ pub struct PerpBook {
     pub bump: u8,
 }
 
-/// One isolated position: `[PERP_LEDGER_SEED, ledger, slot]`. Its existence is public; whether it holds
+/// One isolated position: `[PERP_LEDGER_SEED, pool, owner, slot]`. Its existence is public; whether it holds
 /// anything, and in which market, is not.
+///
+/// A payout waiting here is a position of size 0 with `is_long` set, its quote in `collateral` and its base
+/// in `entry` (the circuits' `payout_slot`).
 #[account]
 #[derive(InitSpace)]
+#[cfg_attr(test, derive(Default))]
 pub struct PerpLedger {
     // Must stay first: ENC_OFFSET points at these two fields.
     pub pos_nonce: u128,
@@ -259,20 +264,50 @@ pub struct PerpLedger {
     pub commitment: [u8; 32],
     pub pool: Pubkey,
     pub owner: Pubkey,
-    pub ledger: Pubkey,
+    /// The owner's `Holder`.
+    pub holder: Pubkey,
     pub slot: u8,
-    /// An order has landed here, so `pos` is readable.
+    /// An order has landed here since the last payout was collected, so `pos` is readable.
     pub used: bool,
     /// The epoch of the last change. Later than `Pool::epoch` means the revealed book doesn't show it yet.
     pub epoch: u64,
     /// Slot the in-flight liquidation was queued at; 0 when none is.
     pub liquidating_since: u64,
-    /// `Ledger::swap_epoch` before it, put back if the position turns out healthy.
-    pub prior_swap_epoch: u64,
     pub last_check_slot: u64,
-    /// Exit mode: the position has been paid out.
+    /// The order in flight may not change the balances, because one was settling in another pool.
+    pub to_slot: bool,
+    /// `pos` is a payout, not a position. Its tokens are in the hub once `Pool::epoch` reaches `payout_epoch`.
+    pub payout_pending: bool,
+    pub payout_epoch: u64,
+    /// Exit mode: the position or its payout has been paid.
     pub exited: bool,
     pub bump: u8,
+}
+
+impl PerpLedger {
+    /// Money for the owner was left here, by a liquidation or a close, in the epoch after `epoch`.
+    fn hold_payout(&mut self, epoch: u64) {
+        self.payout_pending = true;
+        self.payout_epoch = epoch + 1;
+    }
+
+    /// Whether the payout's tokens have reached the hub.
+    fn payout_settled(&self, epoch: u64) -> Result<bool> {
+        require!(self.payout_pending && !self.exited, PoolError::NoPayout);
+        Ok(epoch >= self.payout_epoch)
+    }
+
+    /// The balances have the payout: the slot is free, and the next order ignores what it holds.
+    fn collected(&mut self) {
+        self.payout_pending = false;
+        self.used = false;
+    }
+
+    /// Who may be charged, and for what: an order or a liquidation needs a slot that holds no payout.
+    fn require_no_payout(&self) -> Result<()> {
+        require!(!self.payout_pending, PoolError::PayoutPending);
+        Ok(())
+    }
 }
 
 /// perps.ts `bookTotals`.
@@ -636,7 +671,7 @@ pub fn freeze(ai: &AccountInfo, pool: &Pool, now_ts: i64, overdue: bool) -> Resu
 
 // ---- circuit results -----------------------------------------------------------------------------
 
-// perp_v3 and liquidate_v3 return about 1.5 KB. Arcium's typed `verify_output` copies that past Solana's
+// perp_v5 returns about 1.5 KB. Arcium's typed `verify_output` copies that past Solana's
 // 4 KB stack frame, so the verified bytes are read field by field into the accounts instead.
 
 #[inline(never)]
@@ -657,26 +692,43 @@ pub fn take_shared<const N: usize>(raw: &mut &[u8], key: &mut [u8; 32], nonce: &
     take_mxe(raw, nonce, out)
 }
 
-/// Where the keeper's copy starts: after the balance, its two openings, the position and its opening.
-const KEEPER_COPY_AT: usize = (16 + 32 * 3) + 2 * (32 + 16 + 32 * 5) + (16 + 32 * 2) + (32 + 16 + 32 * 8);
+/// Where the keeper's copy starts: after the position and its opening.
+const KEEPER_COPY_AT: usize = (16 + 32 * 2) + (32 + 16 + 32 * 8);
 
-/// Both circuits return the same ten values, in this order.
+/// The seven values both circuits start with, in this order. Returns the last, whether the position's money
+/// went to its slot, and leaves `raw` after them.
 #[inline(never)]
-fn land_position(l: &mut Ledger, pl: &mut PerpLedger, pool: &mut Pool, book: &mut PerpBook, mut raw: &[u8]) -> Result<()> {
-    let raw = &mut raw;
+fn land_position(pl: &mut PerpLedger, pool: &mut Pool, book: &mut PerpBook, raw: &mut &[u8]) -> Result<bool> {
     let mut key = [0u8; 32];
-    take_mxe(raw, &mut l.bal_nonce, &mut l.bal)?;
-    take_shared(raw, &mut key, &mut l.opening_nonce, &mut l.opening)?;
-    take_shared(raw, &mut key, &mut l.agent_opening_nonce, &mut l.agent_opening)?;
     take_mxe(raw, &mut pl.pos_nonce, &mut pl.pos)?;
     take_shared(raw, &mut key, &mut pl.opening_nonce, &mut pl.opening)?;
     take_shared(raw, &mut pl.keeper_key, &mut pl.keeper_nonce, &mut pl.keeper_copy)?;
     take_mxe(raw, &mut pool.flow_nonce, &mut pool.flow)?;
     take_mxe(raw, &mut book.book_nonce, &mut book.book)?;
-    l.commitment = AnchorDeserialize::deserialize(raw)?;
     pl.commitment = AnchorDeserialize::deserialize(raw)?;
+    let to_slot = AnchorDeserialize::deserialize(raw)?;
     pl.used = true;
     pl.epoch = pool.epoch + 1;
+    Ok(to_slot)
+}
+
+/// Both balances and their commitments, as perp_v5 ends and collect_v5 returns: in pairs, quote then base,
+/// unlike the hub's circuits, which finish one balance before the other.
+#[inline(never)]
+fn land_balances(quote: &mut Balance, base: &mut Balance, raw: &mut &[u8]) -> Result<()> {
+    let mut key = [0u8; 32];
+    for b in [&mut *quote, &mut *base] {
+        take_mxe(raw, &mut b.bal_nonce, &mut b.bal)?;
+    }
+    for b in [&mut *quote, &mut *base] {
+        take_shared(raw, &mut key, &mut b.opening_nonce, &mut b.opening)?;
+    }
+    for b in [&mut *quote, &mut *base] {
+        take_shared(raw, &mut key, &mut b.agent_nonce, &mut b.agent_view)?;
+        b.funded = true;
+    }
+    quote.commitment = AnchorDeserialize::deserialize(raw)?;
+    base.commitment = AnchorDeserialize::deserialize(raw)?;
     Ok(())
 }
 
@@ -692,45 +744,37 @@ fn land_keeper_copy(pl: &mut PerpLedger, raw: &[u8]) -> Result<()> {
 /// `perp`'s checks and argument list. The program can't see what the order does, so everything any order
 /// might need is passed, and the circuit refuses what doesn't hold.
 #[inline(never)]
-pub fn start_perp(a: &mut Perp, order_pubkey: [u8; 32], order_nonce: u128, order_cts: &[[u8; 32]; 5]) -> Result<ArgumentList> {
+pub fn start_perp(a: &mut Perp, order_nonce: u128, order_cts: &[[u8; 32]; 5]) -> Result<ArgumentList> {
     let now = Clock::get()?;
-    let (pool, b, l, pl) = (&mut a.pool, &mut a.perp_book, &mut a.ledger, &a.perp_ledger);
-    require!(!pool.exit_mode, PoolError::ExitMode);
-    pool.require_legacy()?; // Positions still margin from a legacy ledger.
-    require!(pool.settle_since == 0 && !pool.closing, PoolError::Settling);
-    require!(now.unix_timestamp >= b.starts_at, PoolError::PerpsNotStarted);
-    // Humans first: the delegate can't trade perps. The circuit has the same rule.
-    require_keys_eq!(a.payer.key(), l.owner, PoolError::NotAuthorized);
-    l.authorize_order(pool.key(), a.payer.key(), order_pubkey, now.unix_timestamp, false)?;
+    // Humans first: the delegate can't trade perps.
+    require_keys_eq!(a.payer.key(), a.holder.owner, PoolError::NotAuthorized);
+    a.perp_ledger.require_no_payout()?;
+    require!(now.unix_timestamp >= a.perp_book.starts_at, PoolError::PerpsNotStarted);
+    let others = [settled_to(&a.unsettled_quote), settled_to(&a.unsettled_base)];
+    let key = a.holder.x25519;
+    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, false, a.payer.key(), a.computation_account.key(), key, OrderKind::Perp)?;
+    a.perp_ledger.to_slot = s.elsewhere;
+    let (pool, b, pl) = (&a.pool, &mut a.perp_book, &a.perp_ledger);
     let (ask, bid) = b.quotes(pool, now.unix_timestamp)?;
     let (index_quote, index_base) = b.indexes(now.unix_timestamp);
     if !b.seeded {
         require!(b.seeding_since == 0, PoolError::Pending);
         b.seeding_since = now.slot;
     }
-    l.pending_since = now.slot;
-    l.swap_epoch = pool.epoch + 1;
-    pool.orders_in_epoch += 1;
-    pool.swaps_pending += 1;
 
-    let mut args = ArgBuilder::new()
-        .packed_account(l.key(), ENC_OFFSET, BAL_LEN)
-        .packed_account(pl.key(), ENC_OFFSET, POS_LEN)
-        .x25519_pubkey(order_pubkey)
-        .plaintext_u128(order_nonce)
+    let mut args = order_args(a.balance_quote.key(), a.balance_base.key(), None, key, order_nonce)
         .encrypted_u8(order_cts[0])
         .encrypted_u8(order_cts[1])
         .encrypted_bool(order_cts[2])
         .encrypted_u64(order_cts[3])
-        .encrypted_u64(order_cts[4])
-        .x25519_pubkey(l.x25519)
-        .x25519_pubkey(l.agent_key())
+        .encrypted_u64(order_cts[4]);
+    args = state_args(args, &a.holder, pool.key(), &s)
         .x25519_pubkey(b.keeper_x25519)
-        .packed_account(pool.key(), ENC_OFFSET, FLOW_LEN)
+        .packed_account(pl.key(), ENC_OFFSET, POS_LEN)
         .packed_account(b.key(), ENC_OFFSET, BOOK_LEN)
         .plaintext_bool(!pl.used)
         .plaintext_bool(!b.seeded)
-        .plaintext_bool(false);
+        .plaintext_bool(s.elsewhere);
     let m = &b.params.markets;
     for v in ask.into_iter().chain(bid).chain(m.iter().map(|m| m.max_leverage_x100 as u64)).chain(b.open_caps()) {
         args = args.plaintext_u64(v);
@@ -754,45 +798,35 @@ pub fn start_perp(a: &mut Perp, order_pubkey: [u8; 32], order_nonce: u128, order
 
 /// `liquidate`'s checks and argument list.
 ///
-/// It doesn't wait for the owner's other requests: an owner who always kept one in flight could otherwise
-/// never be liquidated. That is safe because the cluster runs computations on the same accounts one at a
-/// time, each reading what the last one wrote. A withdrawal is the exception: it could pay out a refund
-/// that is still in the reserve until the epoch settles. Waiting for it isn't safe either, since an owner
-/// can make one that never lands (close its destination). So it is cancelled: its amount is cleared, and
-/// its callback then changes nothing.
+/// Nothing the owner does can hold it up: it never touches their balances, and it doesn't wait for their
+/// other request. That is safe because the cluster runs computations on the same accounts one at a time,
+/// each reading what the last one wrote.
 #[inline(never)]
 pub fn start_liquidation(a: &mut Liquidate) -> Result<ArgumentList> {
     let now = Clock::get()?;
-    let (pool, b, l, pl) = (&mut a.pool, &a.perp_book, &mut a.ledger, &mut a.perp_ledger);
-    require!(!pool.exit_mode, PoolError::ExitMode);
-    pool.require_legacy()?; // Positions still margin from a legacy ledger.
+    let (pool, b, pl) = (&mut a.pool, &a.perp_book, &mut a.perp_ledger);
+    require!(!a.hub.exit_mode && !pool.exit_mode, PoolError::ExitMode);
     // Not while a settle is in flight. While one is only waiting for orders to land, the keeper still may.
     require!(pool.settle_since == 0, PoolError::Settling);
     if a.payer.key() != b.keeper {
-        // A check makes the owner wait to withdraw, so a stranger gets one now and then, not a stream.
+        // Each check holds up the settle until it lands, so a stranger gets one now and then, not a stream.
         require!(!pool.closing, PoolError::Settling);
         require!(now.slot >= pl.last_check_slot.saturating_add(b.params.liq_cooldown_slots), PoolError::LiquidationCooldown);
-        // Nor may a stranger cancel a withdrawal that simply hasn't landed yet.
-        require!(l.pending_withdraw == 0 || now.slot >= l.pending_since.saturating_add(b.params.liq_cooldown_slots), PoolError::Pending);
     }
     require!(pl.used && b.seeded, PoolError::NoPosition);
-    require!(pl.liquidating_since == 0 && l.swap_epoch & LIQUIDATING == 0, PoolError::Pending);
+    pl.require_no_payout()?;
+    require!(pl.liquidating_since == 0, PoolError::Pending);
     let mids = b.liquidation_mids(pool, now.unix_timestamp)?;
     let (index_quote, index_base) = b.indexes(now.unix_timestamp);
     pl.last_check_slot = now.slot;
-    // Counted as an order, so the epoch settles and lets the owner withdraw again.
-    pool.orders_in_epoch += 1;
-    l.pending_withdraw = 0;
-    pl.prior_swap_epoch = l.swap_epoch;
     pl.liquidating_since = now.slot;
-    l.swap_epoch = LIQUIDATING | pl.slot as u64;
+    // Counted as an order, so the epoch settles and the payout can be collected.
+    pool.orders_in_epoch += 1;
     pool.swaps_pending += 1;
 
     let mut args = ArgBuilder::new()
-        .packed_account(l.key(), ENC_OFFSET, BAL_LEN)
         .packed_account(pl.key(), ENC_OFFSET, POS_LEN)
-        .x25519_pubkey(l.x25519)
-        .x25519_pubkey(l.agent_key())
+        .x25519_pubkey(a.holder.x25519)
         .x25519_pubkey(b.keeper_x25519)
         .packed_account(pool.key(), ENC_OFFSET, FLOW_LEN)
         .packed_account(b.key(), ENC_OFFSET, BOOK_LEN);
@@ -805,53 +839,134 @@ pub fn start_liquidation(a: &mut Liquidate) -> Result<ArgumentList> {
     Ok(args.build())
 }
 
-/// The accounts both callbacks write are the ones the queue call named; check they belong together.
-fn check_callback(l: &Account<Ledger>, pl: &Account<PerpLedger>, pool: &Account<Pool>, b: &Account<PerpBook>) -> Result<()> {
-    require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
-    require_keys_eq!(pl.ledger, l.key(), PoolError::WrongAccount);
+/// `collect`'s checks and argument list. It takes the holder's one request, naming no pool, as a deposit
+/// does: so it works while the pool is in exit mode, and nothing it does is part of the pool's epoch.
+#[inline(never)]
+pub fn start_collect(a: &mut Collect) -> Result<ArgumentList> {
+    let (pool, h) = (&a.pool, &mut a.holder);
+    require!(a.payer.key() == h.owner || a.payer.key() == a.perp_book.keeper, PoolError::NotAuthorized);
+    require!(!a.hub.exit_mode, PoolError::ExitMode);
+    require!(h.pending_since == 0, PoolError::Pending);
+    require!(a.perp_ledger.payout_settled(pool.epoch)?, PoolError::Unsettled);
+    a.balance_quote.check(h.owner, pool.quote_mint)?;
+    a.balance_base.check(h.owner, pool.base_mint)?;
+    h.begin(Clock::get()?.slot, Pubkey::default(), a.computation_account.key());
+    let mut args = ArgBuilder::new()
+        .packed_account(a.balance_quote.key(), ENC_OFFSET, PACKED_ONE)
+        .packed_account(a.balance_base.key(), ENC_OFFSET, PACKED_ONE)
+        .packed_account(a.perp_ledger.key(), ENC_OFFSET, POS_LEN)
+        .x25519_pubkey(h.x25519)
+        .x25519_pubkey(h.agent_key());
+    for (b, other) in [(&a.balance_quote, &a.unsettled_quote), (&a.balance_base, &a.unsettled_base)] {
+        // As a deposit: a balance still unsettled keeps its owed amounts as they are.
+        let reset = b.settled(&[Some((pool.key(), pool.epoch)), settled_to(other)]).unwrap_or(false);
+        args = args.plaintext_bool(!b.funded).plaintext_bool(reset);
+    }
+    Ok(args.build())
+}
+
+/// The accounts the callbacks write are the ones the queue call named; check they belong together.
+fn check_callback(pl: &Account<PerpLedger>, pool: &Account<Pool>, b: &Account<PerpBook>) -> Result<()> {
+    require_keys_eq!(pl.pool, pool.key(), PoolError::WrongAccount);
     require_keys_eq!(b.pool, pool.key(), PoolError::WrongAccount);
     Ok(())
 }
 
-pub fn finish_perp(a: &mut PerpV3Callback, raw: &[u8]) -> Result<()> {
-    check_callback(&a.ledger, &a.perp_ledger, &a.pool, &a.perp_book)?;
+/// Land an order. `raw` is None when the computation failed: the order never happened, and everything
+/// queueing it held is let go, the book's first order included.
+#[inline(never)]
+pub fn finish_perp(a: &mut PerpV5Callback, raw: Option<&[u8]>) -> Result<()> {
+    check_callback(&a.perp_ledger, &a.pool, &a.perp_book)?;
+    require_keys_eq!(a.perp_ledger.holder, a.holder.key(), PoolError::WrongAccount);
+    a.balance_quote.check(a.holder.owner, a.pool.quote_mint)?;
+    a.balance_base.check(a.holder.owner, a.pool.base_mint)?;
+    if !request_answered(&mut a.hub, &a.holder, a.computation_account.key(), raw.is_some())? {
+        return Ok(());
+    }
+    require_keys_eq!(a.holder.pending_pool, a.pool.key(), PoolError::WrongAccount);
+    a.holder.clear_pending();
     if a.pool.exit_mode {
         return Ok(());
     }
-    land_position(&mut a.ledger, &mut a.perp_ledger, &mut a.pool, &mut a.perp_book, raw)?;
-    a.perp_book.seeded = true;
-    a.perp_book.seeding_since = 0;
-    a.pool.last_callback_slot = Clock::get()?.slot;
     a.pool.swaps_pending = a.pool.swaps_pending.saturating_sub(1);
-    a.ledger.clear_pending();
+    a.perp_book.seeding_since = 0;
+    let Some(mut raw) = raw else {
+        emit!(RequestFailed { holder: a.holder.key() });
+        return Ok(());
+    };
+    let raw = &mut raw;
+    let paid_to_slot = land_position(&mut a.perp_ledger, &mut a.pool, &mut a.perp_book, raw)?;
+    a.perp_book.seeded = true;
+    let unsettled = a.pool.epoch + 1;
+    if paid_to_slot {
+        a.perp_ledger.hold_payout(a.pool.epoch);
+    }
+    // Otherwise the balances are another pool's until it settles, and the circuit left them alone.
+    if !a.perp_ledger.to_slot {
+        land_balances(&mut a.balance_quote, &mut a.balance_base, raw)?;
+        for b in [&mut a.balance_quote, &mut a.balance_base] {
+            b.unsettled_pool = a.pool.key();
+            b.unsettled_epoch = unsettled;
+        }
+    }
+    a.pool.last_callback_slot = Clock::get()?.slot;
     emit!(PerpUpdated { perp_ledger: a.perp_ledger.key(), commitment: a.perp_ledger.commitment });
     Ok(())
 }
 
-pub fn finish_liquidation(a: &mut LiquidateV3Callback, raw: &[u8]) -> Result<()> {
-    check_callback(&a.ledger, &a.perp_ledger, &a.pool, &a.perp_book)?;
-    if a.pool.exit_mode {
+#[inline(never)]
+pub fn finish_liquidation(a: &mut LiquidateV5Callback, raw: Option<&[u8]>) -> Result<()> {
+    check_callback(&a.perp_ledger, &a.pool, &a.perp_book)?;
+    if a.hub.exit_mode {
         return Ok(());
     }
-    // The last output byte: whether it was underwater. If not, the balance and position stay as they are.
+    let slot = Clock::get()?.slot;
+    if raw.is_some() {
+        a.hub.succeeded(slot);
+    }
+    if a.pool.exit_mode || a.perp_ledger.liquidating_since == 0 {
+        return Ok(());
+    }
+    a.perp_ledger.liquidating_since = 0;
+    a.pool.swaps_pending = a.pool.swaps_pending.saturating_sub(1);
+    let Some(mut raw) = raw else {
+        emit!(LiquidationFailed { perp_ledger: a.perp_ledger.key() });
+        return Ok(());
+    };
+    // The last output byte: whether it was underwater. If not, the position stays as it is.
     let liquidated = raw.last() == Some(&1);
     if liquidated {
-        land_position(&mut a.ledger, &mut a.perp_ledger, &mut a.pool, &mut a.perp_book, raw)?;
+        land_position(&mut a.perp_ledger, &mut a.pool, &mut a.perp_book, &mut raw)?;
+        a.perp_ledger.hold_payout(a.pool.epoch);
     } else {
         land_keeper_copy(&mut a.perp_ledger, raw)?;
     }
-    let mark = LIQUIDATING | a.perp_ledger.slot as u64;
-    let unsettled = a.pool.epoch + 1;
-    if liquidated {
-        // The refund reaches custody when this epoch settles. Another slot's mark already waits longer.
-        a.ledger.swap_epoch = if a.ledger.swap_epoch == mark { unsettled } else { a.ledger.swap_epoch.max(unsettled) };
-    } else if a.ledger.swap_epoch == mark {
-        a.ledger.swap_epoch = a.perp_ledger.prior_swap_epoch;
-    }
-    a.perp_ledger.liquidating_since = 0;
-    a.pool.last_callback_slot = Clock::get()?.slot;
-    a.pool.swaps_pending = a.pool.swaps_pending.saturating_sub(1);
+    a.pool.last_callback_slot = slot;
     emit!(LiquidationChecked { perp_ledger: a.perp_ledger.key(), liquidated });
+    Ok(())
+}
+
+#[inline(never)]
+pub fn finish_collect(a: &mut CollectV5Callback, raw: Option<&[u8]>) -> Result<()> {
+    require_keys_eq!(a.perp_ledger.holder, a.holder.key(), PoolError::WrongAccount);
+    for b in [&a.balance_quote, &a.balance_base] {
+        require_keys_eq!(b.owner, a.holder.owner, PoolError::WrongAccount);
+    }
+    if !request_answered(&mut a.hub, &a.holder, a.computation_account.key(), raw.is_some())? {
+        return Ok(());
+    }
+    a.holder.clear_pending();
+    let Some(mut raw) = raw else {
+        emit!(RequestFailed { holder: a.holder.key() });
+        return Ok(());
+    };
+    // The owner took it publicly while this was in flight (`exit_payout`): crediting it too would pay twice.
+    if !a.perp_ledger.payout_pending || a.perp_ledger.exited {
+        return Ok(());
+    }
+    land_balances(&mut a.balance_quote, &mut a.balance_base, &mut raw)?;
+    a.perp_ledger.collected();
+    emit!(PayoutCollected { perp_ledger: a.perp_ledger.key() });
     Ok(())
 }
 
@@ -927,9 +1042,9 @@ pub struct InitPerpLedger<'info> {
     pub pool: Box<Account<'info, Pool>>,
     #[account(seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump = perp_book.bump)]
     pub perp_book: Box<Account<'info, PerpBook>>,
-    #[account(seeds = [LEDGER_SEED, pool.key().as_ref(), owner.key().as_ref()], bump = ledger.bump)]
-    pub ledger: Box<Account<'info, Ledger>>,
-    #[account(init, payer = owner, space = 8 + PerpLedger::INIT_SPACE, seeds = [PERP_LEDGER_SEED, ledger.key().as_ref(), &[slot]], bump)]
+    #[account(seeds = [HOLDER_SEED, owner.key().as_ref()], bump = holder.bump)]
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(init, payer = owner, space = 8 + PerpLedger::INIT_SPACE, seeds = [PERP_LEDGER_SEED, pool.key().as_ref(), owner.key().as_ref(), &[slot]], bump)]
     pub perp_ledger: Box<Account<'info, PerpLedger>>,
     pub system_program: Program<'info, System>,
 }
@@ -942,6 +1057,8 @@ pub struct ExitPerp<'info> {
     pub perp_book: Box<Account<'info, PerpBook>>,
     #[account(mut, has_one = owner @ PoolError::NotAuthorized, has_one = pool @ PoolError::WrongAccount)]
     pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    pub balance_quote: Box<Account<'info, Balance>>,
+    pub balance_base: Box<Account<'info, Balance>>,
     #[account(mut, address = pool.reserve_base @ PoolError::WrongAccount)]
     pub reserve_base: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = pool.reserve_quote @ PoolError::WrongAccount)]
@@ -953,61 +1070,136 @@ pub struct ExitPerp<'info> {
     pub token_program: Program<'info, Token>,
 }
 
+/// Anything paid from a pool's reserve in exit mode waits until the owner's balances are settled there:
+/// collateral from the epoch that never settled is still in the hub until `exit_settle_balance` moves it, and
+/// paying it first would take the LPs' money.
+fn require_settled_here(pool: &Account<Pool>, owner: Pubkey, quote: &Balance, base: &Balance) -> Result<()> {
+    quote.check(owner, pool.quote_mint)?;
+    base.check(owner, pool.base_mint)?;
+    for b in [quote, base] {
+        require!(b.settled(&[Some((pool.key(), pool.epoch))]) != Some(false), PoolError::Unsettled);
+    }
+    Ok(())
+}
+
+/// What the reserve can pay of (quote, base): quote it is short of is paid in base instead.
+fn from_reserve(p: &Pool, quote: u64, base: u64, reserve_quote: u64, reserve_base: u64) -> Result<(u64, u64)> {
+    let base = base.min(reserve_base);
+    let (quote, more_base) = p.split_value(quote, false, reserve_quote, reserve_base - base)?;
+    Ok((quote, base + more_base))
+}
+
 impl ExitPerp<'_> {
-    /// Pay a position out of the reserve at the frozen prices, never from custody, which backs balances.
-    /// Quote the reserve is short of is paid in base instead.
+    /// Pay a position out of the reserve at the frozen prices, never from the hub, which backs balances.
     pub fn close(&mut self, pos: &Position, salt: u128) -> Result<()> {
         let p = &self.pool;
         require!(p.exit_mode, PoolError::NotExitMode);
         require!(!self.perp_ledger.exited, PoolError::AlreadyExited);
-        require!(self.perp_ledger.used && pos.size > 0, PoolError::NoPosition);
+        require!(self.perp_ledger.used && !self.perp_ledger.payout_pending && pos.size > 0, PoolError::NoPosition);
         require!(position_commitment(pos, salt) == self.perp_ledger.commitment, PoolError::BadOpening);
-        let mids = self.perp_book.mids(p);
-        let (quote, base) = self.perp_book.exit_payout(pos, &mids)?;
-        let base = base.min(self.reserve_base.amount);
-        let (quote, more_base) = p.split_value(quote, false, self.reserve_quote.amount, self.reserve_base.amount - base)?;
-        let base = base + more_base;
+        require_settled_here(p, self.owner.key(), &self.balance_quote, &self.balance_base)?;
+        let (quote, base) = self.perp_book.exit_payout(pos, &self.perp_book.mids(p))?;
+        let (quote, base) = from_reserve(p, quote, base, self.reserve_quote.amount, self.reserve_base.amount)?;
         self.perp_ledger.exited = true;
         if self.perp_ledger.epoch <= p.epoch {
             self.perp_book.remove(pos);
         }
-        let signer = p.signer();
-        let seeds = signer.seeds();
-        for (from, to, amount) in [(&self.reserve_quote, &self.owner_quote, quote), (&self.reserve_base, &self.owner_base, base)] {
-            if amount > 0 {
-                let accounts = Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: self.pool.to_account_info() };
-                token::transfer(CpiContext::new_with_signer(self.token_program.key(), accounts, &[&seeds]), amount)?;
-            }
-        }
+        pool_transfer(&self.token_program, p, self.reserve_quote.to_account_info(), self.owner_quote.to_account_info(), quote)?;
+        pool_transfer(&self.token_program, p, self.reserve_base.to_account_info(), self.owner_base.to_account_info(), base)?;
         emit!(PerpExited { perp_ledger: self.perp_ledger.key(), quote, base });
         Ok(())
     }
 }
 
-comp_def_accounts!(InitPerpCompDef, "perp_v3");
-comp_def_accounts!(InitLiquidateCompDef, "liquidate_v3");
+#[derive(Accounts)]
+pub struct ExitPayout<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds = [HUB_SEED], bump = hub.bump)]
+    pub hub: Box<Account<'info, Hub>>,
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, has_one = owner @ PoolError::NotAuthorized, has_one = pool @ PoolError::WrongAccount)]
+    pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    pub balance_quote: Box<Account<'info, Balance>>,
+    pub balance_base: Box<Account<'info, Balance>>,
+    #[account(mut, seeds = [HUB_CUSTODY_SEED, pool.base_mint.as_ref()], bump)]
+    pub custody_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, seeds = [HUB_CUSTODY_SEED, pool.quote_mint.as_ref()], bump)]
+    pub custody_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut, address = pool.reserve_base @ PoolError::WrongAccount)]
+    pub reserve_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, address = pool.reserve_quote @ PoolError::WrongAccount)]
+    pub reserve_quote: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = owner_base.owner == owner.key() && owner_base.mint == pool.base_mint @ PoolError::WrongAccount)]
+    pub owner_base: Box<Account<'info, TokenAccount>>,
+    #[account(mut, constraint = owner_quote.owner == owner.key() && owner_quote.mint == pool.quote_mint @ PoolError::WrongAccount)]
+    pub owner_quote: Box<Account<'info, TokenAccount>>,
+    pub token_program: Program<'info, Token>,
+}
+
+impl ExitPayout<'_> {
+    /// Pay a payout nobody collected, from where its tokens are: the hub if its epoch settled, else still
+    /// the reserve. The hub's side also works in hub exit mode, when `collect` no longer can.
+    pub fn pay(&mut self, quote: u64, base: u64, salt: u128) -> Result<()> {
+        let (p, pl) = (&self.pool, &self.perp_ledger);
+        require!(p.exit_mode || self.hub.exit_mode, PoolError::NotExitMode);
+        let settled = pl.payout_settled(p.epoch)?;
+        let held = Position { market: 0, is_long: true, size: 0, entry_price: base, collateral: quote, borrow_index: 0 };
+        require!(position_commitment(&held, salt) == pl.commitment, PoolError::BadOpening);
+        let t = &self.token_program;
+        let (to_quote, to_base) = (self.owner_quote.to_account_info(), self.owner_base.to_account_info());
+        let (quote, base) = if settled {
+            hub_transfer(t, &self.hub, self.custody_quote.to_account_info(), to_quote, quote)?;
+            hub_transfer(t, &self.hub, self.custody_base.to_account_info(), to_base, base)?;
+            (quote, base)
+        } else {
+            require!(p.exit_mode, PoolError::NotExitMode);
+            require_settled_here(p, self.owner.key(), &self.balance_quote, &self.balance_base)?;
+            let (quote, base) = from_reserve(p, quote, base, self.reserve_quote.amount, self.reserve_base.amount)?;
+            pool_transfer(t, p, self.reserve_quote.to_account_info(), to_quote, quote)?;
+            pool_transfer(t, p, self.reserve_base.to_account_info(), to_base, base)?;
+            (quote, base)
+        };
+        self.perp_ledger.exited = true;
+        self.perp_ledger.payout_pending = false;
+        emit!(PerpExited { perp_ledger: self.perp_ledger.key(), quote, base });
+        Ok(())
+    }
+}
+
+comp_def_accounts!(InitPerpCompDef, "perp_v5");
+comp_def_accounts!(InitLiquidateCompDef, "liquidate_v5");
+comp_def_accounts!(InitCollectCompDef, "collect_v5");
 comp_def_accounts!(InitSettlePerpEpochCompDef, "settle_epoch_v3");
 
-queue_accounts!(Perp, "perp_v3", COMP_DEF_OFFSET_PERP, payer, {
+queue_accounts!(Perp, "perp_v5", COMP_DEF_OFFSET_PERP, payer, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
+    #[account(seeds = [HUB_SEED], bump = hub.bump)]
+    pub hub: Box<Account<'info, Hub>>,
     #[account(mut)]
-    pub ledger: Box<Account<'info, Ledger>>,
-    #[account(mut, has_one = ledger @ PoolError::WrongAccount)]
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(mut, has_one = holder @ PoolError::WrongAccount, has_one = pool @ PoolError::WrongAccount)]
     pub perp_ledger: Box<Account<'info, PerpLedger>>,
     #[account(mut, has_one = pool @ PoolError::WrongAccount)]
     pub perp_book: Box<Account<'info, PerpBook>>,
+    pub balance_quote: Box<Account<'info, Balance>>,
+    pub balance_base: Box<Account<'info, Balance>>,
+    /// Each balance's unsettled pool, when it is another one, to show whether its epoch has settled.
+    pub unsettled_quote: Option<Box<Account<'info, Pool>>>,
+    pub unsettled_base: Option<Box<Account<'info, Pool>>>,
     #[account(address = pool.reserve_base @ PoolError::WrongAccount)]
     pub reserve_base: Box<Account<'info, TokenAccount>>,
     #[account(address = pool.reserve_quote @ PoolError::WrongAccount)]
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
 });
-queue_accounts!(Liquidate, "liquidate_v3", COMP_DEF_OFFSET_LIQUIDATE, payer, {
+queue_accounts!(Liquidate, "liquidate_v5", COMP_DEF_OFFSET_LIQUIDATE, payer, {
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
-    #[account(mut, has_one = pool @ PoolError::WrongAccount)]
-    pub ledger: Box<Account<'info, Ledger>>,
-    #[account(mut, has_one = ledger @ PoolError::WrongAccount)]
+    #[account(seeds = [HUB_SEED], bump = hub.bump)]
+    pub hub: Box<Account<'info, Hub>>,
+    /// Only for the owner's key. Never written, so nothing the owner has in flight matters.
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(mut, has_one = holder @ PoolError::WrongAccount, has_one = pool @ PoolError::WrongAccount)]
     pub perp_ledger: Box<Account<'info, PerpLedger>>,
     #[account(has_one = pool @ PoolError::WrongAccount)]
     pub perp_book: Box<Account<'info, PerpBook>>,
@@ -1015,6 +1207,23 @@ queue_accounts!(Liquidate, "liquidate_v3", COMP_DEF_OFFSET_LIQUIDATE, payer, {
     pub reserve_base: Box<Account<'info, TokenAccount>>,
     #[account(address = pool.reserve_quote @ PoolError::WrongAccount)]
     pub reserve_quote: Box<Account<'info, TokenAccount>>,
+});
+queue_accounts!(Collect, "collect_v5", COMP_DEF_OFFSET_COLLECT, payer, {
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(seeds = [HUB_SEED], bump = hub.bump)]
+    pub hub: Box<Account<'info, Hub>>,
+    #[account(mut)]
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(has_one = holder @ PoolError::WrongAccount, has_one = pool @ PoolError::WrongAccount)]
+    pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    /// Names the keeper, the one other account that may collect.
+    #[account(has_one = pool @ PoolError::WrongAccount)]
+    pub perp_book: Box<Account<'info, PerpBook>>,
+    pub balance_quote: Box<Account<'info, Balance>>,
+    pub balance_base: Box<Account<'info, Balance>>,
+    /// Each balance's unsettled pool, when it is another one, to show whether its epoch has settled.
+    pub unsettled_quote: Option<Box<Account<'info, Pool>>>,
+    pub unsettled_base: Option<Box<Account<'info, Pool>>>,
 });
 queue_accounts!(SettlePerpEpoch, "settle_epoch_v3", COMP_DEF_OFFSET_SETTLE_PERP_EPOCH, payer, {
     #[account(mut)]
@@ -1023,25 +1232,43 @@ queue_accounts!(SettlePerpEpoch, "settle_epoch_v3", COMP_DEF_OFFSET_SETTLE_PERP_
     pub perp_book: Box<Account<'info, PerpBook>>,
 });
 
-callback_accounts!(PerpV3Callback, "perp_v3", COMP_DEF_OFFSET_PERP, {
+callback_accounts!(PerpV5Callback, "perp_v5", COMP_DEF_OFFSET_PERP, {
     #[account(mut)]
-    pub ledger: Box<Account<'info, Ledger>>,
+    pub hub: Box<Account<'info, Hub>>,
     #[account(mut)]
-    pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(mut)]
+    pub balance_quote: Box<Account<'info, Balance>>,
+    #[account(mut)]
+    pub balance_base: Box<Account<'info, Balance>>,
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub perp_ledger: Box<Account<'info, PerpLedger>>,
     #[account(mut)]
     pub perp_book: Box<Account<'info, PerpBook>>,
 });
-callback_accounts!(LiquidateV3Callback, "liquidate_v3", COMP_DEF_OFFSET_LIQUIDATE, {
+callback_accounts!(LiquidateV5Callback, "liquidate_v5", COMP_DEF_OFFSET_LIQUIDATE, {
     #[account(mut)]
-    pub ledger: Box<Account<'info, Ledger>>,
-    #[account(mut)]
-    pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    pub hub: Box<Account<'info, Hub>>,
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
     #[account(mut)]
+    pub perp_ledger: Box<Account<'info, PerpLedger>>,
+    #[account(mut)]
     pub perp_book: Box<Account<'info, PerpBook>>,
+});
+callback_accounts!(CollectV5Callback, "collect_v5", COMP_DEF_OFFSET_COLLECT, {
+    #[account(mut)]
+    pub hub: Box<Account<'info, Hub>>,
+    #[account(mut)]
+    pub holder: Box<Account<'info, Holder>>,
+    #[account(mut)]
+    pub balance_quote: Box<Account<'info, Balance>>,
+    #[account(mut)]
+    pub balance_base: Box<Account<'info, Balance>>,
+    #[account(mut)]
+    pub perp_ledger: Box<Account<'info, PerpLedger>>,
 });
 callback_accounts!(SettleEpochV3Callback, "settle_epoch_v3", COMP_DEF_OFFSET_SETTLE_PERP_EPOCH, {
     #[account(mut)]
@@ -1075,6 +1302,17 @@ pub struct LiquidationChecked {
     pub liquidated: bool,
 }
 
+/// The computation failed: nothing changed, and it can be asked for again.
+#[event]
+pub struct LiquidationFailed {
+    pub perp_ledger: Pubkey,
+}
+
+#[event]
+pub struct PayoutCollected {
+    pub perp_ledger: Pubkey,
+}
+
 #[event]
 pub struct PerpExited {
     pub perp_ledger: Pubkey,
@@ -1106,6 +1344,37 @@ mod tests {
     }
     fn book() -> PerpBook {
         PerpBook { params: params(), ..Default::default() }
+    }
+
+    /// The program cuts a result at the size Arcium's macro works out from the circuit. If that is wrong,
+    /// every callback is refused as badly signed, which only a localnet would show.
+    #[test]
+    fn results_are_the_size_the_program_reads() {
+        use arcium_anchor::HasSize;
+        let bytes = |n: usize| (0..n).map(|i| (i / 16) as u8).collect::<Vec<u8>>();
+        let at = |i: usize| (i / 16) as u8;
+
+        let mut raw = bytes(<PerpV5Output as HasSize>::SIZE);
+        let (mut pl, mut pool, mut book) = (PerpLedger::default(), Pool::default(), PerpBook::default());
+        let (mut q, mut b) = (Balance::default(), Balance::default());
+        // The flag's byte must be a valid bool.
+        let flag = <LiquidateV5Output as HasSize>::SIZE - 1;
+        raw[flag] = 1;
+        let mut left = &raw[..];
+        assert!(land_position(&mut pl, &mut pool, &mut book, &mut left).unwrap());
+        assert_eq!(raw.len() - left.len(), flag + 1);
+        land_balances(&mut q, &mut b, &mut left).unwrap();
+        assert!(left.is_empty());
+
+        let raw = bytes(<CollectV5Output as HasSize>::SIZE);
+        left = &raw[..];
+        land_balances(&mut q, &mut b, &mut left).unwrap();
+        assert!(left.is_empty());
+        // Balances, then openings, then the agent's views, then commitments; quote before base in each.
+        assert_eq!([q.bal[0][0], b.bal[0][0]], [at(16), at(64)]);
+        assert_eq!([q.opening[0][0], b.opening[0][0]], [at(144), at(256)]);
+        assert_eq!([q.agent_view[0][0], b.agent_view[0][0]], [at(368), at(448)]);
+        assert_eq!([q.commitment[0], b.commitment[0]], [at(480), at(512)]);
     }
 
     fn vectors(name: &str) -> Vec<Vec<String>> {
@@ -1254,6 +1523,30 @@ mod tests {
         b.revealed[1] = OpenInterest { long_size: 10, long_value: 7, long_collateral: 5, short_size: 3, short_value: 2, short_collateral: 1 };
         b.remove(&Position { market: 1, is_long: true, size: 4, entry_price: 1_000_000_000, collateral: 5, borrow_index: 0 });
         assert_eq!((b.revealed[1].long_size, b.revealed[1].long_value, b.revealed[1].long_collateral, b.revealed[1].short_size), (6, 3, 0, 3));
+    }
+
+    #[test]
+    fn a_payout_waits_for_its_epoch_and_blocks_the_slot_until_it_is_collected_or_paid() {
+        let mut pl = PerpLedger { used: true, ..Default::default() };
+        assert_eq!(pl.payout_settled(9).unwrap_err(), PoolError::NoPayout.into());
+        pl.require_no_payout().unwrap();
+        pl.hold_payout(4);
+        assert_eq!(pl.require_no_payout().unwrap_err(), PoolError::PayoutPending.into());
+        assert!(!pl.payout_settled(4).unwrap() && pl.payout_settled(5).unwrap());
+        pl.exited = true;
+        assert_eq!(pl.payout_settled(5).unwrap_err(), PoolError::NoPayout.into(), "paid in exit mode");
+        pl.exited = false;
+        pl.collected();
+        pl.require_no_payout().unwrap();
+        assert!(!pl.used, "the next order must ignore the stored payout");
+    }
+
+    #[test]
+    fn a_reserve_short_of_quote_pays_the_rest_in_base() {
+        let p = Pool { exit_price: 100_000_000, base_scale: 1_000_000_000, ..Default::default() };
+        assert_eq!(from_reserve(&p, 50_000_000, 7, 80_000_000, 1_000_000_000).unwrap(), (50_000_000, 7));
+        assert_eq!(from_reserve(&p, 50_000_000, 7, 20_000_000, 1_000_000_000).unwrap(), (20_000_000, 300_000_007));
+        assert_eq!(from_reserve(&p, 50_000_000, 9, 0, 5).unwrap(), (0, 5), "never more than there is");
     }
 
     #[test]

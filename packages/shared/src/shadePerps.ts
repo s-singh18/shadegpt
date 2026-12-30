@@ -5,6 +5,7 @@ import { AccountRole, type Address, type Instruction, address, getAddressEncoder
 import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { type BorrowIndexes, MARKETS, type OpenInterest, type PerpParams, type Position, U64_MAX, advanceBorrowIndex, checkPerpParams, checkPerpParamsChange, positionCommitment, swappableReserves, traderLiability } from "./perps";
 import { type PerpHolds, type PoolState, Reader, type ShadePoolConfig, type StoredOpening, expectDiscriminator, ledgerCipher, perpBookAddress, queueAccounts, x25519PublicKey } from "./shadePool";
+import { type HubPool, type Unsettled, balanceAddress, holderAddress, hubAddress, hubCustodyAddress, optional } from "./shadeHub";
 import { SYSTEM_PROGRAM, ixDiscriminator } from "./vault";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
 import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
@@ -21,8 +22,8 @@ const W = AccountRole.WRITABLE;
 const WS = AccountRole.WRITABLE_SIGNER;
 const RS = AccountRole.READONLY_SIGNER;
 
-export async function perpLedgerAddress(programId: string, ledger: string, slot: number): Promise<Address> {
-  const seeds = [utf8ToBytes("perp"), getAddressEncoder().encode(address(ledger)), Uint8Array.of(slot)];
+export async function perpLedgerAddress(programId: string, pool: string, owner: string, slot: number): Promise<Address> {
+  const seeds = [utf8ToBytes("perp"), getAddressEncoder().encode(address(pool)), getAddressEncoder().encode(address(owner)), Uint8Array.of(slot)];
   return (await getProgramDerivedAddress({ programAddress: address(programId), seeds }))[0];
 }
 
@@ -172,9 +173,9 @@ export interface PerpLedgerState {
   keeperKey: Uint8Array;
   pool: string;
   owner: string;
-  ledger: string;
+  holder: string;
   slot: number;
-  /** An order has landed here. Says nothing about whether a position is open. */
+  /** An order has landed here, and no payout has been collected since. Says nothing about whether a position is open. */
   used: boolean;
   /** The epoch of the last change. Later than `PoolState.epoch`: the revealed totals don't show it yet. */
   epoch: bigint;
@@ -182,8 +183,17 @@ export interface PerpLedgerState {
   liquidatingSince: bigint;
   /** Slot of the last liquidation check, 0 if there never was one. */
   lastCheckSlot: bigint;
+  /**
+   * What a close or a liquidation paid waits here, not in the balances. Any order is refused until it is
+   * collected (`collectIx`), which it can be once the pool's epoch reaches `payoutEpoch`.
+   */
+  payoutPending: boolean;
+  payoutEpoch: bigint;
   exited: boolean;
 }
+
+/** Whether a payout waits in this account, and its epoch has settled. */
+export const payoutSettled = (l: Pick<PerpLedgerState, "payoutPending" | "payoutEpoch">, epoch: bigint) => l.payoutPending && epoch >= l.payoutEpoch;
 
 /** Where `pool` starts in a PerpLedger account, for a getProgramAccounts filter. */
 export const PERP_LEDGER_POOL_OFFSET = 8 + (16 + 2 * 32) + (16 + 8 * 32) + (16 + 2 * 32) + 32 + 32;
@@ -199,14 +209,16 @@ export function decodePerpLedger(data: Uint8Array): PerpLedgerState {
   const commitment = r.bytes(32);
   const pool = r.key();
   const owner = r.key();
-  const ledger = r.key();
+  const holder = r.key();
   const slot = r.u8();
   const used = r.bool();
   const epoch = r.u64();
   const liquidatingSince = r.u64();
-  r.u64(); // prior_swap_epoch
   const lastCheckSlot = r.u64();
-  return { opening, commitment, keeperCopy, keeperKey, pool, owner, ledger, slot, used, epoch, liquidatingSince, lastCheckSlot, exited: r.bool() };
+  r.bool(); // to_slot
+  const payoutPending = r.bool();
+  const payoutEpoch = r.u64();
+  return { opening, commitment, keeperCopy, keeperKey, pool, owner, holder, slot, used, epoch, liquidatingSince, lastCheckSlot, payoutPending, payoutEpoch, exited: r.bool() };
 }
 
 /**
@@ -231,8 +243,13 @@ export function openKeeperCopy(l: Pick<PerpLedgerState, "keeperCopy">, cipher: R
   return pos;
 }
 
+/** What a marked slot holds for its owner (perps.rs `payout`), or null when it isn't a payout. */
+export function payoutOf(p: Position): { quote: bigint; base: bigint } | null {
+  return p.size === 0n && p.isLong ? { quote: p.collateral, base: p.entryPrice } : null;
+}
+
 export interface PositionOpening {
-  /** `size` is 0 when the slot is empty. */
+  /** `size` is 0 when the slot is empty or holds a payout (`payoutOf`). */
   position: Position;
   /** With the position, what exit mode needs (`exitPerpIx`). */
   salt: bigint;
@@ -299,7 +316,7 @@ export function perpComputeLimitIx(): Instruction {
 }
 
 /** The account for one position. An owner has `PERP_SLOTS` of them, and any can hold any market. */
-export async function initPerpLedgerIx(p: { programId: string; owner: string; pool: string; ledger: string; slot: number }): Promise<Instruction> {
+export async function initPerpLedgerIx(p: { programId: string; owner: string; pool: string; slot: number }): Promise<Instruction> {
   if (!Number.isInteger(p.slot) || p.slot < 0 || p.slot >= PERP_SLOTS) throw new Error("no such slot");
   return {
     programAddress: address(p.programId),
@@ -307,8 +324,8 @@ export async function initPerpLedgerIx(p: { programId: string; owner: string; po
       meta(p.owner, WS),
       meta(p.pool, R),
       meta(await perpBookAddress(p.programId, p.pool), R),
-      meta(p.ledger, R),
-      meta(await perpLedgerAddress(p.programId, p.ledger, p.slot), W),
+      meta(await holderAddress(p.programId, p.owner), R),
+      meta(await perpLedgerAddress(p.programId, p.pool, p.owner, p.slot), W),
       meta(SYSTEM_PROGRAM, R),
     ],
     data: data("init_perp_ledger", Uint8Array.of(p.slot)),
@@ -327,7 +344,7 @@ function perpParamsBytes(p: { params: PerpParams; feedIds: string[]; maxPriceAge
   ];
 }
 
-/** The LP authority: turn perps on for an oracle pool, for good. `keeper` liquidates, and can read every position. */
+/** The LP authority: turn perps on for an oracle pool on the hub, for good. `keeper` liquidates, and can read every position. */
 export async function initPerpsIx(p: { programId: string; lpAuthority: string; pool: string; reserveBase: string; reserveQuote: string; params: PerpParams; feedIds: string[]; maxPriceAgeSecs: bigint; liqCooldownSlots: bigint; keeper: string; keeperX25519: Uint8Array }): Promise<Instruction> {
   const bad = checkPerpParams(p.params);
   if (bad) throw new Error(bad);
@@ -362,27 +379,65 @@ export async function applyPerpParamsIx(p: { programId: string; pool: string; re
   };
 }
 
-/** Queue a sealed order (`encryptPerpOrder`). The owner only: a delegate is refused. */
-export async function perpIx(p: { cfg: ShadePoolConfig; owner: string; pool: string; ledger: string; slot: number; reserveBase: string; reserveQuote: string; offset: bigint; order: EncryptedPerpOrder }): Promise<Instruction> {
-  const { order } = p;
-  if (order.pubkey.length !== 32 || order.ciphertexts.length !== 5 || order.ciphertexts.some((c) => c.length !== 32)) throw new Error("not a sealed perps order");
+/** An owner's two hub balances and, for each still unsettled in another pool, that pool. */
+async function balanceMetas(programId: string, owner: string, pool: string, s: HubPool, b: { quote: Unsettled; base: Unsettled }) {
+  const other = (x: Unsettled) => optional(programId, x?.unsettledPool === pool ? null : x?.unsettledPool);
+  return [meta(await balanceAddress(programId, s.quoteMint, owner), R), meta(await balanceAddress(programId, s.baseMint, owner), R), other(b.quote), other(b.base)];
+}
+
+/**
+ * Queue a sealed order (`encryptPerpOrder`, under the key the owner's Holder names). The owner only: a
+ * delegate is refused. `balances` are the owner's current ones. While either is unsettled in another pool
+ * only a close goes through, and what it pays waits in the slot for `collectIx`.
+ */
+export async function perpIx(p: { cfg: ShadePoolConfig; owner: string; pool: string; poolState: HubPool; balances: { quote: Unsettled; base: Unsettled }; slot: number; offset: bigint; order: EncryptedPerpOrder }): Promise<Instruction> {
+  const { order, poolState: s } = p;
+  const id = p.cfg.programId;
+  if (order.ciphertexts.length !== 5 || order.ciphertexts.some((c) => c.length !== 32)) throw new Error("not a sealed perps order");
   return {
     programAddress: address(p.cfg.programId),
     accounts: [
-      ...(await queueAccounts(p.cfg, "perp_v3", p.offset, p.owner)),
+      ...(await queueAccounts(p.cfg, "perp_v5", p.offset, p.owner)),
       meta(p.pool, W),
-      meta(p.ledger, W),
-      meta(await perpLedgerAddress(p.cfg.programId, p.ledger, p.slot), W),
-      meta(await perpBookAddress(p.cfg.programId, p.pool), W),
-      meta(p.reserveBase, R),
-      meta(p.reserveQuote, R),
+      meta(await hubAddress(id), R),
+      meta(await holderAddress(id, p.owner), W),
+      meta(await perpLedgerAddress(id, p.pool, p.owner, p.slot), W),
+      meta(await perpBookAddress(id, p.pool), W),
+      ...(await balanceMetas(id, p.owner, p.pool, s, p.balances)),
+      meta(s.reserveBase, R),
+      meta(s.reserveQuote, R),
     ],
-    data: data("perp", u64(p.offset), order.pubkey, serializeLE(order.nonce, 16), ...order.ciphertexts),
+    data: data("perp", u64(p.offset), serializeLE(order.nonce, 16), ...order.ciphertexts),
   };
 }
 
-/** Exit mode: make one position public and be paid what closing it is worth at the frozen prices. */
-export async function exitPerpIx(p: { programId: string; owner: string; pool: string; perpLedger: string; reserveBase: string; reserveQuote: string; ownerBase: string; ownerQuote: string; opening: Pick<PositionOpening, "position" | "salt"> }): Promise<Instruction> {
+/**
+ * Move a settled payout from a position's account into its owner's balances. The owner or the pool's keeper
+ * may, once `payoutSettled`. Uses the owner's one request in flight.
+ */
+export async function collectIx(p: { cfg: ShadePoolConfig; payer: string; owner: string; pool: string; poolState: HubPool; balances: { quote: Unsettled; base: Unsettled }; perpLedger: string; offset: bigint }): Promise<Instruction> {
+  const id = p.cfg.programId;
+  return {
+    programAddress: address(id),
+    accounts: [
+      ...(await queueAccounts(p.cfg, "collect_v5", p.offset, p.payer)),
+      meta(p.pool, R),
+      meta(await hubAddress(id), R),
+      meta(await holderAddress(id, p.owner), W),
+      meta(p.perpLedger, R),
+      meta(await perpBookAddress(id, p.pool), R),
+      ...(await balanceMetas(id, p.owner, p.pool, p.poolState, p.balances)),
+    ],
+    data: data("collect", u64(p.offset)),
+  };
+}
+
+/**
+ * Exit mode: make one position public and be paid what closing it is worth at the frozen prices. Both of
+ * the owner's balances must be settled here first. Send `exitSettleBalanceIx` in the same transaction:
+ * collateral it moves in counts as the liquidity providers' until this instruction claims it.
+ */
+export async function exitPerpIx(p: { programId: string; owner: string; pool: string; poolState: HubPool; perpLedger: string; ownerBase: string; ownerQuote: string; opening: Pick<PositionOpening, "position" | "salt"> }): Promise<Instruction> {
   const { position: x, salt } = p.opening;
   return {
     programAddress: address(p.programId),
@@ -391,8 +446,10 @@ export async function exitPerpIx(p: { programId: string; owner: string; pool: st
       meta(p.pool, R),
       meta(await perpBookAddress(p.programId, p.pool), W),
       meta(p.perpLedger, W),
-      meta(p.reserveBase, W),
-      meta(p.reserveQuote, W),
+      meta(await balanceAddress(p.programId, p.poolState.quoteMint, p.owner), R),
+      meta(await balanceAddress(p.programId, p.poolState.baseMint, p.owner), R),
+      meta(p.poolState.reserveBase, W),
+      meta(p.poolState.reserveQuote, W),
       meta(p.ownerBase, W),
       meta(p.ownerQuote, W),
       meta(TOKEN_PROGRAM_ADDRESS, R),
@@ -401,14 +458,39 @@ export async function exitPerpIx(p: { programId: string; owner: string; pool: st
   };
 }
 
-/** Check one position against the stored prices, and close it if it is under water. Anyone may; only the keeper has no cooldown. */
-export async function liquidateIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; ledger: string; perpLedger: string; reserveBase: string; reserveQuote: string; offset: bigint }): Promise<Instruction> {
+/** The pool or the hub is in exit mode: make a payout public and take it, from the hub if its epoch settled, else from the pool. */
+export async function exitPayoutIx(p: { programId: string; owner: string; pool: string; poolState: HubPool; perpLedger: string; ownerBase: string; ownerQuote: string; payout: { quote: bigint; base: bigint }; salt: bigint }): Promise<Instruction> {
+  const [id, s] = [p.programId, p.poolState];
+  return {
+    programAddress: address(id),
+    accounts: [
+      meta(p.owner, RS),
+      meta(await hubAddress(id), R),
+      meta(p.pool, R),
+      meta(p.perpLedger, W),
+      meta(await balanceAddress(id, s.quoteMint, p.owner), R),
+      meta(await balanceAddress(id, s.baseMint, p.owner), R),
+      meta(await hubCustodyAddress(id, s.baseMint), W),
+      meta(await hubCustodyAddress(id, s.quoteMint), W),
+      meta(s.reserveBase, W),
+      meta(s.reserveQuote, W),
+      meta(p.ownerBase, W),
+      meta(p.ownerQuote, W),
+      meta(TOKEN_PROGRAM_ADDRESS, R),
+    ],
+    data: data("exit_payout", u64(p.payout.quote), u64(p.payout.base), serializeLE(p.salt, 16)),
+  };
+}
+
+/** Check one position against the stored prices, and close it if it is under water: what is left waits in its account for `collectIx`. Anyone may; only the keeper has no cooldown. */
+export async function liquidateIx(p: { cfg: ShadePoolConfig; payer: string; pool: string; owner: string; perpLedger: string; reserveBase: string; reserveQuote: string; offset: bigint }): Promise<Instruction> {
   return {
     programAddress: address(p.cfg.programId),
     accounts: [
-      ...(await queueAccounts(p.cfg, "liquidate_v3", p.offset, p.payer)),
+      ...(await queueAccounts(p.cfg, "liquidate_v5", p.offset, p.payer)),
       meta(p.pool, W),
-      meta(p.ledger, W),
+      meta(await hubAddress(p.cfg.programId), R),
+      meta(await holderAddress(p.cfg.programId, p.owner), R),
       meta(p.perpLedger, W),
       meta(await perpBookAddress(p.cfg.programId, p.pool), R),
       meta(p.reserveBase, R),

@@ -69,6 +69,35 @@ describe("PricePostService", () => {
     expect([sol.calls.length, perps.calls.length]).toEqual([1, 3]);
   });
 
+  it("copies perps prices into the pool, and judges freshness by the pool's own", async () => {
+    let now = 1_766_600_000_000;
+    const secs = () => Math.floor(now / 1000);
+    const at = { push: 0, pool: 0 as number | null };
+    const perps = new MockPythPoster(secs, (t) => (at.push = t));
+    let refreshes = 0;
+    const pool = { publishTime: async () => at.pool, refresh: async () => void ((refreshes += 1), (at.pool = at.push)) };
+    const svc = new PricePostService({ posters: { sol: perps, perps }, payerSecret: new Uint8Array(64), readPublishTime: async () => at.push, pool, now: () => now });
+    expect(await svc.request("a", "perps")).toEqual({ publishTime: secs(), posted: true });
+    expect([perps.calls.length, refreshes, at.pool]).toEqual([1, 1, secs()]);
+    expect(await svc.request("a", "perps")).toMatchObject({ posted: false });
+    expect([perps.calls.length, refreshes]).toEqual([1, 1]);
+    now += 60_000;
+    at.push = secs(); // someone else posted, but the pool hasn't got it
+    await svc.request("a", "perps");
+    expect([perps.calls.length, refreshes, at.pool]).toEqual([1, 2, secs()]);
+    now += 60_000;
+    await svc.request("a", "sol"); // a swap copies its own
+    expect([perps.calls.length, refreshes]).toEqual([2, 2]);
+  });
+
+  it("fails when the pool refused the prices, rather than let an order go out on old ones", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const poster = new MockPythPoster();
+    const pool = { publishTime: async () => null, refresh: async () => Promise.reject(new Error("StalePrice")) };
+    const svc = new PricePostService({ posters: { sol: poster, perps: poster }, payerSecret: new Uint8Array(64), readPublishTime: async () => null, pool });
+    await expect(svc.request("a", "perps")).rejects.toMatchObject({ status: 502 });
+  });
+
   it("caps requests per account", async () => {
     const t = setup();
     for (let i = 0; i < MAX_REQUESTS_PER_ACCOUNT_PER_MIN; i++) await t.svc.request("a");

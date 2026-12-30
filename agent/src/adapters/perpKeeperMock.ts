@@ -1,7 +1,8 @@
 // An in-memory perps pool for the liquidation keeper (CLAUDE.md rule 5): real Rescue-sealed keeper copies
 // under a mock MXE key, the program's refusals the keeper can meet, and a cluster that lands one
-// liquidation at a time, as Arcium does for computations that share accounts. It models no balances.
-import { DEVNET_PERP_PARAMS, EMPTY_OI, type PerpParams, type Position, borrowIndexFor, isLiquidatable } from "@shade/shared/perps";
+// liquidation at a time, as Arcium does for computations that share accounts. It models no balances: a
+// collected payout is only marked as gone.
+import { DEVNET_PERP_PARAMS, EMPTY_OI, NO_POSITION, type PerpParams, type Position, borrowIndexFor, isLiquidatable } from "@shade/shared/perps";
 import { type PerpBookState, indexesAt, liquidationMids } from "@shade/shared/shadePerps";
 import { DEVNET_APP_POOL_PARAMS, type PoolState, ledgerCipher } from "@shade/shared/shadePool";
 import { solanaAddress } from "@shade/shared";
@@ -28,6 +29,10 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
   readonly queued: string[] = [];
   /** Queued and not landed. */
   readonly queue: string[] = [];
+  /** Payouts collected, in order. */
+  readonly collected: string[] = [];
+  /** Owners with a request in flight. */
+  readonly busyOwners = new Set<string>();
   claimed = 0;
   currentSlot = 1_000n;
   failNext = 0;
@@ -39,7 +44,7 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
     params: PerpParams = DEVNET_PERP_PARAMS,
   ) {
     this.oracle = [...mids];
-    const state = { ...DEVNET_APP_POOL_PARAMS, price: mids[0]!, confBps: 5, pricePublishTime: time, exitMode: false, settleSince: 0n, closing: false, reserveBase: "", reserveQuote: "" } as unknown as PoolState;
+    const state = { ...DEVNET_APP_POOL_PARAMS, price: mids[0]!, confBps: 5, pricePublishTime: time, exitMode: false, epoch: 1n, settleSince: 0n, closing: false, reserveBase: "", reserveQuote: "" } as unknown as PoolState;
     this.pool = { address: "MockPoo1111111111111111111111111111111111111", state, reserves: { base: 0n, quote: 0n }, perps: null };
     this.book = {
       pool: this.pool.address,
@@ -71,7 +76,7 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
   }
 
   /** Put a position on chain, its keeper copy sealed to `sealTo` (the current keeper by default). */
-  open(address: string, p: Partial<Position> & { size: bigint; collateral: bigint }, o: { ledger?: string; sealTo?: Uint8Array } = {}): void {
+  open(address: string, p: Partial<Position> & { size: bigint; collateral: bigint }, o: { owner?: string; sealTo?: Uint8Array } = {}): void {
     const market = p.market ?? 0;
     const position: Position = { market, isLong: true, entryPrice: this.book.prices[market]!.price, borrowIndexAtOpen: 0n, ...p };
     position.borrowIndexAtOpen = p.borrowIndexAtOpen ?? borrowIndexFor(position, this.book.indexes, this.book.params);
@@ -85,9 +90,11 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
         epoch: 0n,
         lastCheckSlot: 0n,
         keeperCopy: this.seal(position, keeperKey),
-        keeperKey, pool: this.pool.address, owner: `owner-${address}`, ledger: o.ledger ?? `ledger-${address}`, slot: 0,
+        keeperKey, pool: this.pool.address, owner: o.owner ?? `owner-${address}`, holder: `holder-${address}`, slot: 0,
         used: true,
         liquidatingSince: 0n,
+        payoutPending: false,
+        payoutEpoch: 0n,
         exited: false,
       },
     });
@@ -130,7 +137,8 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
     }
     const a = this.accounts.get(target.address)!;
     if (this.pool.state.settleSince !== 0n) throw new PoolRefusal("Settling");
-    if ([...this.accounts.values()].some((x) => x.state.ledger === a.state.ledger && x.state.liquidatingSince !== 0n)) throw new PoolRefusal("Pending");
+    if (a.state.liquidatingSince !== 0n) throw new PoolRefusal("Pending");
+    if (a.state.payoutPending) throw new PoolRefusal("PayoutPending");
     if (!liquidationMids(this.book, this.pool.state, this.time)) throw new PoolRefusal("StalePrice");
     a.state.liquidatingSince = this.currentSlot;
     this.queued.push(a.address);
@@ -145,12 +153,28 @@ export class MockPerpKeeperVenue implements PerpKeeperVenue {
     const a = this.accounts.get(address)!;
     const mids = liquidationMids(this.book, this.pool.state, this.time)!;
     if (isLiquidatable(a.position, mids[a.position.market]!, indexesAt(this.book, this.time), this.book.params)) {
-      a.position = { ...a.position, size: 0n };
+      a.position = { ...NO_POSITION, isLong: true }; // a payout, of nothing
+      a.state.payoutPending = true;
+      a.state.payoutEpoch = this.pool.state.epoch + 1n;
       this.liquidated.push(address);
     }
     a.state.liquidatingSince = 0n;
     a.state.keeperKey = this.book.keeperX25519;
     a.state.keeperCopy = this.seal(a.position, a.state.keeperKey);
+  }
+
+  /** The pool's epoch settles. */
+  settle(): void {
+    this.pool.state.epoch += 1n;
+  }
+
+  async collect(_secret: Uint8Array, pool: PoolView, target: PerpAccount) {
+    const { state } = this.accounts.get(target.address)!;
+    if (this.busyOwners.has(state.owner)) return null;
+    if (!state.payoutPending || pool.state.epoch < state.payoutEpoch) throw new PoolRefusal("NoPayout");
+    Object.assign(state, { payoutPending: false, used: false });
+    this.collected.push(target.address);
+    return { offset: 1_000n + BigInt(this.collected.length) };
   }
 
   async claimRent(): Promise<boolean> {

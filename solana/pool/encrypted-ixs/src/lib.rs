@@ -615,40 +615,62 @@ mod circuits {
         (quote, base)
     }
 
+    /// A closed position's money, waiting in its slot for `collect_v5`: size 0 and `is_long` set, with the
+    /// quote in `collateral` and the base in `entry`. An empty slot has `is_long` clear, so a payout of zero
+    /// is still told apart from it, and an open queued before a liquidation landed can't overwrite one.
+    fn payout_slot(quote: u128, base: u128) -> Position {
+        Position { market: 0, is_long: true, size: 0, entry: base as u64, collateral: quote as u64, borrow_idx: 0 }
+    }
+
+    fn is_payout(p: &Position) -> bool {
+        p.size == 0 && p.is_long
+    }
+
     /// Open, close or add collateral (perps.ts `openPosition`, `closePosition`, `addCollateral`).
     /// Nothing per order is revealed except the two new commitments. Refused, with nothing changed
     /// and only the openings saying so, when any check fails: never reduced.
     ///
-    /// `fresh_pos`: the position account's first use (ignore its stored bytes). `fresh_book`: the
-    /// pool's first perp op. `is_delegate`: refused in v1 (humans first).
+    /// `fresh_pos`: the position account's first use, or its first since a payout was collected (ignore
+    /// its stored bytes). `fresh_book`: the pool's first perp op. Only the owner can queue one.
+    ///
+    /// `to_slot`: a balance is still settling in another pool, so neither may change. Only a close can go
+    /// through then, and it pays into the position's slot. `paid_to_slot` is revealed: true for such a
+    /// close, and always false without `to_slot`, when it says nothing about the order.
+    ///
+    /// The position, flow and book come first, in liquidate_v5's order, so one function lands both.
     #[instruction]
-    pub fn perp_v3(
-        stored: Enc<Mxe, Balances>,
-        stored_pos: Enc<Mxe, Pack<Position>>,
+    pub fn perp_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
         order: Enc<Shared, PerpOrder>,
         owner_key: ArcisX25519Pubkey,
         agent_key: ArcisX25519Pubkey,
-        keeper_key: ArcisX25519Pubkey,
         flow_in: Enc<Mxe, Flow>,
+        st_quote: BalState,
+        st_base: BalState,
+        keeper_key: ArcisX25519Pubkey,
+        stored_pos: Enc<Mxe, Pack<Position>>,
         book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         fresh_pos: bool,
         fresh_book: bool,
-        is_delegate: bool,
+        to_slot: bool,
         mp: MarketPublic,
         pp: PerpPublic,
     ) -> (
-        Enc<Mxe, Balances>,
-        Enc<Shared, Opening>,
-        Enc<Shared, Opening>,
         Enc<Mxe, Pack<Position>>,
         Enc<Shared, PositionOpening>,
         Enc<Shared, Pack<Position>>,
         Enc<Mxe, Flow>,
         Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         [u8; 32],
-        [u8; 32],
+        bool,
+        [Enc<Mxe, Pack<Bal>>; 2],
+        [Enc<Shared, Pack<BalOpening>>; 2],
+        [Enc<Shared, Pack<BalView>>; 2],
+        [[u8; 32]; 2],
     ) {
-        let mut b = stored.to_arcis();
+        let q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let b = load_bal(stored_base.to_arcis().unpack(), st_base);
         let o = order.to_arcis();
         let mut f = flow_in.to_arcis();
         let sp = stored_pos.to_arcis().unpack();
@@ -681,15 +703,16 @@ mod circuits {
         let locked_base = if base_backed { t_base + size } else { t_base };
         let open_owed = t_coll + coll + locked_quote;
         let open_in = (f.quote_in as u128) + debit;
-        let open_ok = !is_delegate
+        let open_ok = !to_slot
             && o.market < (MARKETS as u8)
             && !has_pos
+            && !is_payout(&pos)
             && size > 0
             && coll > 0
             && value > 0
             && value >= (pp.min_value as u128)
             && value * LEVERAGE_SCALE <= coll * pick(&mp.max_leverage_x100, market)
-            && debit <= (b.quote as u128)
+            && debit <= (q.amount as u128)
             && s_value + value <= pick(&mp.max_side_value, market)
             && open_owed <= (pp.open_cap_quote as u128)
             && locked_base <= (pp.hold_base as u128)
@@ -707,13 +730,12 @@ mod circuits {
         let (pay_quote, pay_base) = split_payout(pos.collateral as u128, gain, owed, base_backed, mp.ask[0] as u128);
         let close_quote_out = (f.quote_out as u128) + pay_quote;
         let close_base_out = (f.base_out as u128) + pay_base;
-        let close_quote = (b.quote as u128) + pay_quote;
-        let close_base = (b.base as u128) + pay_base;
+        let close_quote = (q.amount as u128) + pay_quote;
+        let close_base = (b.amount as u128) + pay_base;
         let close_ok = has_pos
             && close_quote_out <= max
             && close_base_out <= max
-            && close_quote <= max
-            && close_base <= max
+            && (to_slot || (close_quote <= max && close_base <= max))
             // Always true while the limits hold. A last check that settle can pay.
             && close_quote_out <= (pp.reserve_quote as u128) + (f.quote_in as u128)
             && close_base_out <= (pp.reserve_base as u128) + (f.base_in as u128);
@@ -721,10 +743,10 @@ mod circuits {
         // --- add collateral ---
         let add_owed = t_coll + coll + t_quote_backed * (pp.max_profit_x100 as u128) / PROFIT_SCALE;
         let add_in = (f.quote_in as u128) + coll;
-        let add_ok = !is_delegate
+        let add_ok = !to_slot
             && has_pos
             && coll > 0
-            && coll <= (b.quote as u128)
+            && coll <= (q.amount as u128)
             && add_owed <= (pp.hold_quote as u128)
             && add_owed + (f.quote_out as u128) <= (pp.reserve_quote as u128) + add_in
             && (pos.collateral as u128) + coll <= max
@@ -735,14 +757,17 @@ mod circuits {
         let do_close = is_close && close_ok;
         let do_add = is_add && add_ok;
         let ok = do_open || do_close || do_add;
+        let paid_to_slot = to_slot && do_close;
 
         let pos_value = (pos.size as u128) * (pos.entry as u128) / SIZE_SCALE;
+        let mut nq = q;
+        let mut nb = b;
         let mut np = pos;
         let mut n_size = s_size;
         let mut n_value = s_value;
         let mut n_coll = s_coll;
         if do_open {
-            b.quote = b.quote - (debit as u64);
+            nq = shift(&q, 0, debit);
             f.quote_in = open_in as u64;
             let index = if base_backed { pp.index_base } else { pp.index_quote };
             np = Position { market: o.market, is_long: o.is_long, size: o.size, entry: price as u64, collateral: o.collateral, borrow_idx: index };
@@ -751,41 +776,51 @@ mod circuits {
             n_coll = s_coll + coll;
         }
         if do_close {
-            b.quote = close_quote as u64;
-            b.base = close_base as u64;
+            if !to_slot {
+                nq = shift(&q, pay_quote, 0);
+                nb = shift(&b, pay_base, 0);
+            }
             f.quote_out = close_quote_out as u64;
             f.base_out = close_base_out as u64;
-            np = no_position();
+            np = if to_slot { payout_slot(pay_quote, pay_base) } else { no_position() };
             n_size = sub_floor(s_size, pos.size as u128);
             n_value = sub_floor(s_value, pos_value);
             n_coll = sub_floor(s_coll, pos.collateral as u128);
         }
         if do_add {
-            b.quote = b.quote - o.collateral;
+            nq = shift(&q, 0, coll);
             f.quote_in = add_in as u64;
             np.collateral = ((pos.collateral as u128) + coll) as u64;
             n_coll = s_coll + coll;
         }
-        let nb = put_side(&book, ok, market, is_long, n_size, n_value, n_coll);
+        let new_book = put_side(&book, ok, market, is_long, n_size, n_value, n_coll);
 
-        let salt = ArcisRNG::gen_uniform::<u128>();
         let psalt = ArcisRNG::gen_uniform::<u128>();
-        let c = commit(&b, salt);
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
         let pc = commit_position(&np, psalt);
-        let op = opening(&b, salt, ok);
-        let ap = opening(&b, salt, ok);
-        let po = position_opening(&np, psalt, ok);
+        let cq = commit_bal(&nq, salt_q);
+        let cb = commit_bal(&nb, salt_b);
         (
-            stored.owner.from_arcis(b),
-            Shared::new(owner_key).from_arcis(op),
-            Shared::new(agent_key).from_arcis(ap),
             Mxe::get().from_arcis(Pack::new(np)),
-            Shared::new(owner_key).from_arcis(po),
+            Shared::new(owner_key).from_arcis(position_opening(&np, psalt, ok)),
             Shared::new(keeper_key).from_arcis(Pack::new(np)),
             flow_in.owner.from_arcis(f),
-            Mxe::get().from_arcis(Pack::new(nb)),
-            c.reveal(),
+            Mxe::get().from_arcis(Pack::new(new_book)),
             pc.reveal(),
+            paid_to_slot.reveal(),
+            // Pairs, quote then base: a circuit returns at most 12 values, and Arcium's callback macro
+            // gets the size of a struct holding several encrypted values wrong.
+            [Mxe::get().from_arcis(Pack::new(nq)), Mxe::get().from_arcis(Pack::new(nb))],
+            [
+                Shared::new(owner_key).from_arcis(bal_opening(&nq, salt_q, ok)),
+                Shared::new(owner_key).from_arcis(bal_opening(&nb, salt_b, ok)),
+            ],
+            [
+                Shared::new(agent_key).from_arcis(bal_view(&nq, ok)),
+                Shared::new(agent_key).from_arcis(bal_view(&nb, ok)),
+            ],
+            [cq, cb].reveal(),
         )
     }
 
@@ -793,13 +828,13 @@ mod circuits {
     /// view says a position is underwater, and anyone may call it as a backstop. Only `liquidated`
     /// and the commitments are revealed; the program writes the outputs only when it is true, so a
     /// healthy position is left exactly as it was. The remaining equity, less the liquidation fee,
-    /// goes back to the owner's custody; the rest stays in the reserve.
+    /// waits in the position's slot (`payout_slot`) until the owner or the keeper collects it; the rest
+    /// stays in the reserve. It never touches the owner's balances: an owner could otherwise put it off by
+    /// keeping one busy or unsettled in another pool.
     #[instruction]
-    pub fn liquidate_v3(
-        stored: Enc<Mxe, Balances>,
+    pub fn liquidate_v5(
         stored_pos: Enc<Mxe, Pack<Position>>,
         owner_key: ArcisX25519Pubkey,
-        agent_key: ArcisX25519Pubkey,
         keeper_key: ArcisX25519Pubkey,
         flow_in: Enc<Mxe, Flow>,
         book_in: Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
@@ -812,19 +847,14 @@ mod circuits {
         liq_fee_bps: u64,
         max_profit_x100: u64,
     ) -> (
-        Enc<Mxe, Balances>,
-        Enc<Shared, Opening>,
-        Enc<Shared, Opening>,
         Enc<Mxe, Pack<Position>>,
         Enc<Shared, PositionOpening>,
         Enc<Shared, Pack<Position>>,
         Enc<Mxe, Flow>,
         Enc<Mxe, Pack<[OpenInterest; MARKETS]>>,
         [u8; 32],
-        [u8; 32],
         bool,
     ) {
-        let mut b = stored.to_arcis();
         let pos = stored_pos.to_arcis().unpack();
         let mut f = flow_in.to_arcis();
         let book = book_in.to_arcis().unpack();
@@ -843,20 +873,16 @@ mod circuits {
         let (pay_quote, pay_base) = split_payout(pos.collateral as u128, gain, charges, base_backed, mid[0] as u128);
         let quote_out = (f.quote_out as u128) + pay_quote;
         let base_out = (f.base_out as u128) + pay_base;
-        let quote_after = (b.quote as u128) + pay_quote;
-        let base_after = (b.base as u128) + pay_base;
         let liquidated = pos.size > 0
             && under
             && quote_out <= max
             && base_out <= max
-            && quote_after <= max
-            && base_after <= max
             && quote_out <= (reserve_quote as u128) + (f.quote_in as u128)
             && base_out <= (reserve_base as u128) + (f.base_in as u128);
 
         let (s_size, s_value, s_coll) = pick_side(&book, pos.market, pos.is_long);
         let pos_value = (pos.size as u128) * (pos.entry as u128) / SIZE_SCALE;
-        let nb = put_side(
+        let new_book = put_side(
             &book,
             liquidated,
             pos.market,
@@ -867,31 +893,65 @@ mod circuits {
         );
         let mut np = pos;
         if liquidated {
-            b.quote = quote_after as u64;
-            b.base = base_after as u64;
             f.quote_out = quote_out as u64;
             f.base_out = base_out as u64;
-            np = no_position();
+            np = payout_slot(pay_quote, pay_base);
         }
-        let salt = ArcisRNG::gen_uniform::<u128>();
         let psalt = ArcisRNG::gen_uniform::<u128>();
-        let c = commit(&b, salt);
         let pc = commit_position(&np, psalt);
-        let op = opening(&b, salt, true);
-        let ap = opening(&b, salt, true);
-        let po = position_opening(&np, psalt, true);
         (
-            stored.owner.from_arcis(b),
-            Shared::new(owner_key).from_arcis(op),
-            Shared::new(agent_key).from_arcis(ap),
             stored_pos.owner.from_arcis(Pack::new(np)),
-            Shared::new(owner_key).from_arcis(po),
+            Shared::new(owner_key).from_arcis(position_opening(&np, psalt, true)),
             Shared::new(keeper_key).from_arcis(Pack::new(np)),
             flow_in.owner.from_arcis(f),
-            book_in.owner.from_arcis(Pack::new(nb)),
-            c.reveal(),
+            book_in.owner.from_arcis(Pack::new(new_book)),
             pc.reveal(),
             liquidated.reveal(),
+        )
+    }
+
+    /// Move a payout from a position's slot to its owner's balances. The program runs it only once the
+    /// payout's epoch has settled, so its tokens are in the hub, and marks the slot unused when it lands.
+    /// As deposit_v5: nothing to refuse, no overflow, and a balance unsettled elsewhere keeps its owed
+    /// amounts. A slot that holds no payout credits nothing.
+    #[instruction]
+    pub fn collect_v5(
+        stored_quote: Enc<Mxe, Pack<Bal>>,
+        stored_base: Enc<Mxe, Pack<Bal>>,
+        stored_pos: Enc<Mxe, Pack<Position>>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        st_quote: BalState,
+        st_base: BalState,
+    ) -> (
+        [Enc<Mxe, Pack<Bal>>; 2],
+        [Enc<Shared, Pack<BalOpening>>; 2],
+        [Enc<Shared, Pack<BalView>>; 2],
+        [[u8; 32]; 2],
+    ) {
+        let mut q = load_bal(stored_quote.to_arcis().unpack(), st_quote);
+        let mut b = load_bal(stored_base.to_arcis().unpack(), st_base);
+        let pos = stored_pos.to_arcis().unpack();
+        if is_payout(&pos) {
+            q.amount = q.amount + pos.collateral;
+            b.amount = b.amount + pos.entry;
+        }
+        let salt_q = ArcisRNG::gen_uniform::<u128>();
+        let salt_b = ArcisRNG::gen_uniform::<u128>();
+        let cq = commit_bal(&q, salt_q);
+        let cb = commit_bal(&b, salt_b);
+        (
+            // The same pairs perp_v5 ends with.
+            [Mxe::get().from_arcis(Pack::new(q)), Mxe::get().from_arcis(Pack::new(b))],
+            [
+                Shared::new(owner_key).from_arcis(bal_opening(&q, salt_q, true)),
+                Shared::new(owner_key).from_arcis(bal_opening(&b, salt_b, true)),
+            ],
+            [
+                Shared::new(agent_key).from_arcis(bal_view(&q, true)),
+                Shared::new(agent_key).from_arcis(bal_view(&b, true)),
+            ],
+            [cq, cb].reveal(),
         )
     }
 

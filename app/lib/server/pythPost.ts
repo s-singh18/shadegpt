@@ -1,15 +1,15 @@
 // Fresh Pyth prices for /swap and /perps. The app pool takes a price at most 15 s old, and no devnet Pyth
 // account is that fresh on its own. So just before a transaction is sent, the browser asks this server to
-// post the latest Hermes update into the shard-0 push accounts (@shade/shared/pythPost), and the
-// transaction's refresh_price copies it from there. A swap needs SOL's price; a perps order needs SOL's,
-// BTC's and ETH's, because which market it trades is hidden.
+// post the latest Hermes update into the shard-0 push accounts (@shade/shared/pythPost). A swap needs SOL's
+// price, which its own refresh_price copies from there. A perps order needs SOL's, BTC's and ETH's, because
+// which market it trades is hidden, and has no room to copy three: this server does (perpPrices.ts).
 //
 // The server only fetches (the Hermes key stays here) and pays the fee. The price is signed by Pyth
 // and checked on chain, so the server is not a trust point for it. It gets no order data (rule 3):
 // a request means only "post these now", and that a perps order is coming is public on chain anyway. Logs carry counts only, never the key or an account.
 //
 // Guards, so the fee payer can't be drained:
-//   - skip when the push accounts are already under FRESH_SECS old;
+//   - skip when the push accounts (for perps, the pool's own prices) are already under FRESH_SECS old;
 //   - concurrent requests share one post in flight;
 //   - at most MAX_POSTS_PER_MIN posts in total, and MAX_REQUESTS_PER_ACCOUNT_PER_MIN requests per
 //     signed-in account, per minute.
@@ -18,7 +18,9 @@ import { PERP_FEED_IDS, PYTH_SOL_USD_FEED_ID, pythPushAccount } from "@shade/sha
 import { MockPythPoster, PythPostError, type PythPoster, SdkPythPoster } from "@shade/shared/pythPost";
 import { createSolanaRpc } from "@solana/kit";
 import { getConfig } from "./config";
+import { SHADE_POOL } from "../shadePoolConfig";
 import { HttpError } from "./http";
+import { type PoolPrices, rpcPoolPrices } from "./perpPrices";
 
 export const FRESH_SECS = 5;
 export const MAX_POSTS_PER_MIN = 20;
@@ -42,6 +44,8 @@ export interface PricePostDeps {
   payerSecret: Uint8Array;
   /** The oldest current publish time among these feeds' push accounts, or null if one can't be read or decoded. */
   readPublishTime: (feedIds: readonly string[]) => Promise<number | null>;
+  /** The pool a perps post also copies the prices into. Null: post only. */
+  pool?: PoolPrices | null;
   /** Milliseconds. */
   now?: () => number;
 }
@@ -79,14 +83,16 @@ export class PricePostService {
     // Checked without awaiting first, so no two requests can both see "nothing in flight" and post.
     const first = this.covering(set);
     if (first) return this.join(first);
-    const current = await this.deps.readPublishTime(PRICE_SETS[set]);
-    if (current !== null && this.now() / 1000 - current < FRESH_SECS) return { publishTime: current, posted: false };
+    // What a perps order is checked against is the pool's own copy, so that is what has to be fresh.
+    const pool = set === "perps" ? (this.deps.pool ?? null) : null;
+    const current = pool ? await pool.publishTime() : await this.deps.readPublishTime(PRICE_SETS[set]);
+    if (this.isFresh(current)) return { publishTime: current, posted: false };
     const since = this.covering(set);
     if (since) return this.join(since); // another request started a post while we read
     if (this.recent(this.posts) >= MAX_POSTS_PER_MIN) throw new HttpError(429, "rate_limited", "Prices are being posted too often; try again in a minute.");
 
     this.posts.push(this.now());
-    const post = this.post(set);
+    const post = this.post(set, pool);
     this.inflight.set(set, post);
     try {
       return await post;
@@ -100,9 +106,16 @@ export class PricePostService {
     return { ...(await p), posted: false };
   }
 
-  private async post(set: PriceSet): Promise<PricePostResult> {
+  private isFresh(t: number | null): t is number {
+    return t !== null && this.now() / 1000 - t < FRESH_SECS;
+  }
+
+  private async post(set: PriceSet, pool: PoolPrices | null): Promise<PricePostResult> {
     try {
-      const r = await this.deps.posters[set].post(this.deps.payerSecret);
+      // Someone else may have posted these already, for another pool or a moment ago.
+      const there = pool && (await this.deps.readPublishTime(PRICE_SETS[set]));
+      const r = this.isFresh(there) ? { publishTime: there } : await this.deps.posters[set].post(this.deps.payerSecret);
+      await pool?.refresh(this.deps.payerSecret);
       console.info(`[pyth] posted a price (${this.posts.length} in the last minute)`);
       return { publishTime: r.publishTime, posted: true };
     } catch (e) {
@@ -145,6 +158,7 @@ export function getPricePost(): PricePostService | null {
       posters: { sol: live("sol"), perps: live("perps") },
       payerSecret: pyth.posterSecret,
       readPublishTime: rpcPublishTimeReader(pyth.rpcUrl),
+      pool: SHADE_POOL && rpcPoolPrices(SHADE_POOL, pyth.rpcUrl),
     });
   } else if (pyth.mode === "mock") {
     let last: number | null = null;

@@ -2,21 +2,23 @@
 // The Perps page on a real pool: reads the public perps book, opens your positions in this tab with your
 // ledger key, and sends sealed orders. Nothing about a position goes to our server or into storage; the
 // history is kept in memory, so it lasts as long as the tab.
-import { type PerpOrder, type PositionOpening, encryptPerpOrder, initPerpLedgerIx, perpComputeLimitIx, perpIx, readPositionOpening, unpricedMarkets } from "@shade/shared/shadePerps";
-import { fillPrice, ledgerAddress, ledgerCipher } from "@shade/shared/shadePool";
+import { type PerpOrder, type PositionOpening, collectIx, encryptPerpOrder, initPerpLedgerIx, payoutOf, payoutSettled, perpComputeLimitIx, perpIx, readPositionOpening, unpricedMarkets } from "@shade/shared/shadePerps";
+import { hubSetupIxs } from "@shade/shared/shadeHub";
+import type { PrivateAccount } from "@shade/shared/privateAccount";
+import { fillPrice, ledgerCipher } from "@shade/shared/shadePool";
 import { address } from "@solana/kit";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useApp } from "@/components/Providers";
 import { usePrivateBalance } from "@/components/swap/common";
 import { useNow } from "@/components/ui";
 import { lastChange, likelyRefusal, market, openFeeOf, orderBlock, pricedAt } from "../perps/chain";
-import { type HistoryRow, type OrderInput, type PerpsView, REFUSAL_TEXT, previewOn, refusalText } from "../perps/view";
+import { ELSEWHERE, type HistoryRow, type OrderInput, type PerpsView, REFUSAL_TEXT, previewOn, refusalText } from "../perps/view";
 import { useAction } from "./action";
 import { pollKeys, usePerpSlots, usePolling } from "./hooks";
 import { useTickers } from "./perpsStore";
 import { reloadPoll } from "./poll";
 import { postFreshPrice } from "./pyth";
-import { type PerpSlot, type PoolSnapshot, SHADE_POOL, ledgerIdle, openLedger, postsPrice, priceRefreshIxs, readLedger, readPerpSlots, readPool, runStep } from "./shadePool";
+import { type PerpSlot, type PoolSnapshot, SHADE_POOL, ledgerIdle, openLedger, postsPrice, readLedger, readPerpSlots, readPool, runStep } from "./shadePool";
 import { rpc } from "./solana";
 
 // ---- this tab's history ---------------------------------------------------------------------------
@@ -61,11 +63,14 @@ async function wasLiquidated(s: PerpSlot): Promise<boolean> {
   return false;
 }
 
-/** The pool at the newest SOL price posted, which the order copies in. BTC's and ETH's are already in the book. */
+/** The pool at the newest SOL price posted, which our server copies in before an order. BTC's and ETH's are already in the book. */
 function newest(pool: PoolSnapshot) {
   const p = fillPrice(pool.state!, pool.pyth);
   return { ...pool.state!, price: p.price, confBps: p.confBps, pricePublishTime: p.publishTime };
 }
+
+/** Another pool's epoch must settle before this balance can be spent here. */
+const elsewhere = (a: Pick<PrivateAccount, "waitsFor"> | null) => !!(a?.waitsFor.base || a?.waitsFor.quote);
 
 // ---- the view -------------------------------------------------------------------------------------
 
@@ -103,7 +108,8 @@ export function useChainPerps(): ChainPerps | null {
   const cipher = useMemo(() => (key && mxe ? ledgerCipher(key, mxe) : null), [keyId]);
   const opened = useMemo(() => (slots && cipher ? slots.map((s) => ({ ...s, opening: s.state ? readPositionOpening(s.state, cipher) : null })) : []), [slots, cipher]);
 
-  const emptied = opened.filter((s) => s.opening?.position.size === 0n && s.state!.lastCheckSlot > 0n);
+  // Emptied, with or without its payout still waiting: once that is moved, the slot counts as unused.
+  const emptied = opened.filter((s) => s.state && s.state.lastCheckSlot > 0n && (s.state.used ? s.opening?.position.size === 0n : true));
   const emptiedKey = emptied.length ? `perps-emptied:${emptied.map(changeId).join("|")}` : null;
   const check = useMemo(() => {
     if (!emptiedKey) return null;
@@ -123,7 +129,7 @@ export function useChainPerps(): ChainPerps | null {
       const was = seen.get(`${accountId}:${s.slot}`);
       if (!was) continue;
       seen.delete(`${accountId}:${s.slot}`);
-      log(accountId, { kind: "liquidated", market: was.market, isLong: was.isLong, size: was.size, price: null, net: null, payout: null, amount: null });
+      log(accountId, { kind: "liquidated", market: was.market, isLong: was.isLong, size: was.size, price: null, net: null, payout: s.opening && payoutOf(s.opening.position), amount: null });
     }
     for (const s of opened) if (s.opening && s.opening.position.size > 0n) seen.set(`${accountId}:${s.slot}`, s.opening.position);
   });
@@ -148,10 +154,10 @@ export function useChainPerps(): ChainPerps | null {
         const read = async () => {
           const [p, l, all] = await Promise.all([readPool(), readLedger(accountId), readPerpSlots(accountId)]);
           const bal = l && p.mxeKey ? openLedger(l, key, p.mxeKey) : null;
-          if (!p.state || !p.perps || !p.mxeKey || !l || !bal?.verified) throw new Error("Couldn't read your private balance. Try again.");
+          if (!p.state || !p.perps || !p.mxeKey || !l?.hub || !bal?.verified) throw new Error("Couldn't read your private balance. Try again.");
           const at = BigInt(Math.floor(Date.now() / 1000));
           const c = ledgerCipher(key, p.mxeKey);
-          return { pool: p, state: newest(p), book: p.perps, mxe: p.mxeKey, ledger: l, bal, at, m: market(p.perps, newest(p), p.reserves, at), slots: all.map((s) => ({ ...s, opening: s.state ? readPositionOpening(s.state, c) : null })) };
+          return { pool: p, state: newest(p), book: p.perps, mxe: p.mxeKey, ledger: l, hub: l.hub, bal, at, m: market(p.perps, newest(p), p.reserves, at), slots: all.map((s) => ({ ...s, opening: s.state ? readPositionOpening(s.state, c) : null })) };
         };
         // Post, then read again rather than trust the screen: the size is fixed from this price.
         if (posts) await postFreshPrice("perps");
@@ -159,19 +165,24 @@ export function useChainPerps(): ChainPerps | null {
         const blocked = orderBlock(before.book, before.state, before.ledger, before.at);
         if (blocked) throw new Error(blocked);
         const { order: o, input } = make({ m: before.m, usdc: before.bal.quote });
-        const ledgerAddr = await ledgerAddress(cfg.programId, before.pool.address, accountId);
+        if (o.kind !== "close" && elsewhere(before.ledger)) throw new Error(ELSEWHERE);
         const was = before.slots[slot]!;
+        if (was.state?.payoutPending) throw new Error("What this position paid is still waiting to be moved to your private balance.");
+        const { state: s, hub } = before;
+        // Profits can be paid in SOL, so an order needs both balances to exist.
+        const missing = [...(hub.quote ? [] : [s.quoteMint]), ...(hub.base ? [] : [s.baseMint])];
         await runStep(
           wallet,
           async (offset) => [
             perpComputeLimitIx(),
-            ...(await priceRefreshIxs(before.pool, "perps")),
-            ...(was.state ? [] : [await initPerpLedgerIx({ programId: cfg.programId, owner: accountId, pool: before.pool.address, ledger: ledgerAddr, slot })]),
-            await perpIx({ cfg, owner: accountId, pool: before.pool.address, ledger: ledgerAddr, slot, reserveBase: before.state.reserveBase, reserveQuote: before.state.reserveQuote, offset, order: encryptPerpOrder(key, before.mxe, o) }),
+            ...(await hubSetupIxs({ programId: cfg.programId, owner: accountId, x25519: before.ledger.x25519, hasHolder: true, missingBalances: missing })),
+            ...(was.state ? [] : [await initPerpLedgerIx({ programId: cfg.programId, owner: accountId, pool: before.pool.address, slot })]),
+            await perpIx({ cfg, owner: accountId, pool: before.pool.address, poolState: s, balances: hub, slot, offset, order: encryptPerpOrder(key, before.mxe, o) }),
           ],
           ledgerIdle(accountId),
           // Signing can outlast the price. The server skips this when what it posted is still fresh.
-          posts ? { beforeSend: () => postFreshPrice("perps"), maxClaims: 1 } : { maxClaims: 3 },
+          // One rent claim is all that fits beside an order, and none beside a new balance account.
+          { maxClaims: missing.length ? 0 : 1, ...(posts ? { beforeSend: () => postFreshPrice("perps") } : {}) },
         );
         const after = await read();
         const now = after.slots[slot]!.opening;
@@ -188,8 +199,8 @@ export function useChainPerps(): ChainPerps | null {
         else if (o.kind === "add") log(accountId, { ...row, kind: "added", price: null, net: null, payout: null, amount: o.collateral });
         else {
           seen.delete(`${accountId}:${slot}`);
-          // One request at a time, so the balance's change is what the close paid.
-          const payout = { quote: after.bal.quote - before.bal.quote, base: after.bal.base - before.bal.base };
+          // One request at a time, so the balance's change is what the close paid, unless it waits in the slot.
+          const payout = payoutOf(now.position) ?? { quote: after.bal.quote - before.bal.quote, base: after.bal.base - before.bal.base };
           const worth = payout.quote + (payout.base * after.state.price) / after.state.baseScale;
           log(accountId, { ...row, kind: "closed", price: null, net: worth - p.collateral - openFeeOf(p, after.m.params), payout, amount: null });
         }
@@ -200,13 +211,43 @@ export function useChainPerps(): ChainPerps | null {
     return r.ok || r.cancelled ? null : r.error;
   };
 
+  /** Move a settled payout into the balance now, rather than wait for the keeper. */
+  const collect = async (slot: number): Promise<string | null> => {
+    if (!SHADE_POOL || !accountId) return "Connect your wallet first.";
+    const cfg = SHADE_POOL;
+    const r = await run(
+      `collect:${slot}`,
+      async () => {
+        const wallet = await requireWallet();
+        const [p, l, all] = await Promise.all([readPool(), readLedger(accountId), readPerpSlots(accountId)]);
+        const s = all[slot]!;
+        if (!p.state || !l?.hub) throw new Error("Couldn't read your private balance. Try again.");
+        if (!s.state?.payoutPending) return; // the keeper was first
+        if (l.pendingSince !== 0n) throw new Error("Your last request is still landing.");
+        const { state, address: pool } = p;
+        const hub = l.hub;
+        await runStep(wallet, async (offset) => [perpComputeLimitIx(), await collectIx({ cfg, payer: accountId, owner: accountId, pool, poolState: state, balances: hub, perpLedger: s.address, offset })], ledgerIdle(accountId), { maxClaims: 1 });
+        if ((await readPerpSlots(accountId))[slot]!.state?.payoutPending) throw new Error("The Arcium cluster couldn't compute this request, so nothing moved. Try again.");
+      },
+      { success: "Moved to your private balance", pending: "Moving it to your private balance…", reload: [pollKeys.ledger(accountId), pollKeys.perpSlots(accountId)], errorToast: false },
+    );
+    if (!r) return "Another action is still running.";
+    return r.ok || r.cancelled ? null : r.error;
+  };
+
+  const payouts = opened.flatMap((s) => {
+    const p = s.state?.payoutPending && s.opening ? payoutOf(s.opening.position) : null;
+    return p ? [{ id: s.slot, ...p, ready: payoutSettled(s.state!, pool.state!.epoch) }] : [];
+  });
   const positions = opened.flatMap((s) => (s.opening && s.opening.position.size > 0n ? [{ id: s.slot, pos: s.opening.position, openFee: openFeeOf(s.opening.position, m.params), checking: s.state!.liquidatingSince !== 0n }] : []));
-  const freeSlot = opened.find((s) => !s.state || s.opening?.position.size === 0n || !s.state.used);
+  const freeSlot = opened.find((s) => !s.state || !s.state.used || (s.opening?.position.size === 0n && !s.state.payoutPending));
   const view: PerpsView = {
     live: true,
     ...m,
     usdc: balance ? balance.USDC : null,
     positions,
+    payouts,
+    elsewhere: elsewhere(ledger),
     history,
     paused: book.paused,
     indicative: old && !!tickers,
@@ -231,6 +272,7 @@ export function useChainPerps(): ChainPerps | null {
       return { order: { kind: "add", collateral }, input: null };
     }, "Collateral added"),
     close: (id) => order(`close:${id}`, id, () => ({ order: { kind: "close" }, input: null }), "Position closed"),
+    collect,
   };
   return { view, liquidated: liquidatedSlots.length, refused: opened.some((s) => s.opening && !s.opening.ok), unreadable: opened.some((s) => s.state?.used && !s.opening) };
 }

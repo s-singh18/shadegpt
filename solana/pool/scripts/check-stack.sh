@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Fails when a function of shade_pool needs more stack than Solana's 4,096 bytes a frame. The compiler only
 # prints this and still builds, and the program then runs with its memory overwritten: an opt-level "s" build
-# (0.6 SOL cheaper to deploy) reported success from perp_v3_callback and saved nothing.
+# (0.6 SOL cheaper to deploy) reported success from the perps order callback and saved nothing.
 # Dependencies' macro code is printed too, but it never runs on chain.
 #
 #   anchor build --ignore-keys 2>&1 | tee build.log; scripts/check-stack.sh build.log

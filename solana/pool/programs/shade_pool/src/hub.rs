@@ -7,7 +7,8 @@
 //   LpPosition  [b"lp", pool, owner]         Enc(shares), openings, commitment
 //
 // The rule everything rests on: hub custody of a mint always equals what the balances of that mint say,
-// once every open epoch has settled. A pool's tokens cross between the hub and its reserve only at its
+// plus what is claimable, deposits that haven't landed, and settled payouts still waiting in a perp slot
+// (perps.rs `collect`), once every open epoch has settled. A pool's tokens cross between the hub and its reserve only at its
 // settle, as one net. Until then a balance says how much of it is still in the pool's reserve (`owed_in`)
 // and how much it has already spent that is still in the hub (`owed_out`), and `unsettled` says for which
 // pool and epoch. A balance is unsettled in at most one pool at a time, so exit mode can always work out
@@ -41,7 +42,7 @@ pub const HUB_STALL_SLOTS: u64 = 216_000; // about a day
 #[cfg(feature = "localnet")]
 pub const HUB_STALL_SLOTS: u64 = 60;
 
-const PACKED_ONE: u32 = 16 + 32; // Enc<Mxe, Pack<Bal>> and Enc<Mxe, Pack<Shares>>
+pub const PACKED_ONE: u32 = 16 + 32; // Enc<Mxe, Pack<Bal>> and Enc<Mxe, Pack<Shares>>
 
 // ---- state ---------------------------------------------------------------------------------------
 
@@ -237,22 +238,27 @@ pub fn check_migration(pool: &Pool, has_perps: bool) -> Result<()> {
 impl Balance {
     /// Are the owed amounts spent? `pools`: whichever pools the caller passed. None: can't tell, because
     /// the balance's unsettled pool isn't among them.
-    fn settled(&self, pools: &[Option<(Pubkey, u64)>]) -> Option<bool> {
+    pub fn settled(&self, pools: &[Option<(Pubkey, u64)>]) -> Option<bool> {
         if self.unsettled_pool == Pubkey::default() {
             return Some(true);
         }
         pools.iter().flatten().find(|(key, _)| *key == self.unsettled_pool).map(|(_, epoch)| *epoch >= self.unsettled_epoch)
     }
 
-    /// For an order in `pool`: whether the circuit should zero the owed amounts first. Refused while the
-    /// balance is unsettled in another pool.
-    pub fn reset_for_order(&self, pool: (Pubkey, u64), other: Option<(Pubkey, u64)>) -> Result<bool> {
+    /// For an order in `pool`: whether the circuit should zero the owed amounts first. None: the balance is
+    /// unsettled in another pool, `other`, so the order may not touch it. An error when that pool isn't
+    /// passed: nobody may claim it by leaving the account out.
+    pub fn reset_or_elsewhere(&self, pool: (Pubkey, u64), other: Option<(Pubkey, u64)>) -> Result<Option<bool>> {
         let settled = self.settled(&[Some(pool), other]).ok_or(PoolError::Unsettled)?;
-        require!(settled || self.unsettled_pool == pool.0, PoolError::Unsettled);
-        Ok(settled)
+        Ok((settled || self.unsettled_pool == pool.0).then_some(settled))
     }
 
-    fn check(&self, owner: Pubkey, mint: Pubkey) -> Result<()> {
+    /// The same for an order that needs the balance.
+    pub fn reset_for_order(&self, pool: (Pubkey, u64), other: Option<(Pubkey, u64)>) -> Result<bool> {
+        Ok(self.reset_or_elsewhere(pool, other)?.ok_or(PoolError::Unsettled)?)
+    }
+
+    pub fn check(&self, owner: Pubkey, mint: Pubkey) -> Result<()> {
         require!(self.owner == owner && self.mint == mint, PoolError::WrongAccount);
         Ok(())
     }
@@ -262,7 +268,7 @@ impl Balance {
         Ok(())
     }
 
-    fn land(&mut self, raw: &mut &[u8]) -> Result<()> {
+    pub fn land(&mut self, raw: &mut &[u8]) -> Result<()> {
         let mut key = [0u8; 32];
         perps::take_mxe(raw, &mut self.bal_nonce, &mut self.bal)?;
         perps::take_shared(raw, &mut key, &mut self.opening_nonce, &mut self.opening)?;
@@ -273,7 +279,7 @@ impl Balance {
 }
 
 impl Holder {
-    fn agent_key(&self) -> [u8; 32] {
+    pub fn agent_key(&self) -> [u8; 32] {
         if self.delegate == Pubkey::default() { self.x25519 } else { self.delegate_x25519 }
     }
 
@@ -304,13 +310,13 @@ impl Holder {
         Ok((self.cap(mints.0), self.cap(mints.1)))
     }
 
-    fn begin(&mut self, slot: u64, pool: Pubkey, computation: Pubkey) {
+    pub fn begin(&mut self, slot: u64, pool: Pubkey, computation: Pubkey) {
         self.pending_since = slot;
         self.pending_pool = pool;
         self.pending_computation = computation;
     }
 
-    fn clear_pending(&mut self) {
+    pub fn clear_pending(&mut self) {
         self.pending_since = 0;
         self.pending_pool = Pubkey::default();
         self.pending_computation = Pubkey::default();
@@ -359,22 +365,32 @@ fn falcon_ok(key: &[u8], sig: &[u8], digest: &[u8]) -> bool {
 
 // ---- orders --------------------------------------------------------------------------------------
 
-struct Start {
+pub struct Start {
     max_in_quote: u64,
     max_in_base: u64,
     /// (fresh, reset) for each balance.
     quote: (bool, bool),
     base: (bool, bool),
+    /// Perps only: a balance is still settling in another pool, so the order may change neither.
+    pub elsewhere: bool,
 }
 
-fn settled_to(p: &Option<Box<Account<Pool>>>) -> Option<(Pubkey, u64)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OrderKind {
+    Swap,
+    Liquidity,
+    /// Goes through while a balance is settling in another pool: a trader must always be able to close.
+    Perp,
+}
+
+pub fn settled_to(p: &Option<Box<Account<Pool>>>) -> Option<(Pubkey, u64)> {
     p.as_ref().map(|p| (p.key(), p.epoch))
 }
 
 /// What every order on a hub pool checks, and the marks it leaves.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn begin_order(
+pub fn begin_order(
     pool: &mut Account<Pool>,
     hub: &Hub,
     holder: &mut Holder,
@@ -385,7 +401,7 @@ fn begin_order(
     signer: Pubkey,
     computation: Pubkey,
     order_pubkey: [u8; 32],
-    liquidity: bool,
+    kind: OrderKind,
 ) -> Result<Start> {
     let now = Clock::get()?;
     let key = pool.key();
@@ -397,14 +413,12 @@ fn begin_order(
     quote.check(holder.owner, pool.quote_mint)?;
     base.check(holder.owner, pool.base_mint)?;
     require!(quote.funded || base.funded || lp_funded, PoolError::NotFunded);
-    let (max_in_quote, max_in_base) = holder.authorize_order(key, (pool.quote_mint, pool.base_mint), signer, order_pubkey, now.unix_timestamp, liquidity)?;
+    let (max_in_quote, max_in_base) = holder.authorize_order(key, (pool.quote_mint, pool.base_mint), signer, order_pubkey, now.unix_timestamp, kind == OrderKind::Liquidity)?;
     let here = (key, pool.epoch);
-    let start = Start {
-        max_in_quote,
-        max_in_base,
-        quote: (!quote.funded, quote.reset_for_order(here, others[0])?),
-        base: (!base.funded, base.reset_for_order(here, others[1])?),
-    };
+    let (rq, rb) = (quote.reset_or_elsewhere(here, others[0])?, base.reset_or_elsewhere(here, others[1])?);
+    let elsewhere = rq.is_none() || rb.is_none();
+    require!(!elsewhere || kind == OrderKind::Perp, PoolError::Unsettled);
+    let start = Start { max_in_quote, max_in_base, quote: (!quote.funded, rq.unwrap_or(false)), base: (!base.funded, rb.unwrap_or(false)), elsewhere };
     holder.begin(now.slot, key, computation);
     pool.orders_in_epoch += 1;
     pool.swaps_pending += 1;
@@ -413,7 +427,7 @@ fn begin_order(
 
 /// The arguments every order starts with, in the circuits' order.
 #[inline(never)]
-fn order_args(quote: Pubkey, base: Pubkey, lp: Option<Pubkey>, order_pubkey: [u8; 32], order_nonce: u128) -> ArgBuilder {
+pub fn order_args(quote: Pubkey, base: Pubkey, lp: Option<Pubkey>, order_pubkey: [u8; 32], order_nonce: u128) -> ArgBuilder {
     let mut args = ArgBuilder::new().packed_account(quote, ENC_OFFSET, PACKED_ONE).packed_account(base, ENC_OFFSET, PACKED_ONE);
     if let Some(lp) = lp {
         args = args.packed_account(lp, ENC_OFFSET, PACKED_ONE);
@@ -423,7 +437,7 @@ fn order_args(quote: Pubkey, base: Pubkey, lp: Option<Pubkey>, order_pubkey: [u8
 
 /// The keys, the flow and the balances' state, which follow the encrypted order.
 #[inline(never)]
-fn state_args(args: ArgBuilder, holder: &Holder, pool: Pubkey, s: &Start) -> ArgBuilder {
+pub fn state_args(args: ArgBuilder, holder: &Holder, pool: Pubkey, s: &Start) -> ArgBuilder {
     args.x25519_pubkey(holder.x25519)
         .x25519_pubkey(holder.agent_key())
         .packed_account(pool, ENC_OFFSET, FLOW_LEN)
@@ -433,7 +447,7 @@ fn state_args(args: ArgBuilder, holder: &Holder, pool: Pubkey, s: &Start) -> Arg
         .plaintext_bool(s.base.1)
 }
 
-fn check_reserves(pool: &Pool, base: &Account<TokenAccount>, quote: &Account<TokenAccount>) -> Result<(u64, u64)> {
+pub fn check_reserves(pool: &Pool, base: &Account<TokenAccount>, quote: &Account<TokenAccount>) -> Result<(u64, u64)> {
     require_keys_eq!(base.key(), pool.reserve(true), PoolError::WrongAccount);
     require_keys_eq!(quote.key(), pool.reserve(false), PoolError::WrongAccount);
     Ok((base.amount, quote.amount))
@@ -442,7 +456,7 @@ fn check_reserves(pool: &Pool, base: &Account<TokenAccount>, quote: &Account<Tok
 #[inline(never)]
 pub fn start_swap(a: &mut HubSwap, order_pubkey: [u8; 32], order_nonce: u128, cts: &[[u8; 32]; 2]) -> Result<ArgumentList> {
     let others = [settled_to(&a.unsettled_quote), settled_to(&a.unsettled_base)];
-    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, false, a.payer.key(), a.computation_account.key(), order_pubkey, false)?;
+    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, false, a.payer.key(), a.computation_account.key(), order_pubkey, OrderKind::Swap)?;
     let pool = &a.pool;
     pool.require_oracle_pool()?;
     pool.require_fresh_price(Clock::get()?.unix_timestamp)?;
@@ -462,7 +476,7 @@ pub fn start_swap(a: &mut HubSwap, order_pubkey: [u8; 32], order_nonce: u128, ct
 pub fn start_provide(a: &mut HubProvide, order_pubkey: [u8; 32], order_nonce: u128, cts: &[[u8; 32]; 3]) -> Result<ArgumentList> {
     let others = [settled_to(&a.unsettled_quote), settled_to(&a.unsettled_base)];
     let lp = a.lp_position.funded;
-    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, lp, a.payer.key(), a.computation_account.key(), order_pubkey, true)?;
+    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, lp, a.payer.key(), a.computation_account.key(), order_pubkey, OrderKind::Liquidity)?;
     check_lp(&a.lp_position, a.pool.key(), a.holder.owner)?;
     let now = Clock::get()?.unix_timestamp;
     let pool = &a.pool;
@@ -488,7 +502,7 @@ pub fn start_provide(a: &mut HubProvide, order_pubkey: [u8; 32], order_nonce: u1
 #[inline(never)]
 pub fn start_swap_amm(a: &mut HubSwapAmm, order_pubkey: [u8; 32], order_nonce: u128, cts: &[[u8; 32]; 3]) -> Result<ArgumentList> {
     let others = [settled_to(&a.unsettled_quote), settled_to(&a.unsettled_base)];
-    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, false, a.payer.key(), a.computation_account.key(), order_pubkey, false)?;
+    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, false, a.payer.key(), a.computation_account.key(), order_pubkey, OrderKind::Swap)?;
     let pool = &a.pool;
     pool.require_curve_pool()?;
     let (rb, rq) = check_reserves(pool, &a.reserve_base, &a.reserve_quote)?;
@@ -509,7 +523,7 @@ pub fn start_swap_amm(a: &mut HubSwapAmm, order_pubkey: [u8; 32], order_nonce: u
 pub fn start_provide_amm(a: &mut HubProvideAmm, order_pubkey: [u8; 32], order_nonce: u128, cts: &[[u8; 32]; 4]) -> Result<ArgumentList> {
     let others = [settled_to(&a.unsettled_quote), settled_to(&a.unsettled_base)];
     let lp = a.lp_position.funded;
-    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, lp, a.payer.key(), a.computation_account.key(), order_pubkey, true)?;
+    let s = begin_order(&mut a.pool, &a.hub, &mut a.holder, &a.balance_quote, &a.balance_base, others, lp, a.payer.key(), a.computation_account.key(), order_pubkey, OrderKind::Liquidity)?;
     check_lp(&a.lp_position, a.pool.key(), a.holder.owner)?;
     let pool = &a.pool;
     pool.require_curve_pool()?;
@@ -528,7 +542,7 @@ pub fn start_provide_amm(a: &mut HubProvideAmm, order_pubkey: [u8; 32], order_no
 }
 
 /// Records on the hub that the cluster answered, and says whether the answer still matters.
-fn request_answered(hub: &mut Hub, holder: &Holder, computation: Pubkey, ok: bool) -> Result<bool> {
+pub fn request_answered(hub: &mut Hub, holder: &Holder, computation: Pubkey, ok: bool) -> Result<bool> {
     if hub.exit_mode {
         return Ok(false);
     }
@@ -605,7 +619,7 @@ pub fn land_hub_order(
 
 // ---- deposit, withdraw, claim --------------------------------------------------------------------
 
-fn hub_transfer<'info>(token_program: &Program<'info, Token>, hub: &Account<'info, Hub>, from: AccountInfo<'info>, to: AccountInfo<'info>, amount: u64) -> Result<()> {
+pub fn hub_transfer<'info>(token_program: &Program<'info, Token>, hub: &Account<'info, Hub>, from: AccountInfo<'info>, to: AccountInfo<'info>, amount: u64) -> Result<()> {
     if amount == 0 {
         return Ok(());
     }
@@ -613,7 +627,7 @@ fn hub_transfer<'info>(token_program: &Program<'info, Token>, hub: &Account<'inf
     token::transfer(CpiContext::new_with_signer(token_program.key(), Transfer { from, to, authority: hub.to_account_info() }, &[seeds]), amount)
 }
 
-fn pool_transfer<'info>(token_program: &Program<'info, Token>, pool: &Account<'info, Pool>, from: AccountInfo<'info>, to: AccountInfo<'info>, amount: u64) -> Result<()> {
+pub fn pool_transfer<'info>(token_program: &Program<'info, Token>, pool: &Account<'info, Pool>, from: AccountInfo<'info>, to: AccountInfo<'info>, amount: u64) -> Result<()> {
     if amount == 0 {
         return Ok(());
     }
@@ -750,17 +764,21 @@ pub fn pool_into_exit(a: &mut ExitPool) -> Result<()> {
     require!(!pool.exit_mode, PoolError::ExitMode);
     let mut overdue = true;
     if !a.hub.exit_mode {
-        let since = match (&a.holder, &a.ledger) {
-            (Some(h), _) => {
+        let since = match (&a.holder, &a.ledger, &a.perp_ledger) {
+            (Some(h), _, _) => {
                 require_keys_eq!(h.pending_pool, pool.key(), PoolError::WrongAccount);
                 h.pending_since
             }
-            (None, Some(l)) => {
+            (None, Some(l), _) => {
                 require_keys_eq!(l.pool, pool.key(), PoolError::WrongAccount);
                 require!(a.hub.last_callback_slot < l.pending_since, PoolError::NotStalled);
                 l.pending_since
             }
-            (None, None) => pool.settle_stalled(clock.slot)?,
+            (None, None, Some(p)) => {
+                require_keys_eq!(p.pool, pool.key(), PoolError::WrongAccount);
+                p.liquidating_since
+            }
+            (None, None, None) => pool.settle_stalled(clock.slot)?,
         };
         stalled(since, clock.slot, pool.stall_slots, pool.last_callback_slot)?;
         overdue = clock.slot >= since.saturating_add(pool.stall_slots.saturating_mul(2));
@@ -1011,9 +1029,11 @@ pub struct ExitPool<'info> {
     pub hub: Box<Account<'info, Hub>>,
     #[account(mut)]
     pub pool: Box<Account<'info, Pool>>,
-    /// Whose order on this pool stalled. Neither this nor `ledger`: the pool's settle did.
+    /// Whose order on this pool stalled. None of this, `ledger` and `perp_ledger`: the pool's settle did.
     pub holder: Option<Box<Account<'info, Holder>>>,
     pub ledger: Option<Box<Account<'info, Ledger>>>,
+    /// A position whose liquidation stalled.
+    pub perp_ledger: Option<Box<Account<'info, PerpLedger>>>,
     /// CHECK: the pool's perps book, empty without perps; read by `perps::read_book`.
     #[account(mut, seeds = [PERP_BOOK_SEED, pool.key().as_ref()], bump)]
     pub perp_book: UncheckedAccount<'info>,
@@ -1346,6 +1366,18 @@ mod tests {
         err(b.reset_for_order((Q, 9), Some((P, 4))), PoolError::Unsettled);
         err(b.reset_for_order((Q, 9), Some((SOL, 99))), PoolError::Unsettled);
         assert!(b.reset_for_order((Q, 9), Some((P, 5))).unwrap());
+    }
+
+    #[test]
+    fn only_a_balance_shown_to_be_unsettled_elsewhere_reads_so() {
+        let mut b = Balance { unsettled_pool: P, unsettled_epoch: 5, ..Default::default() };
+        assert_eq!(b.reset_or_elsewhere((Q, 9), Some((P, 4))).unwrap(), None);
+        assert_eq!(b.reset_or_elsewhere((Q, 9), Some((P, 5))).unwrap(), Some(true));
+        assert_eq!(b.reset_or_elsewhere((P, 4), None).unwrap(), Some(false), "unsettled here");
+        err(b.reset_or_elsewhere((Q, 9), None), PoolError::Unsettled);
+        err(b.reset_or_elsewhere((Q, 9), Some((SOL, 9))), PoolError::Unsettled);
+        b.unsettled_pool = Pubkey::default();
+        assert_eq!(b.reset_or_elsewhere((Q, 9), None).unwrap(), Some(true));
     }
 
     #[test]

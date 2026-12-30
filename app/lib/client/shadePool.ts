@@ -6,7 +6,6 @@
 // encrypted in IndexedDB (keystore.ts) until you disconnect or your session ends, so a reload
 // doesn't ask again (the same signature gives the same key, so the balance is still yours).
 import {
-  ARCIUM_DEVNET_CLUSTER_OFFSET,
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
   LEDGER_ACCOUNT_BYTES,
   SHADE_POOL_HUB_CIRCUITS,
@@ -18,15 +17,12 @@ import {
   type PoolState,
   SHADE_POOL_CIRCUITS,
   SHADE_POOL_PERP_CIRCUITS,
-  type ShadePoolConfig,
   claimComputationRentIx,
   compDefAddress,
   computationAddress,
   decodeMxeX25519,
   decodePool,
-  defaultShadePoolProgramId,
   fillPrice,
-  ledgerAddress,
   ledgerX25519FromSignature,
   mxeAddress,
   type PerpHolds,
@@ -39,27 +35,16 @@ import {
 } from "@shade/shared/shadePool";
 import { BALANCE_ACCOUNT_BYTES, HOLDER_ACCOUNT_BYTES, hubCustodyAddress } from "@shade/shared/shadeHub";
 import { type PoolRef, type PrivateAccount, readOldLedger as oldLedgerOf, readPrivateAccount } from "@shade/shared/privateAccount";
-import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, refreshPerpPriceIx, unpricedMarkets } from "@shade/shared/shadePerps";
-import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
+import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, unpricedMarkets } from "@shade/shared/shadePerps";
+import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
 import { deleteLedgerSecrets, loadLedgerSecret, saveLedgerSecret } from "./keystore";
+import { SHADE_POOL } from "../shadePoolConfig";
 import type { PriceSet } from "./pyth";
-import { type OnSent, SOLANA_CLUSTER, SPL, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
+import { type OnSent, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
 import type { Wallet } from "./wallet";
 
-const programId = process.env.NEXT_PUBLIC_SHADE_POOL_PROGRAM_ID || defaultShadePoolProgramId(SOLANA_CLUSTER);
-const quoteMint = process.env.NEXT_PUBLIC_SHADE_POOL_QUOTE_MINT || SPL.USDC.mint;
-
-/** The pool this deployment trades: wrapped SOL / USDC. null where shade_pool isn't deployed (mainnet). */
-export const SHADE_POOL: ShadePoolConfig | null =
-  programId && quoteMint && SOLANA_CLUSTER !== "mainnet-beta"
-    ? {
-        programId,
-        clusterOffset: Number(process.env.NEXT_PUBLIC_ARCIUM_CLUSTER_OFFSET ?? (SOLANA_CLUSTER === "devnet" ? ARCIUM_DEVNET_CLUSTER_OFFSET : 0)),
-        baseMint: process.env.NEXT_PUBLIC_SHADE_POOL_BASE_MINT || WSOL_MINT,
-        quoteMint,
-      }
-    : null;
+export { SHADE_POOL };
 
 /** Pyth `PriceUpdateV2` accounts `refresh_price` may read. */
 export const PYTH_ACCOUNTS = (process.env.NEXT_PUBLIC_SHADE_POOL_PYTH_ACCOUNTS || DEVNET_PYTH_SOL_USD_ACCOUNTS.join(",")).split(",").filter(Boolean);
@@ -90,7 +75,7 @@ export interface PoolSnapshot {
   mxeKey: Uint8Array | null;
   /**
    * The pool's perps: prices, limits and each market's revealed totals. null on a pool without perps. BTC's
-   * and ETH's prices are the newest posted, which our transactions copy in before they use them.
+   * and ETH's prices are the newest posted, which our server copies in before a transaction uses them.
    */
   perps: PerpBookState | null;
   /** Every circuit this pool uses is registered (the test suite's first run creates them). */
@@ -119,8 +104,9 @@ export async function readPool(): Promise<PoolSnapshot> {
   ]);
   const slot = await rpc.getSlot({ commitment: "confirmed" }).send();
   const state = pool ? decodePool(pool) : null;
-  const [own, perp, hub] = [defs.slice(0, 5), defs.slice(5, 8), defs.slice(8, 8 + hubDefs.length)];
-  const [hb, hq] = defs.slice(8 + hubDefs.length);
+  const rest = [...defs];
+  const [own, perp, hub] = [compDefs, perpDefs, hubDefs].map((d) => rest.splice(0, d.length)) as [typeof defs, typeof defs, typeof defs];
+  const [hb, hq] = rest;
   return {
     address: addr,
     state,
@@ -182,16 +168,14 @@ export const holdsOf = (pool: PoolSnapshot, price?: bigint): PerpHolds | null =>
  * The `refresh_price` to put first in a transaction that prices against the reserve (a swap, a
  * liquidity move, the protocol LP's seed). refresh_price accepts an update as new as the pool's,
  * so including it is safe even when nothing newer was posted. Empty when there is nothing to read.
- * With "perps", BTC's and ETH's too (`refresh_perp_price`), which a perps order needs.
+ * Empty too for "perps", where our server has just copied every market's price in (server/perpPrices.ts).
  */
 export async function priceRefreshIxs(pool: PoolSnapshot, prices: PriceSet = "sol"): Promise<Instruction[]> {
-  const { state: s, perps } = pool;
-  if (!s || s.priceSource !== POOL_PRICE_SOURCE.pythPull) return [];
+  const s = pool.state;
+  if (!s || s.priceSource !== POOL_PRICE_SOURCE.pythPull || (prices === "perps" && postsPrice(pool))) return [];
   const from = postsPrice(pool) ? PYTH_SOL_USD_PUSH_ACCOUNT : fillPrice(s, pool.pyth).refreshFrom;
   const programId = SHADE_POOL!.programId;
-  const sol = from ? [refreshPriceIx({ programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
-  if (prices === "sol" || !perps || !postsPrice(pool)) return sol;
-  return [...sol, ...(await Promise.all([1, 2].map(async (market) => refreshPerpPriceIx({ programId, pool: pool.address, market, priceUpdate: await pythPushAccount(perps.feedIds[market]!) }))))];
+  return from ? [refreshPriceIx({ programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
 }
 
 /** The prices moving liquidity needs: every market's once BTC or ETH has open trades, which shares are then valued on. */
@@ -203,7 +187,7 @@ export const liquidityPrices = (pool: PoolSnapshot): PriceSet => (pool.perps?.re
  */
 export function liquidityBlock(pool: PoolSnapshot, nowSecs: number): string | null {
   const { state: s, perps } = pool;
-  // Where we post prices, the same transaction brings them up to date (`liquidityPrices`).
+  // Where we post prices, the server brings them up to date just before (`liquidityPrices`).
   if (!s || !perps || postsPrice(pool)) return null;
   const p = fillPrice(s, pool.pyth);
   const stale = unpricedMarkets(perps, { price: p.price, confBps: p.confBps, pricePublishTime: p.publishTime }, BigInt(Math.floor(nowSecs)), true).map((i) => perps.params.markets[i]!.symbol);
@@ -240,8 +224,8 @@ export interface PerpSlot {
 /** The owner's position accounts, still encrypted. */
 export async function readPerpSlots(owner: string): Promise<PerpSlot[]> {
   const cfg = SHADE_POOL!;
-  const ledger = await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner);
-  const addrs = await Promise.all(Array.from({ length: PERP_SLOTS }, (_, slot) => perpLedgerAddress(cfg.programId, ledger, slot)));
+  const pool = await oraclePool();
+  const addrs = await Promise.all(Array.from({ length: PERP_SLOTS }, (_, slot) => perpLedgerAddress(cfg.programId, pool, owner, slot)));
   return (await accounts(addrs)).map((data, slot) => ({ slot, address: addrs[slot]!, state: data ? decodePerpLedger(data) : null }));
 }
 

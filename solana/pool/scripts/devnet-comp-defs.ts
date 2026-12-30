@@ -24,8 +24,15 @@ const METHODS: Record<string, string> = {
   withdraw_v2: "initWithdrawCompDef",
   swap_amm_v4: "initSwapAmmCompDef",
   provide_amm_v4: "initProvideAmmCompDef",
-  perp_v3: "initPerpCompDef",
-  liquidate_v3: "initLiquidateCompDef",
+  deposit_v5: "initHubDepositCompDef",
+  withdraw_v5: "initHubWithdrawCompDef",
+  swap_v5: "initHubSwapCompDef",
+  swap_amm_v5: "initHubSwapAmmCompDef",
+  provide_v5: "initHubProvideCompDef",
+  provide_amm_v5: "initHubProvideAmmCompDef",
+  perp_v5: "initPerpCompDef",
+  liquidate_v5: "initLiquidateCompDef",
+  collect_v5: "initCollectCompDef",
   settle_epoch_v3: "initSettlePerpEpochCompDef",
 };
 

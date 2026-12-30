@@ -1,7 +1,7 @@
 // Perps math for shade_pool v3: SOL, BTC and ETH perps margined in USDC, isolated, against the pool's
 // SOL/USDC reserve (ROADMAP "Private leverage v1").
 //
-// This file is the spec. The v3 circuits (solana/pool/encrypted-ixs) and the program mirror it, and
+// This file is the spec. The circuits (solana/pool/encrypted-ixs) and the program mirror it, and
 // golden tests hold them together. The browser preview, the liquidation keeper and the tests all call
 // these functions, so a change here is a change to the protocol.
 //
@@ -350,7 +350,7 @@ export interface OpenResult {
 
 const withMarket = (book: Book, i: number, oi: OpenInterest): Book => book.map((x, j) => (j === i ? oi : x));
 
-/** `perp_v3` open: refused, with nothing changed, unless every check passes. */
+/** `perp_v5` open: refused, with nothing changed, unless every check passes. */
 export function openPosition(current: Position, side: PoolSide, input: OpenInput, p: PerpParams): OpenResult {
   const refuse = (refusal: OpenRefusal): OpenResult => ({ ok: false, refusal, position: current, fee: 0n, debit: 0n, flow: side.flow, book: side.book });
   if (input.isDelegate) return refuse("delegate");
@@ -431,7 +431,7 @@ export interface CloseResult {
 
 const payFrom = (flow: EpochFlow, payout: Payout): EpochFlow => ({ ...flow, quoteOut: flow.quoteOut + payout.quote, baseOut: flow.baseOut + payout.base });
 
-/** `perp_v3` close, at the closing side of the quote. The payout is floored at 0. */
+/** `perp_v5` close, at the closing side of the quote. The payout is floored at 0. */
 export function closePosition(pos: Position, side: PoolSide, quotes: MarketQuote[], idx: BorrowIndexes, p: PerpParams): CloseResult {
   if (pos.size === 0n) return { ok: false, payout: { quote: 0n, base: 0n }, pnl: 0n, fee: 0n, borrow: 0n, flow: side.flow, book: side.book };
   const q = quotes[pos.market]!;
@@ -450,7 +450,7 @@ export interface AddResult {
   book: Book;
 }
 
-/** `perp_v3` add collateral: custody USDC into the position (and the reserve). */
+/** `perp_v5` add collateral: custody USDC into the position (and the reserve). */
 export function addCollateral(pos: Position, side: PoolSide, amount: bigint, custodyQuote: bigint, p: PerpParams): AddResult {
   const refused: AddResult = { ok: false, position: pos, flow: side.flow, book: side.book };
   if (pos.size === 0n || amount === 0n || amount > custodyQuote) return refused;
@@ -471,7 +471,7 @@ export interface LiquidationResult {
   book: Book;
 }
 
-/** `liquidate_v3` at the oracle mid. A healthy position is left exactly as it was. */
+/** `liquidate_v5` at the oracle mid. A healthy position is left exactly as it was. */
 export function liquidate(pos: Position, side: PoolSide, mids: bigint[], idx: BorrowIndexes, p: PerpParams): LiquidationResult {
   const mid = mids[pos.market] ?? 0n;
   if (!isLiquidatable(pos, mid, idx, p)) return { liquidated: false, refund: { quote: 0n, base: 0n }, flow: side.flow, book: side.book };

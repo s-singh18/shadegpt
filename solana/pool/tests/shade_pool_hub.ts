@@ -530,7 +530,7 @@ type Side = "base" | "quote";
     await books();
   });
 
-  const exitPool = (p: Pool, holder: PublicKey | null) => m.exitPool().accountsPartial({ caller: lp.publicKey, hub, pool: p.pool, holder, ledger: null, perpBook: pda("perp_book", p.pool) }).signers([lp]).rpc({ commitment: "confirmed" });
+  const exitPool = (p: Pool, holder: PublicKey | null) => m.exitPool().accountsPartial({ caller: lp.publicKey, hub, pool: p.pool, holder, ledger: null, perpBook: pda("perp_book", p.pool), perpLedger: null }).signers([lp]).rpc({ commitment: "confirmed" });
 
   it("one pool in exit mode: what it owed is sorted out from the opening, and the balance trades elsewhere", async () => {
     // a buys, then sells more than it got, in one epoch: what it was credited is partly spent again.

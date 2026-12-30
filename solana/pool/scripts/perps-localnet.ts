@@ -7,7 +7,7 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConf
 import { type ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
-import { makePoolLegacy, prepareHub } from "../tests/legacyPool";
+import { prepareHub } from "../tests/legacyPool";
 import { DEVNET_PERP_PARAMS } from "../../../packages/shared/src/perps";
 import { SdkPythPoster } from "../../../packages/shared/src/pythPost";
 import { PERP_FEED_IDS, pythPushAccount } from "../../../packages/shared/src/shadePool";
@@ -22,8 +22,8 @@ const PYTH = process.env.PYTH === "1";
 const SETUP = process.env.SETUP === "1";
 const SYMBOLS = ["SOL", "BTC", "ETH"];
 const CIRCUITS = {
-  deposit_v2: "initDepositCompDef", swap_v2: "initSwapCompDef", provide_v2: "initProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef", withdraw_v2: "initWithdrawCompDef",
-  perp_v3: "initPerpCompDef", liquidate_v3: "initLiquidateCompDef", settle_epoch_v3: "initSettlePerpEpochCompDef",
+  deposit_v5: "initHubDepositCompDef", withdraw_v5: "initHubWithdrawCompDef", swap_v5: "initHubSwapCompDef", provide_v5: "initHubProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef",
+  perp_v5: "initPerpCompDef", liquidate_v5: "initLiquidateCompDef", collect_v5: "initCollectCompDef", settle_epoch_v3: "initSettlePerpEpochCompDef",
 };
 const U = 1_000_000;
 const CONF_BPS = 5;
@@ -151,7 +151,6 @@ async function main() {
   const pool = pda("pool_v2", NATIVE_MINT, quoteMint);
   const book = pda("perp_book", pool);
   const reserves = { reserveBase: pda("reserve", pool, NATIVE_MINT), reserveQuote: pda("reserve", pool, quoteMint) };
-  // Perps are still on the per-pool ledgers, so the pool is put back on them.
   await prepareHub(program, lp, [NATIVE_MINT, quoteMint]);
   // About a minute an epoch: long enough to place a second order before the first one's totals are public.
   await send(
@@ -161,7 +160,6 @@ async function main() {
     }).accounts({ payer: poolLp.publicKey, baseMint: NATIVE_MINT, quoteMint }),
     poolLp,
   );
-  await makePoolLegacy(program, poolLp, pool, NATIVE_MINT, quoteMint);
   const poster = Keypair.generate();
   if (PYTH) {
     await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: lp.publicKey, toPubkey: poster.publicKey, lamports: 10 * 1e9 })), [lp], confirmed);
