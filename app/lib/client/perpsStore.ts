@@ -3,7 +3,9 @@
 // signed or sent, and a reload starts over. Kept at module level so it survives page changes.
 import { useCallback, useSyncExternalStore } from "react";
 import type { Candle, MarketTicker, PerpSymbol, Timeframe } from "../perps/markets";
-import { type OrderInput, type Refusal, type SampleState, addSample, closeSample, midsOf, onPrices, openSample, seedSample } from "../perps/sample";
+import { PERP_PARAMS } from "../perps/markets";
+import { type SampleState, addSample, closeSample, midsOf, onPrices, openSample, poolSide, quotesOf, seedSample } from "../perps/sample";
+import { MAX_POSITIONS, type PerpsView, REFUSAL_TEXT, type Refusal } from "../perps/view";
 import { usePolling } from "./hooks";
 
 async function getJson<T>(url: string): Promise<T> {
@@ -44,17 +46,27 @@ export function useCandles(symbol: PerpSymbol, tf: Timeframe) {
   return usePolling<Candle[]>(`perps:candles:${symbol}:${tf}`, load, 15_000);
 }
 
-export const useSample = () => useSyncExternalStore(subscribe, () => state, () => null);
+const STALE = "Prices are out of date. Wait for the next update.";
 
-export const STALE = "Prices are out of date. Wait for the next update.";
-
-function act(fn: (s: SampleState, mids: bigint[], now: number) => { state: SampleState; refusal?: Refusal }): Refusal | "stale" | null {
+async function act(fn: (s: SampleState, mids: bigint[], now: number) => { state: SampleState; refusal?: Refusal }): Promise<string | null> {
   const now = Date.now();
-  if (!state || !mids || now - pricedAt > PRICE_MAX_AGE_MS) return "stale";
+  if (!state || !mids || now - pricedAt > PRICE_MAX_AGE_MS) return STALE;
   const r = fn(state, mids, now);
   set(r.state);
-  return r.refusal ?? null;
+  return r.refusal ? REFUSAL_TEXT[r.refusal] : null;
 }
-export const openPerp = (o: OrderInput) => act((s, m, now) => openSample(s, o, m, now));
-export const closePerp = (id: number) => act((s, m, now) => closeSample(s, id, m, now));
-export const addToPerp = (id: number, amount: bigint) => act((s, _m, now) => addSample(s, id, amount, now));
+const actions: Pick<PerpsView, "open" | "close" | "add"> = {
+  open: (o) => act((s, m, now) => openSample(s, o, m, now)),
+  close: (id) => act((s, m, now) => closeSample(s, id, m, now)),
+  add: (id, amount) => act((s, _m, now) => addSample(s, id, amount, now)),
+};
+
+/** The sample account, or null until the first prices arrive. */
+export function useSampleView(): PerpsView | null {
+  const s = useSyncExternalStore(subscribe, () => state, () => null);
+  if (!s || !mids) return null;
+  return {
+    live: false, params: PERP_PARAMS, mids, quotes: quotesOf(mids), idx: s.idx, side: poolSide(s), usdc: s.usdc,
+    positions: s.positions, history: s.history, full: s.positions.length >= MAX_POSITIONS, blocked: null, busy: null, ...actions,
+  };
+}

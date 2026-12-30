@@ -1,4 +1,4 @@
-// The Perps page's sample account and sample pool, until shade_pool v3 is live. Everything here is
+// The Perps page's sample account and sample pool, shown wherever the pool has no perps yet. Everything here is
 // made up except the prices passed in, and every trade goes through the protocol's own rules
 // (@shade/shared perps.ts), so refusals, liquidations and SOL payouts are what the program will do.
 // Pure functions over one state object; perpsStore.ts keeps it in this tab's memory.
@@ -9,51 +9,29 @@ import {
   type MarketQuote,
   NO_POSITION,
   type OpenPreview,
-  type OpenRefusal,
   type Payout,
   type PoolSide,
-  type Position,
   type Reserves,
   SIZE_SCALE,
   addCollateral,
   advanceBorrowIndex,
   bookTotals,
-  borrowFee,
   closePosition,
   epochLimits,
   liquidate,
   openPosition,
-  pnlAt,
   poolUtilization,
   previewOpen,
 } from "@shade/shared";
 import { PERP_PARAMS as P } from "./markets";
+import { type HistoryRow, MAX_POSITIONS, type OpenedPosition, type OrderInput, type Refusal } from "./view";
 
 export const SAMPLE_BALANCE_USDC = 1_000_000_000n;
 /** The sample pool's fill spread, each side of the mark. */
 export const SAMPLE_SPREAD_BPS = 5n;
-/** One open position per slot, as in the plan: any market can use any slot. */
-export const MAX_POSITIONS = 3;
-
-export interface OpenedPosition {
-  id: number;
-  pos: Position;
+/** A sample position also remembers when it was opened. */
+export interface SamplePosition extends OpenedPosition {
   openedAt: number;
-  openFee: bigint;
-}
-
-export interface HistoryRow {
-  id: number;
-  at: number;
-  kind: "opened" | "closed" | "liquidated" | "added";
-  market: number;
-  isLong: boolean;
-  size: bigint;
-  price: bigint;
-  /** Realized, after every fee. Null for an open or added collateral. */
-  net: bigint | null;
-  payout: Payout | null;
-  amount: bigint | null;
 }
 
 export interface SampleState {
@@ -63,13 +41,11 @@ export interface SampleState {
   /** The sample private balance. */
   usdc: bigint;
   sol: bigint;
-  positions: OpenedPosition[];
+  positions: SamplePosition[];
   history: HistoryRow[];
   nextId: number;
   accruedAt: number;
 }
-
-export type Refusal = OpenRefusal | "slots" | "no-position";
 
 const toMicros = (usd: number) => BigInt(Math.round(usd * 1e6));
 export const quotesOf = (mids: bigint[]): MarketQuote[] => mids.map((m) => ({ ask: m + (m * SAMPLE_SPREAD_BPS) / 10_000n, bid: m - (m * SAMPLE_SPREAD_BPS) / 10_000n }));
@@ -117,13 +93,6 @@ const log = (s: SampleState, row: Omit<HistoryRow, "id">) => ({ history: [{ ...r
 
 /** What a payout is worth at the mark. */
 export const payoutValue = (p: Payout, mids: bigint[]) => p.quote + (p.base * mids[0]!) / SIZE_SCALE;
-
-export interface OrderInput {
-  market: number;
-  isLong: boolean;
-  collateral: bigint;
-  leverageX100: bigint;
-}
 
 export const preview = (s: SampleState, o: OrderInput, mids: bigint[]): OpenPreview => previewOpen({ ...o, quotes: quotesOf(mids), idx: s.idx, custodyQuote: s.usdc, side: poolSide(s) }, P);
 
@@ -216,20 +185,3 @@ export function onPrices(s: SampleState, mids: bigint[], now: number): SampleSta
   }
   return next;
 }
-
-/** A position's profit at the mark after borrow, before the closing fee. */
-export const livePnl = (s: SampleState, p: OpenedPosition, mids: bigint[]) => pnlAt(p.pos, mids[p.pos.market]!, P) - borrowFee(p.pos, s.idx, P);
-
-export const REFUSAL_TEXT: Record<Refusal, string> = {
-  delegate: "Agents can't open positions yet.",
-  market: "This market isn't open.",
-  "has-position": "That slot already holds a position.",
-  empty: "Enter an amount.",
-  leverage: "That's over this market's maximum leverage.",
-  balance: "Not enough USDC in your balance for the collateral and the fee.",
-  "market-cap": "This side of the market is at its limit. Try a smaller size.",
-  utilization: "The pool can't back a position that size right now. Try a smaller one.",
-  overflow: "That amount is too large.",
-  slots: `You can hold ${MAX_POSITIONS} positions at once. Close one first.`,
-  "no-position": "That position is already closed.",
-};

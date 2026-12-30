@@ -16,6 +16,7 @@ import {
   type Opening,
   type PoolState,
   SHADE_POOL_CIRCUITS,
+  SHADE_POOL_PERP_CIRCUITS,
   type ShadePoolConfig,
   claimComputationRentIx,
   compDefAddress,
@@ -31,13 +32,16 @@ import {
   ledgerX25519FromSignature,
   mxeAddress,
   openingMatches,
+  type PerpHolds,
+  perpBookAddress,
   poolAddress,
   poolVaultAddresses,
   randomComputationOffset,
   refreshPriceIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
-import { type OraclePrice, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
+import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, unpricedMarkets } from "@shade/shared/shadePerps";
+import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, WSOL_MINT, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
 import { deleteLedgerSecrets, loadLedgerSecret, saveLedgerSecret } from "./keystore";
 import { type OnSent, SOLANA_CLUSTER, SPL, UnconfirmedError, rpc, sendInstructions, signThenSend } from "./solana";
@@ -84,7 +88,9 @@ export interface PoolSnapshot {
   custody: { base: bigint; quote: bigint };
   /** The MXE's x25519 key, null while keygen hasn't finished. */
   mxeKey: Uint8Array | null;
-  /** Every circuit is registered (the test suite's first run creates them). */
+  /** The pool's perps: prices, limits and each market's revealed totals. null on a pool without perps. */
+  perps: PerpBookState | null;
+  /** Every circuit this pool uses is registered (the test suite's first run creates them). */
   compDefsReady: boolean;
   slot: bigint;
   /** The freshest Pyth update on the pool's feed, and its account (what a swap refreshes from). */
@@ -96,7 +102,11 @@ export async function readPool(): Promise<PoolSnapshot> {
   const addr = await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint);
   const v = await poolVaultAddresses(cfg.programId, addr, cfg.baseMint, cfg.quoteMint);
   const compDefs = await Promise.all(SHADE_POOL_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
-  const [pool, rb, rq, cb, cq, mxe, ...defs] = await accounts([addr, v.reserveBase, v.reserveQuote, v.custodyBase, v.custodyQuote, await mxeAddress(cfg.programId), ...compDefs]);
+  const perpDefs = await Promise.all(SHADE_POOL_PERP_CIRCUITS.map((c) => compDefAddress(cfg.programId, c)));
+  // One request, so the reserves and the perps limits are from the same slot.
+  const [pool, rb, rq, cb, cq, mxe, book, ...defs] = await accounts([
+    addr, v.reserveBase, v.reserveQuote, v.custodyBase, v.custodyQuote, await mxeAddress(cfg.programId), await perpBookAddress(cfg.programId, addr), ...compDefs, ...perpDefs,
+  ]);
   const slot = await rpc.getSlot({ commitment: "confirmed" }).send();
   const state = pool ? decodePool(pool) : null;
   return {
@@ -105,7 +115,8 @@ export async function readPool(): Promise<PoolSnapshot> {
     reserves: { base: tokenAmount(rb!), quote: tokenAmount(rq!) },
     custody: { base: tokenAmount(cb!), quote: tokenAmount(cq!) },
     mxeKey: mxe ? decodeMxeX25519(mxe) : null,
-    compDefsReady: defs.every((d) => d !== null),
+    perps: book ? decodePerpBook(book) : null,
+    compDefsReady: (book ? defs : defs.slice(0, compDefs.length)).every((d) => d !== null),
     slot: BigInt(slot),
     pyth: await readPyth(state?.expectedFeedId ?? PYTH_SOL_USD_FEED_ID),
   };
@@ -130,8 +141,12 @@ async function readPyth(feedId: string): Promise<(OraclePrice & { account: strin
 /**
  * Where the push account is in use (devnet), the server posts a fresh Pyth price into it
  * (`postFreshPrice`) just before a transaction that needs one, and that transaction refreshes from it.
+ * Not on localnet, whose pools take their price from `set_price` and refuse a refresh.
  */
-export const POSTS_PRICE = PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT);
+export const postsPrice = (pool: PoolSnapshot): boolean => pool.state?.priceSource === POOL_PRICE_SOURCE.pythPull && PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT);
+
+/** What perps need from the reserve, with SOL at `price` (default: the pool's stored one). null without perps. */
+export const holdsOf = (pool: PoolSnapshot, price?: bigint): PerpHolds | null => (pool.state ? perpHolds(pool.perps, pool.reserves, price === undefined ? pool.state : { ...pool.state, price }) : null);
 
 /**
  * The `refresh_price` to put first in a transaction that prices against the reserve (a swap, a
@@ -140,15 +155,45 @@ export const POSTS_PRICE = PYTH_ACCOUNTS.includes(PYTH_SOL_USD_PUSH_ACCOUNT);
  */
 export function priceRefreshIxs(pool: PoolSnapshot): Instruction[] {
   const s = pool.state;
-  if (!s) return [];
-  const from = POSTS_PRICE ? PYTH_SOL_USD_PUSH_ACCOUNT : fillPrice(s, pool.pyth).refreshFrom;
+  if (!s || s.priceSource !== POOL_PRICE_SOURCE.pythPull) return [];
+  const from = postsPrice(pool) ? PYTH_SOL_USD_PUSH_ACCOUNT : fillPrice(s, pool.pyth).refreshFrom;
   return from ? [refreshPriceIx({ programId: SHADE_POOL!.programId, pool: pool.address, priceUpdate: from, reserveBase: s.reserveBase, reserveQuote: s.reserveQuote })] : [];
+}
+
+/**
+ * Why the pool would refuse to move liquidity now because of perps, or null: shares are priced on what
+ * traders are owed, so every market with open positions needs a recent price (perps.rs `valued`).
+ */
+export function liquidityBlock(pool: PoolSnapshot, nowSecs: number): string | null {
+  const { state: s, perps } = pool;
+  if (!s || !perps) return null;
+  const now = BigInt(Math.floor(nowSecs));
+  const p = fillPrice(s, pool.pyth);
+  // Where we post a price, the same transaction brings SOL's up to date.
+  const sol = { price: p.price, confBps: p.confBps, pricePublishTime: postsPrice(pool) ? now : p.publishTime };
+  const stale = unpricedMarkets(perps, sol, now, true).map((i) => perps.params.markets[i]!.symbol);
+  return stale.length ? `Waiting for a recent ${stale.join(" and ")} price: open trades there decide what a share is worth.` : null;
 }
 
 export async function readLedger(owner: string): Promise<LedgerState | null> {
   const cfg = SHADE_POOL!;
   const [data] = await accounts([await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner)]);
   return data ? decodeLedger(data) : null;
+}
+
+export interface PerpSlot {
+  slot: number;
+  address: string;
+  /** null until the owner first uses the slot. */
+  state: PerpLedgerState | null;
+}
+
+/** The owner's position accounts, still encrypted. */
+export async function readPerpSlots(owner: string): Promise<PerpSlot[]> {
+  const cfg = SHADE_POOL!;
+  const ledger = await ledgerAddress(cfg.programId, await poolAddress(cfg.programId, cfg.baseMint, cfg.quoteMint), owner);
+  const addrs = await Promise.all(Array.from({ length: PERP_SLOTS }, (_, slot) => perpLedgerAddress(cfg.programId, ledger, slot)));
+  return (await accounts(addrs)).map((data, slot) => ({ slot, address: addrs[slot]!, state: data ? decodePerpLedger(data) : null }));
 }
 
 let rent: Promise<number> | null = null;
@@ -286,6 +331,8 @@ export interface StepOptions {
    * before the wallet prompt instead.
    */
   beforeSend?: () => Promise<unknown>;
+  /** Runs once the result has landed. Throws if the request was dropped rather than done. */
+  verify?: () => Promise<void>;
 }
 
 /**
@@ -329,6 +376,7 @@ export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise
     if (Date.now() > deadline) throw new Error("Sent, but the encrypted result hasn't landed after 2 minutes. It usually does; refresh in a minute.");
     await new Promise((r) => setTimeout(r, 1500));
   }
+  await opts.verify?.();
   return signature;
 }
 

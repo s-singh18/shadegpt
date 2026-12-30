@@ -1,0 +1,88 @@
+// What the Perps page draws and can do, whether the account is the sample one (sample.ts) or the real
+// pool's (chain.ts). Amounts are base units, as in @shade/shared perps.ts.
+import { type BorrowIndexes, type MarketQuote, type OpenPreview, type OpenRefusal, type Payout, type PerpParams, type PoolSide, type Position, borrowFee, pnlAt, previewOpen } from "@shade/shared";
+
+/** One open position per slot: any market can use any slot. */
+export const MAX_POSITIONS = 3;
+
+export interface OpenedPosition {
+  id: number;
+  pos: Position;
+  openFee: bigint;
+  /** A liquidation check on it is in flight. */
+  checking?: boolean;
+}
+
+export interface HistoryRow {
+  id: number;
+  at: number;
+  kind: "opened" | "closed" | "liquidated" | "added";
+  market: number;
+  isLong: boolean;
+  size: bigint;
+  /** null where the chain doesn't say. */
+  price: bigint | null;
+  /** Realized, after every fee. null for an open or added collateral, or where the chain doesn't say. */
+  net: bigint | null;
+  payout: Payout | null;
+  amount: bigint | null;
+}
+
+export interface OrderInput {
+  market: number;
+  isLong: boolean;
+  collateral: bigint;
+  leverageX100: bigint;
+}
+
+export type Refusal = OpenRefusal | "slots" | "no-position";
+
+export interface PerpsView {
+  /** Real orders on a real pool. False: the sample account. */
+  live: boolean;
+  params: PerpParams;
+  mids: bigint[];
+  quotes: MarketQuote[];
+  idx: BorrowIndexes;
+  side: PoolSide;
+  /** Private USDC. null while locked or unread. */
+  usdc: bigint | null;
+  positions: OpenedPosition[];
+  history: HistoryRow[];
+  /** Every slot is taken. */
+  full: boolean;
+  /** Why no order can go out now, or null. */
+  blocked: string | null;
+  /** The action running: "open", "add:<id>" or "close:<id>". */
+  busy: string | null;
+  /** Each resolves with what went wrong, or null. */
+  open(o: OrderInput): Promise<string | null>;
+  add(id: number, amount: bigint): Promise<string | null>;
+  close(id: number): Promise<string | null>;
+}
+
+export const previewOn = (v: Pick<PerpsView, "params" | "quotes" | "idx" | "side" | "usdc">, o: OrderInput): OpenPreview =>
+  previewOpen({ ...o, quotes: v.quotes, idx: v.idx, custodyQuote: v.usdc ?? 0n, side: v.side }, v.params);
+
+/** A position's profit at the mark after borrow, before the closing fee. */
+export const livePnl = (v: Pick<PerpsView, "params" | "idx" | "mids">, pos: Position) => pnlAt(pos, v.mids[pos.market]!, v.params) - borrowFee(pos, v.idx, v.params);
+
+/**
+ * The most the leverage slider offers, × 100. The pool refuses anything over its maximum at the price the
+ * order lands at, not the one on screen: at exactly 3x, any rise in price would be refused.
+ */
+export const sliderMaxX100 = (maxLeverageX100: bigint) => Number(maxLeverageX100) - 10;
+
+export const REFUSAL_TEXT: Record<Refusal, string> = {
+  delegate: "Agents can't open positions yet.",
+  market: "This market isn't open.",
+  "has-position": "That slot already holds a position.",
+  empty: "Enter an amount.",
+  leverage: "That's over this market's maximum leverage.",
+  balance: "Not enough USDC in your balance for the collateral and the fee.",
+  "market-cap": "This side of the market is at its limit. Try a smaller size.",
+  utilization: "The pool can't back a position that size right now. Try a smaller one.",
+  overflow: "That amount is too large.",
+  slots: `You can hold ${MAX_POSITIONS} positions at once. Close one first.`,
+  "no-position": "That position is already closed.",
+};

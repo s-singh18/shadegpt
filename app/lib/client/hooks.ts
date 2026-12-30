@@ -2,7 +2,7 @@
 // Data hooks: fetch sealed blobs, open them in the browser with the receipt key, and poll.
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
-import { SHADE_POOL, ledgerKeyFor, readLedger, readPool, subscribeLedgerKey } from "./shadePool";
+import { SHADE_POOL, ledgerKeyFor, readLedger, readPerpSlots, readPool, subscribeLedgerKey } from "./shadePool";
 import { loadCurvePool, readCurveLedger, readCurvePools, readWalletMints } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
@@ -43,6 +43,7 @@ export const pollKeys = {
   approvals: (accountId: string) => `approvals:${accountId}`,
   shadePool: () => "shade-pool",
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
+  perpSlots: (accountId: string) => `perp-slots:${accountId}`,
   aiCredits: (accountId: string) => `ai-credits:${accountId}`,
   curvePools: () => "curve-pools",
   curvePool: (addr: string) => `curve-pool:${addr}`,
@@ -61,6 +62,14 @@ export function useLedger() {
   const load = useCallback(() => readLedger(accountId!), [accountId]);
   const on = !!accountId && !!SHADE_POOL;
   return usePolling(on ? pollKeys.ledger(accountId!) : null, on ? load : null, 6_000);
+}
+
+/** The signed-in account's perps positions (still encrypted). Polled only while `on`: a pool with perps is on screen. */
+export function usePerpSlots(on: boolean) {
+  const { accountId } = useApp();
+  const load = useCallback(() => readPerpSlots(accountId!), [accountId]);
+  const go = on && !!accountId && !!SHADE_POOL;
+  return usePolling(go ? pollKeys.perpSlots(accountId!) : null, go ? load : null, 3_000);
 }
 
 /** This tab's ledger key for the signed-in account, once unlocked or restored. */

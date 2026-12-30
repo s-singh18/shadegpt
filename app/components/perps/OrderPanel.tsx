@@ -1,9 +1,7 @@
 "use client";
-import type { MarketQuote } from "@shade/shared";
 import { useState } from "react";
-import { STALE, openPerp } from "@/lib/client/perpsStore";
-import { PERP_PARAMS, type PerpSymbol, fmtPrice } from "@/lib/perps/markets";
-import { MAX_POSITIONS, REFUSAL_TEXT, type SampleState, preview } from "@/lib/perps/sample";
+import { type PerpSymbol, fmtPrice } from "@/lib/perps/markets";
+import { type PerpsView, REFUSAL_TEXT, previewOn, sliderMaxX100 } from "@/lib/perps/view";
 import { human, parseAmount } from "../swap/common";
 import { Button, ErrorNote, Pill, cx, fmtUnits } from "../ui";
 
@@ -17,22 +15,33 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </div>
 );
 
-export function OrderPanel({ market, symbol, sample, mids, quotes, onOpened }: { market: number; symbol: PerpSymbol; sample: SampleState; mids: bigint[]; quotes: MarketQuote[]; onOpened: () => void }) {
+/** What has to happen before an order can: connect, unlock, shield. */
+export interface Gate {
+  label: string;
+  hint?: string;
+  loading?: boolean;
+  onClick?: () => void;
+}
+
+export function OrderPanel({ market, symbol, view, gate, onOpened }: { market: number; symbol: PerpSymbol; view: PerpsView; gate: Gate | null; onOpened: () => void }) {
+  const { params, quotes, live } = view;
   const [isLong, setIsLong] = useState(true);
   const [text, setText] = useState("");
   const [lev, setLev] = useState(20); // tenths
   const [error, setError] = useState<string | null>(null);
 
   const levX100 = BigInt(lev * 10);
-  const maxLev = Number(PERP_PARAMS.markets[market]!.maxLeverageX100) / 10;
+  const poolMax = Number(params.markets[market]!.maxLeverageX100) / 100;
+  const maxLev = sliderMaxX100(params.markets[market]!.maxLeverageX100) / 10;
   const collateral = parseAmount(text, "USDC");
   const order = { market, isLong, collateral: collateral ?? 0n, leverageX100: levX100 };
-  const p = collateral ? preview(sample, order, mids) : null;
-  const full = sample.positions.length >= MAX_POSITIONS;
-  const refusal = full ? REFUSAL_TEXT.slots : p?.refusal ? REFUSAL_TEXT[p.refusal] : null;
+  const p = collateral ? previewOn(view, order) : null;
+  const { full } = view;
+  const refusal = gate ? null : (view.blocked ?? (full ? REFUSAL_TEXT.slots : p?.refusal ? REFUSAL_TEXT[p.refusal] : null));
+  const opening = view.busy === "open";
 
-  // The fee comes on top of the collateral, so Max leaves room for it.
-  const spendable = (sample.usdc * 1_000_000n) / (1_000_000n + levX100 * PERP_PARAMS.openCloseFeeBps);
+  // The fee comes on top of the collateral, so Max leaves room for it, at a slightly worse price.
+  const spendable = ((view.usdc ?? 0n) * 1_000_000n) / (1_000_000n + (levX100 + 10n) * params.openCloseFeeBps);
   const setShare = (pct: bigint) => {
     const n = (spendable * pct) / 100n;
     setText(String(Math.floor(human(n, "USDC") * 100) / 100));
@@ -40,11 +49,11 @@ export function OrderPanel({ market, symbol, sample, mids, quotes, onOpened }: {
   };
   const q = quotes[market]!;
 
-  function submit() {
-    const r = openPerp(order);
-    if (r) return setError(r === "stale" ? STALE : REFUSAL_TEXT[r]);
-    setText("");
+  async function submit() {
     setError(null);
+    const r = await view.open(order);
+    if (r) return setError(r);
+    setText("");
     onOpened();
   }
 
@@ -77,7 +86,7 @@ export function OrderPanel({ market, symbol, sample, mids, quotes, onOpened }: {
       <div className="mt-3 rounded-sm border border-line bg-panel-2/60 p-3">
         <div className="flex items-center justify-between text-xs text-dim">
           <label htmlFor="perp-collateral">Collateral</label>
-          <span className="font-mono">{money(sample.usdc)} sample balance</span>
+          <span className="font-mono">{view.usdc === null ? "locked" : money(view.usdc)} {live ? "private balance" : "sample balance"}</span>
         </div>
         <div className="mt-1 flex items-center gap-2">
           <input
@@ -123,22 +132,32 @@ export function OrderPanel({ market, symbol, sample, mids, quotes, onOpened }: {
         />
         <div className="flex justify-between font-mono text-[11px] text-faint">
           <span>1.1x</span>
-          <span>{(maxLev / 10).toFixed(0)}x</span>
+          <span>{(maxLev / 10).toFixed(1)}x</span>
         </div>
+        <p className="mt-1 text-xs text-faint">The pool refuses anything over {poolMax}x at the price when your order lands, so this stops just short of it.</p>
       </div>
 
       <dl className="mt-4 space-y-1.5 border-t border-dashed border-line pt-3 text-sm">
         <Row label="Size">{p ? `${fmtUnits(Number(p.size) / 1e9)} ${symbol} (${money(p.value)})` : "–"}</Row>
         <Row label="Entry price">{money(isLong ? q.ask : q.bid)}</Row>
         <Row label="Liquidation price">{p ? <span className="text-warn">{money(p.liquidationPrice)}</span> : "–"}</Row>
-        <Row label="Open fee">{p ? tiny(p.fee) : `${Number(PERP_PARAMS.openCloseFeeBps) / 100}%`}</Row>
+        <Row label="Open fee">{p ? tiny(p.fee) : `${Number(params.openCloseFeeBps) / 100}%`}</Row>
         <Row label="Borrow per hour">{p ? tiny(p.borrowPerHour) : "–"}</Row>
-        <Row label="Profit">{isLong && PERP_PARAMS.markets[market]!.baseBacked ? "paid in SOL, no cap" : p?.maxProfit ? `in USDC, up to ${money(p.maxProfit)}` : "in USDC, up to 100% of size"}</Row>
+        <Row label="Profit">{isLong && params.markets[market]!.baseBacked ? "paid in SOL, no cap" : p?.maxProfit ? `in USDC, up to ${money(p.maxProfit)}` : "in USDC, up to 100% of size"}</Row>
       </dl>
 
-      <Button className="mt-4 w-full py-3" variant={isLong ? "good" : "danger"} disabled={!p?.ok || full} onClick={submit}>
-        {collateral ? `Open sample ${isLong ? "long" : "short"}` : "Enter an amount"}
-      </Button>
+      {gate ? (
+        <>
+          <Button className="mt-4 w-full py-3" loading={gate.loading} disabled={!gate.onClick || gate.loading} onClick={gate.onClick}>
+            {gate.label}
+          </Button>
+          {gate.hint && <p className="mt-2 text-xs text-dim">{gate.hint}</p>}
+        </>
+      ) : (
+        <Button className="mt-4 w-full py-3" variant={isLong ? "good" : "danger"} loading={opening} disabled={!p?.ok || full || !!view.blocked || !!view.busy} onClick={() => void submit()}>
+          {opening ? "Order landing…" : collateral ? `Open ${live ? "" : "sample "}${isLong ? "long" : "short"}` : "Enter an amount"}
+        </Button>
+      )}
       {refusal && <p className="mt-2 text-xs text-warn">{refusal}</p>}
       <ErrorNote error={error} />
     </section>

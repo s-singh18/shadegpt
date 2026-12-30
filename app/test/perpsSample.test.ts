@@ -1,7 +1,8 @@
 import { bookTotals } from "@shade/shared";
 import { describe, expect, it } from "vitest";
 import { PERP_PARAMS as P, PERP_SYMBOLS } from "../lib/perps/markets";
-import { MAX_POSITIONS, SAMPLE_BALANCE_USDC, type SampleState, addSample, closeSample, midsOf, onPrices, openSample, preview, seedSample } from "../lib/perps/sample";
+import { MAX_POSITIONS } from "../lib/perps/view";
+import { SAMPLE_BALANCE_USDC, type SampleState, addSample, closeSample, midsOf, onPrices, openSample, preview, seedSample } from "../lib/perps/sample";
 
 const mids = midsOf([60, 48_000, 1_500]);
 const at = (sol: number) => midsOf([sol, 48_000, 1_500]);

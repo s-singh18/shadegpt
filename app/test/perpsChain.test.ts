@@ -1,0 +1,75 @@
+import { DEVNET_PERP_PARAMS as P, EMPTY_OI, NO_POSITION, type Position } from "@shade/shared";
+import type { PerpBookState, PerpOrder } from "@shade/shared/shadePerps";
+import { DEVNET_APP_POOL_PARAMS, type PoolState } from "@shade/shared/shadePool";
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { lastChange, likelyRefusal, market, orderBlock } from "../lib/perps/chain";
+import { type OrderInput, previewOn, sliderMaxX100 } from "../lib/perps/view";
+
+const NOW = 1_800_000_000n;
+const U = 1_000_000n;
+const reserves = { base: 200_000_000_000n, quote: 20_000n * U };
+const params = { ...P, markets: P.markets.map((m, i) => (i === 2 ? { ...m, maxSideValueQuote: 500n * U } : m)) };
+const pool = (over: object = {}) => ({ ...DEVNET_APP_POOL_PARAMS, price: 100n * U, confBps: 5, pricePublishTime: NOW, exitMode: false, settleSince: 0n, closing: false, ...over }) as unknown as PoolState;
+const book = (over: Partial<PerpBookState> = {}): PerpBookState => ({
+  pool: "", seeded: true, seedingSince: 0n, keeper: "", keeperX25519: new Uint8Array(32), params, feedIds: ["01", "02", "03"], maxPriceAgeSecs: 60n, liqCooldownSlots: 25n, startsAt: 0n,
+  prices: [100n, 100_000n, 4_000n].map((p) => ({ price: p * U, confBps: 5, publishTime: NOW })),
+  indexes: { quote: 0n, base: 0n }, accruedAt: NOW, utilQuoteBps: 0, utilBaseBps: 0, openCapQuote: 10_000n * U, holdQuote: 10_000n * U, holdBase: 100_000_000_000n, revealed: params.markets.map(() => EMPTY_OI), ...over,
+});
+const m = market(book(), pool(), reserves, NOW);
+
+describe("orderBlock", () => {
+  const block = (b: Partial<PerpBookState> = {}, p: object = {}, pendingSince = 0n) => orderBlock(book(b), pool(p), { pendingSince }, NOW);
+  it("lets an order through, and names each thing that would stop it", () => {
+    expect(block()).toBeNull();
+    expect(orderBlock(book(), pool(), null, NOW)).toBeNull();
+    expect(block({}, { exitMode: true })).toMatch(/exit mode/);
+    expect(block({ startsAt: NOW + 1n })).toMatch(/open on/);
+    expect(block({}, { settleSince: 5n })).toMatch(/settling/);
+    expect(block({}, { closing: true })).toMatch(/settling/);
+    expect(block({ seeded: false, seedingSince: 9n })).toMatch(/first order/);
+    expect(block({ seeded: false })).toBeNull();
+    expect(block({}, {}, 7n)).toMatch(/still landing/);
+  });
+  it("needs every market's price, not only the one traded", () => {
+    const prices = book().prices.map((p, i) => (i === 1 ? { ...p, publishTime: NOW - 61n } : p));
+    expect(block({ prices })).toMatch(/BTC/);
+  });
+});
+
+describe("likelyRefusal", () => {
+  const input: OrderInput = { market: 2, isLong: true, collateral: 150n * U, leverageX100: 200n };
+  const p = previewOn({ ...m, usdc: 1_000n * U }, input);
+  const order: PerpOrder = { kind: "open", market: 2, isLong: true, size: p.size, collateral: input.collateral };
+  const held: Position = { ...NO_POSITION, market: 2, isLong: true, size: p.size, entryPrice: p.entryPrice, collateral: input.collateral };
+
+  it("finds the limit your own unsettled position used up, which the preview couldn't show", () => {
+    expect(p.ok).toBe(true);
+    expect(likelyRefusal(order, input, m, 1_000n * U, null, [])).toMatch(/price moved/);
+    expect(likelyRefusal(order, input, m, 1_000n * U, null, [held])).toMatch(/^most likely: this side of the market is at its limit/);
+  });
+  it("covers a short balance and a position already gone", () => {
+    expect(likelyRefusal(order, input, m, 1n, null, [])).toMatch(/not enough USDC/);
+    expect(likelyRefusal({ kind: "add", collateral: 2n }, null, m, 1n, held, [])).toMatch(/not enough USDC/);
+    expect(likelyRefusal({ kind: "close" }, null, m, 0n, null, [])).toMatch(/closed or liquidated/);
+  });
+});
+
+describe("the leverage slider", () => {
+  it("still opens if the price rises before the order lands", () => {
+    const at = { market: 0, isLong: true, collateral: 100n * U, leverageX100: BigInt(sliderMaxX100(P.markets[0]!.maxLeverageX100)) };
+    expect(at.leverageX100).toBe(290n);
+    expect(previewOn({ ...m, usdc: 1_000n * U }, at).ok).toBe(true);
+  });
+});
+
+describe("lastChange", () => {
+  const log = (name: string, body: number[]) => `Program data: ${Buffer.concat([createHash("sha256").update(`event:${name}`).digest().subarray(0, 8), Buffer.from(body)]).toString("base64")}`;
+  const ledger = Array(32).fill(7);
+  it("tells an order from a liquidation, and ignores a check that found nothing", () => {
+    expect(lastChange(["Program log: x", log("PerpUpdated", [...ledger, ...ledger])])).toBe("order");
+    expect(lastChange([log("LiquidationChecked", [...ledger, 1])])).toBe("liquidated");
+    expect(lastChange([log("LiquidationChecked", [...ledger, 0])])).toBeNull();
+    expect(lastChange(["Program data: !!", log("Other", ledger)])).toBeNull();
+  });
+});
