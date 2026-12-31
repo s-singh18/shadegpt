@@ -255,7 +255,8 @@ function CreatorPanel({ pool, base, quote, bd, qd }: { pool: CurvePool; base: st
       </Button>
       {blocker && <p className="mt-2 text-xs text-faint">{blocker}</p>}
       <ErrorNote error={error} />
-      {!s.onHub && (
+      {/* A replaced pool only winds down: its holders exit, nobody trades it, so there's nothing to move. */}
+      {!s.onHub && pool.current && (
         <div className="mt-4 border-t border-dashed border-line pt-3 empty:hidden">
           <MoveToHub pool={pool.address} state={s} hasPerps={false} reload={[pollKeys.curvePool(pool.address)]} />
         </div>
