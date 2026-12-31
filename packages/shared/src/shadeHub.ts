@@ -10,6 +10,7 @@ import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { type Instruction, type TransactionSigner, address } from "@solana/kit";
 import { TOKEN_PROGRAM_ADDRESS, getCloseAccountInstruction, getCreateAssociatedTokenIdempotentInstruction, getSyncNativeInstruction } from "@solana-program/token";
 import { getTransferSolInstruction } from "@solana-program/system";
+import { MIN_LOCKED_SHARES } from "./amm";
 import { serializeLE } from "./arcium/cryptography";
 import {
   type EncryptedAmmLpOrder,
@@ -388,6 +389,39 @@ export async function hubOrderIx(p: {
     ],
     data: concat(ixDiscriminator(ix), u64(p.offset), bytes32(p.order.pubkey, "order key"), u128(p.order.nonce), ...p.order.ciphertexts.map((c) => bytes32(c, "order ciphertext"))),
   };
+}
+
+/** What a pool on the hub runs, besides perps. */
+export const hubPoolCircuits = (pool: Pick<PoolState, "priceSource">): ShadePoolCircuit[] => [
+  "settle_epoch_v2",
+  "deposit_v5",
+  "withdraw_v5",
+  ...(isCurvePool(pool) ? (["swap_amm_v5", "provide_amm_v5"] as const) : (["swap_v5", "provide_v5"] as const)),
+];
+
+/** The shares users hold. A curve pool's locked shares belong to nobody. */
+export function usersShares(s: Pick<PoolState, "priceSource" | "totalShares" | "protocolShares">): bigint {
+  const n = s.totalShares - s.protocolShares - (isCurvePool(s) ? MIN_LOCKED_SHARES : 0n);
+  return n > 0n ? n : 0n;
+}
+
+/**
+ * Why this pool can't move to the hub now; null when it can. The program checks the same (`check_migration`),
+ * except the circuits: it would move the pool without them, and nobody could trade there until they exist.
+ */
+export function hubMoveBlock(
+  s: Pick<PoolState, "onHub" | "exitMode" | "flowSeeded" | "ordersInEpoch" | "swapsPending" | "settleSince" | "closing" | "priceSource" | "totalShares" | "protocolShares">,
+  at: { hubReady: boolean; circuitsReady: boolean; hasPerps: boolean },
+): string | null {
+  if (s.onHub) return "The pool is already on the hub.";
+  if (!at.hubReady) return "The hub isn't set up on this cluster yet.";
+  if (!at.circuitsReady) return "The hub's circuits aren't registered on this cluster yet. Nobody could trade in the pool until they are.";
+  if (s.exitMode) return "The pool is in exit mode, so it can't move.";
+  if (at.hasPerps) return "The pool has perps from before the hub, so it can't move.";
+  if (!s.flowSeeded) return "Start the pool's first epoch first.";
+  if (s.ordersInEpoch !== 0 || s.swapsPending !== 0 || s.settleSince !== 0n || s.closing) return "Wait for the epoch to settle. A pool can only move between epochs.";
+  if (usersShares(s) > 0n) return `Users still hold ${usersShares(s)} shares in the pool. They have to take their liquidity out first.`;
+  return null;
 }
 
 /** The pool's LP authority moves an idle pool that holds no user's shares onto the hub. One-way. */

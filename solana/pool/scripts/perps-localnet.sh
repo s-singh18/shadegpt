@@ -12,6 +12,7 @@
 # them, as on devnet. It needs PYTH_API_KEY in the environment.
 #
 # SETUP=1 leaves perps off, for turning them on in the app as the pool's LP (a throwaway wallet it prints).
+# LEGACY=1 does the same with a pool from before the hub, for moving it to the hub first.
 #
 # Needs a localnet build (README.md "Build and test (localnet)").
 set -u

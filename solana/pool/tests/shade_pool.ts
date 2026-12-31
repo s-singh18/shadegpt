@@ -22,8 +22,7 @@ import { PublicKey, Keypair, LAMPORTS_PER_SOL, SystemProgram, Transaction, sendA
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, burn, closeAccount, AccountLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
-import { exec } from "child_process";
-import { promisify } from "util";
+import { mpcNodes } from "./cluster";
 import {
   awaitComputationFinalization,
   getArciumEnv,
@@ -103,7 +102,6 @@ const FEE_BPS = 20n;
 const EPOCH_SLOTS = 5;
 const STALL_SLOTS = 40;
 const LP_EXIT_DELAY_SLOTS = 40; // the program requires >= STALL_SLOTS
-const CLUSTER_NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 
 /** The pool's price for the swaps being checked: the stub price on localnet, and on devnet whatever
  *  the last refresh read from Pyth (`freshPrice`). Expectations are computed right after each swap
@@ -156,10 +154,6 @@ interface Step {
   callbackCu?: number;
 }
 const steps: Step[] = [];
-
-/** Async on purpose: blocking Node while Docker stops a node (about 10 s) drops the RPC websocket, and every
- *  later transaction then times out waiting for a confirmation it can no longer hear. */
-const docker = promisify(exec);
 
 describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   {
@@ -600,7 +594,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
   after(async () => {
     if (LOCALNET) {
       try {
-        await docker(`docker start ${CLUSTER_NODES.join(" ")}`);
+        await mpcNodes.start();
       } catch {}
     }
     await giveBack();
@@ -1157,7 +1151,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     filled(c, false, 2n * BASE_SCALE);
     await expectBalances(c);
 
-    await docker(`docker stop ${CLUSTER_NODES.join(" ")}`);
+    await mpcNodes.stop();
     const offset = new anchor.BN(randomBytes(8), "hex");
     track(offset, b.kp);
     await queueWithdraw(b, false, 10_000_000n, offset);
@@ -1222,7 +1216,7 @@ describe(`shade_pool (${LOCALNET ? "localnet" : "devnet"})`, () => {
     // The cluster comes back and finishes b's stale withdrawal: it must change nothing.
     const bLedger = JSON.stringify(await program.account.ledger.fetch(b.ledger, "confirmed"));
     const bQuote = await amount(b.quote);
-    await docker(`docker start ${CLUSTER_NODES.join(" ")}`);
+    await mpcNodes.start();
     await sleep(30_000);
     expect(JSON.stringify(await program.account.ledger.fetch(b.ledger, "confirmed"))).to.equal(bLedger);
     expect(await amount(b.quote)).to.equal(bQuote);

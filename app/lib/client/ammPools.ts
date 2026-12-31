@@ -22,12 +22,12 @@ import {
   isCurvePool,
   mxeAddress,
 } from "@shade/shared/shadePool";
-import { WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
+import { POOL_PRICE_SOURCE, WSOL_MINT, accountDiscriminator, ataAddress } from "@shade/shared";
 import { MIN_LOCKED_SHARES, type PricingReserves, pricingReserves } from "@shade/shared/amm";
 import { address, getBase58Decoder } from "@solana/kit";
 import { rpc } from "./solana";
 import { CREATE_ACCOUNT_BYTES, type CreateRent } from "./curveTrade";
-import { hubAddress, hubCustodyAddress } from "@shade/shared/shadeHub";
+import { hubAddress, hubCustodyAddress, hubPoolCircuits } from "@shade/shared/shadeHub";
 import { SHADE_POOL, readAccountIn } from "./shadePool";
 
 export interface CurvePool {
@@ -53,7 +53,7 @@ export interface CurvePool {
 /** The circuits a curve pool needs: shield, unshield and settle are shared with the oracle pool. */
 const CURVE_POOL_CIRCUITS = ["settle_epoch_v2", "deposit_v2", "withdraw_v2", ...SHADE_POOL_AMM_CIRCUITS] as const;
 /** The same once a pool is on the hub. */
-const HUB_CURVE_POOL_CIRCUITS = ["settle_epoch_v2", "deposit_v5", "withdraw_v5", "swap_amm_v5", "provide_amm_v5"] as const;
+const HUB_CURVE_POOL_CIRCUITS = hubPoolCircuits({ priceSource: POOL_PRICE_SOURCE.curve });
 
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const tokenAmount = (data: Uint8Array | null) => (data ? new DataView(data.buffer, data.byteOffset).getBigUint64(64, true) : 0n);
@@ -228,6 +228,27 @@ export async function readHubFor(mints: string[]): Promise<{ newCustody: string[
   const id = SHADE_POOL!.programId;
   const [hub, ...custody] = await accounts([await hubAddress(id), ...(await Promise.all(mints.map((m) => hubCustodyAddress(id, m))))]);
   return hub ? { newCustody: mints.filter((_, i) => !custody[i]) } : undefined;
+}
+
+/** A pool of either kind, as it is now. */
+export async function readPoolState(pool: string): Promise<PoolState> {
+  const [data] = await accounts([pool]);
+  if (!data) throw new Error("Couldn't read the pool. Try again.");
+  return decodePool(data);
+}
+
+/** What moving a pool to the hub needs from the chain. `newCustody`: null while the hub itself isn't set up. */
+export interface HubMove {
+  newCustody: string[] | null;
+  circuitsReady: boolean;
+}
+export async function readHubMove(pool: Pick<PoolState, "priceSource" | "baseMint" | "quoteMint">): Promise<HubMove> {
+  const id = SHADE_POOL!.programId;
+  const [hub, defs] = await Promise.all([
+    readHubFor([pool.baseMint, pool.quoteMint]),
+    Promise.all(hubPoolCircuits(pool).map((c) => compDefAddress(id, c))).then(accounts),
+  ]);
+  return { newCustody: hub?.newCustody ?? null, circuitsReady: defs.every((d) => d !== null) };
 }
 
 /**

@@ -3,7 +3,8 @@
 import { AccountSnapshot, ApprovalRequest, ExecutionReceipt, StrategyPayload, type StrategyStatus, aad } from "@shade/shared";
 import { useCallback, useSyncExternalStore } from "react";
 import { SHADE_POOL, ledgerKeyFor, readLedger, readOldLedger, readPerpSlots, readPool, subscribeLedgerKey } from "./shadePool";
-import { loadCurvePool, readCurveLedger, readCurvePools, readWalletMints } from "./ammPools";
+import type { PoolState } from "@shade/shared/shadePool";
+import { loadCurvePool, readCurveLedger, readCurvePools, readHubMove, readWalletMints } from "./ammPools";
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
@@ -46,6 +47,7 @@ export const pollKeys = {
   aiCredits: (accountId: string) => `ai-credits:${accountId}`,
   curvePools: () => "curve-pools",
   curvePool: (addr: string) => `curve-pool:${addr}`,
+  hubMove: (pool: string) => `hub-move:${pool}`,
   curveLedger: (pool: string, accountId: string) => `curve-ledger:${pool}:${accountId}`,
   curveWallet: (pool: string, accountId: string) => `curve-wallet:${pool}:${accountId}`,
 };
@@ -207,6 +209,13 @@ export function useCurvePools() {
 export function useCurvePool(addr: string) {
   const load = useCallback(() => loadCurvePool(addr), [addr]);
   return usePolling(SHADE_POOL ? pollKeys.curvePool(addr) : null, SHADE_POOL ? load : null, 6_000);
+}
+
+/** Whether this pool could move to the hub now. A null pool polls nothing. */
+export function useHubMove(pool: string | null, state: Pick<PoolState, "priceSource" | "baseMint" | "quoteMint">) {
+  const { priceSource, baseMint, quoteMint } = state;
+  const load = useCallback(() => readHubMove({ priceSource, baseMint, quoteMint }), [priceSource, baseMint, quoteMint]);
+  return usePolling(pool ? pollKeys.hubMove(pool) : null, pool ? load : null, 15_000);
 }
 
 /** The signed-in account's ledger on one curve pool (still encrypted: open it with useLedgerKey). */

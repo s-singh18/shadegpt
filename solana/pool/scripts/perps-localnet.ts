@@ -7,7 +7,7 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConf
 import { type ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
-import { prepareHub } from "../tests/legacyPool";
+import { makePoolLegacy, prepareHub } from "../tests/legacyPool";
 import { DEVNET_PERP_PARAMS } from "../../../packages/shared/src/perps";
 import { SdkPythPoster } from "../../../packages/shared/src/pythPost";
 import { PERP_FEED_IDS, pythPushAccount } from "../../../packages/shared/src/shadePool";
@@ -18,8 +18,10 @@ const STATE = "target/perps-localnet/state.json";
 const APP_PORT = 3010;
 /** Real Pyth prices, posted by the app before each order, instead of prices this script sets. */
 const PYTH = process.env.PYTH === "1";
+/** Start from a pool that isn't on the hub yet, so its LP can move it in the app. */
+const LEGACY = process.env.LEGACY === "1";
 /** Leave perps off, and give the pool to a throwaway wallet, so its LP can turn them on in the app. */
-const SETUP = process.env.SETUP === "1";
+const SETUP = process.env.SETUP === "1" || LEGACY;
 const SYMBOLS = ["SOL", "BTC", "ETH"];
 const CIRCUITS = {
   deposit_v5: "initHubDepositCompDef", withdraw_v5: "initHubWithdrawCompDef", swap_v5: "initHubSwapCompDef", provide_v5: "initHubProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef",
@@ -160,6 +162,7 @@ async function main() {
     }).accounts({ payer: poolLp.publicKey, baseMint: NATIVE_MINT, quoteMint }),
     poolLp,
   );
+  if (LEGACY) await makePoolLegacy(program, poolLp, pool, NATIVE_MINT, quoteMint);
   const poster = Keypair.generate();
   if (PYTH) {
     await sendAndConfirmTransaction(conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: lp.publicKey, toPubkey: poster.publicKey, lamports: 10 * 1e9 })), [lp], confirmed);
@@ -231,7 +234,7 @@ async function main() {
   });
   console.log(`\nReady: http://localhost:${APP_PORT}/perps\nConnect the dev wallet there, then: scripts/perps-localnet.sh fund <its address>\nETH is capped at $${ETH_CAP_USD} a side, so a second ETH order in the same epoch shows a refusal.\n`);
 
-  if (SETUP) console.log(`Perps are off. To turn them on, use the pool's LP as the dev wallet: in the browser console,\n  localStorage["shade-dev-wallet-solana"] = "${hex(poolLp.secretKey.slice(0, 32))}"\nthen reload, open /pool/sol-usdc > Pool admin > Set up perps. Keeper: ${keeper.kp.publicKey.toBase58()}  x25519: ${hex(x25519.getPublicKey(keeper.sk))}\n`);
+  if (SETUP) console.log(`Perps are off. To turn them on, use the pool's LP as the dev wallet: in the browser console,\n  localStorage["shade-dev-wallet-solana"] = "${hex(poolLp.secretKey.slice(0, 32))}"\nthen reload, open /pool/sol-usdc > Pool admin${LEGACY ? " > Move to the hub, then" : " >"} Set up perps. Keeper: ${keeper.kp.publicKey.toBase58()}  x25519: ${hex(x25519.getPublicKey(keeper.sk))}\n`);
   if (PYTH) await new Promise(() => {}); // the app posts prices, with each order
   let failed = "";
   for (;;) {

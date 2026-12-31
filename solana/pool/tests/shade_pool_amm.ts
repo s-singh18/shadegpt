@@ -12,7 +12,7 @@ import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransacti
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
-import { execSync } from "child_process";
+import { mpcNodes } from "./cluster";
 import {
   awaitComputationFinalization,
   getArciumEnv,
@@ -50,7 +50,6 @@ const EPOCH_SLOTS = 5;
 const STALL_SLOTS = 40;
 const LP_EXIT_DELAY_SLOTS = 40;
 const MAX_FLOW_BPS = 1_000n;
-const CLUSTER_NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 
 interface User {
   kp: Keypair;
@@ -288,9 +287,9 @@ interface CurvePool {
       .signers([u.kp])
       .rpc({ skipPreflight: true, commitment: "confirmed" });
 
-  after(() => {
+  after(async () => {
     try {
-      execSync(`docker start ${CLUSTER_NODES.join(" ")}`, { stdio: "ignore" });
+      await mpcNodes.start();
     } catch {}
     console.log("\n=== curve pool timings ===");
     console.table(timings.map((t) => ({ step: t.step, seconds: t.seconds.toFixed(2) })));
@@ -532,7 +531,7 @@ interface CurvePool {
 
     // The attack the lock must survive: a request that never completes (here the cluster stops),
     // then a quiet stall period, then anyone switches the pool to exit mode.
-    execSync(`docker stop ${CLUSTER_NODES.join(" ")}`, { stdio: "ignore" });
+    await mpcNodes.stop();
     try {
       await queueWithdraw(locked, u, false, 10n * USDC, new anchor.BN(randomBytes(8), "hex"));
       await waitSlots(STALL_SLOTS + 2);
@@ -557,7 +556,7 @@ interface CurvePool {
       const next = await createPool(5n, 1n, 1n * SOL, 60n * USDC, 0, locked.pool);
       expect((await program.account.ammSlot.fetch(next.slot, "confirmed")).currentPool.equals(next.pool)).to.equal(true);
     } finally {
-      execSync(`docker start ${CLUSTER_NODES.join(" ")}`, { stdio: "ignore" });
+      await mpcNodes.start();
     }
   });
 
