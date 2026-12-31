@@ -1665,12 +1665,14 @@ pub mod shade_pool {
 
     /// Move a pool onto the hub, one way, by its `lp_authority`. It must be idle, with no user holding
     /// shares. Its old custody accounts keep what legacy ledgers hold, for `withdraw` and `exit_withdraw`.
+    /// Raises the pool's exit periods to at least a day (`MIN_STALL_SLOTS`).
     pub fn migrate_pool_to_hub(ctx: Context<MigratePool>) -> Result<()> {
         let a = ctx.accounts;
         hub::check_migration(&a.pool, perps::read_book(&a.perp_book)?.is_some())?;
         a.pool.custody_base = a.hub_custody_base.key();
         a.pool.custody_quote = a.hub_custody_quote.key();
         a.pool.price_source |= HUB_FLAG;
+        perps::raise_exit_periods(&mut a.pool);
         emit!(PoolMigrated { pool: a.pool.key() });
         Ok(())
     }

@@ -46,9 +46,9 @@ pub const PARAMS_DELAY_SECS: i64 = 86_400;
 #[cfg(feature = "localnet")]
 pub const PARAMS_DELAY_SECS: i64 = 3;
 
-/// The least `stall_slots` and `lp_exit_delay_slots` a pool may have once it runs perps: about a day. Exit
-/// mode is one-way and freezes open positions, so a short outage of the cluster must not be enough for it,
-/// and owners need time to claim their positions before the LPs may take what is left.
+/// The least `stall_slots` and `lp_exit_delay_slots` a pool may have once it moves to the hub or runs perps:
+/// about a day. Exit mode is one-way and freezes open positions, so a short outage of the cluster must not be
+/// enough for it, and owners need time to claim what is theirs before the LPs may take what is left.
 #[cfg(not(feature = "localnet"))]
 pub const MIN_STALL_SLOTS: u64 = 216_000;
 #[cfg(feature = "localnet")]
@@ -580,8 +580,9 @@ impl PerpView {
     }
 }
 
-/// `init_perps`: lift both exit periods to `MIN_STALL_SLOTS`. Never shortens one. Raising both to the same
-/// floor keeps the exit delay at least as long as the stall period, as `init_pool` requires.
+/// `init_perps` and `migrate_pool_to_hub`: lift both exit periods to `MIN_STALL_SLOTS`. Never shortens one.
+/// Raising both to the same floor keeps the exit delay at least as long as the stall period, as `init_pool`
+/// requires.
 pub fn raise_exit_periods(pool: &mut Pool) {
     pool.stall_slots = pool.stall_slots.max(MIN_STALL_SLOTS);
     pool.lp_exit_delay_slots = pool.lp_exit_delay_slots.max(MIN_STALL_SLOTS);
