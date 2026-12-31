@@ -9,9 +9,10 @@ import { address, createNoopSigner } from "@solana/kit";
 import Link from "next/link";
 import { useState } from "react";
 import { type CurvePool, curvePoolConfig, readCurvePool } from "@/lib/client/ammPools";
-import { useCurvePool } from "@/lib/client/hooks";
+import { pollKeys, useCurvePool } from "@/lib/client/hooks";
 import { SHADE_POOL } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL, explorerUrl } from "@/lib/client/solana";
+import { MoveToHub } from "./MoveToHub";
 import { OldBalanceCard } from "./OldBalanceCard";
 import { CurveBalanceCard, CurveLiquidityCard, CurveSwapCard } from "./CurveTrade";
 import { useApp } from "../Providers";
@@ -245,6 +246,11 @@ function CreatorPanel({ pool, base, quote, bd, qd }: { pool: CurvePool; base: st
       </Button>
       {blocker && <p className="mt-2 text-xs text-faint">{blocker}</p>}
       <ErrorNote error={error} />
+      {!s.onHub && (
+        <div className="mt-4 border-t border-dashed border-line pt-3 empty:hidden">
+          <MoveToHub pool={pool.address} state={s} hasPerps={false} reload={[pollKeys.curvePool(pool.address)]} />
+        </div>
+      )}
     </Card>
   );
 }

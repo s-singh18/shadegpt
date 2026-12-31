@@ -8,7 +8,6 @@
 import {
   DEVNET_PYTH_SOL_USD_ACCOUNTS,
   LEDGER_ACCOUNT_BYTES,
-  SHADE_POOL_HUB_CIRCUITS,
   LEDGER_KEY_MESSAGE,
   PYTH_SOL_USD_FEED_ID,
   PYTH_SOL_USD_PUSH_ACCOUNT,
@@ -33,7 +32,7 @@ import {
   refreshPriceIx,
   x25519PublicKey,
 } from "@shade/shared/shadePool";
-import { BALANCE_ACCOUNT_BYTES, HOLDER_ACCOUNT_BYTES, hubCustodyAddress } from "@shade/shared/shadeHub";
+import { BALANCE_ACCOUNT_BYTES, HOLDER_ACCOUNT_BYTES, hubCustodyAddress, hubPoolCircuits } from "@shade/shared/shadeHub";
 import { type PoolRef, type PrivateAccount, readOldLedger as oldLedgerOf, readPrivateAccount } from "@shade/shared/privateAccount";
 import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, unpricedMarkets } from "@shade/shared/shadePerps";
 import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, decodePriceUpdateV2, fromB64 } from "@shade/shared";
@@ -88,7 +87,7 @@ export interface PoolSnapshot {
 }
 
 /** What an oracle pool on the hub runs. */
-const HUB_POOL_CIRCUITS = ["settle_epoch_v2", ...SHADE_POOL_HUB_CIRCUITS.filter((c) => !c.includes("amm"))] as const;
+const HUB_POOL_CIRCUITS = hubPoolCircuits({ priceSource: POOL_PRICE_SOURCE.pythPull });
 
 export async function readPool(): Promise<PoolSnapshot> {
   const cfg = SHADE_POOL!;

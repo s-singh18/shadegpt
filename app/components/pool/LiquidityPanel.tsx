@@ -8,13 +8,14 @@ import { setPerpsPausedIx } from "@shade/shared/shadePerps";
 import { DEVNET_APP_POOL_PARAMS, checkPoolParams, initHubCustodyIx, initPoolIx, liquidityFromWalletIxs, worstSpreadBps } from "@shade/shared/shadePool";
 import { address, createNoopSigner } from "@solana/kit";
 import { useState } from "react";
-import { useWalletHoldings } from "@/lib/client/hooks";
+import { pollKeys, useWalletHoldings } from "@/lib/client/hooks";
 import { readHubFor } from "@/lib/client/ammPools";
 import { postFreshPrice } from "@/lib/client/pyth";
 import { SHADE_POOL, holdsOf, liquidityBlock, liquidityPrices, postsPrice, priceRefreshIxs } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, explorerUrl } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { Button, Card, ErrorNote, Loading, Mono, Pill, fmtUnits, useNow } from "../ui";
+import { MoveToHub } from "./MoveToHub";
 import { PerpsSetup } from "./PerpsSetup";
 import { poolStats } from "./stats";
 import { type Side, human, parseAmount, usePrivateBalance, useShadeAction } from "../swap/common";
@@ -220,6 +221,11 @@ export function LiquidityPanel() {
               </div>
               {locked && <p className="text-xs text-warn">More than is free: the rest is held for open perps trades.</p>}
               {perpsBlock && <p className="text-xs text-warn">{perpsBlock}</p>}
+              {!s.onHub && (
+                <div className="border-t border-dashed border-line pt-3 empty:hidden">
+                  <MoveToHub pool={pool.address} state={s} hasPerps={!!pool.perps} reload={[pollKeys.shadePool()]} />
+                </div>
+              )}
               {!pool.perps && <PerpsSetup pool={pool} />}
               {pool.perps && (
                 <div className="space-y-2 border-t border-dashed border-line pt-3">

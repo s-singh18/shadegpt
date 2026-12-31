@@ -238,3 +238,27 @@ describe("packed openings", () => {
     expect(h.sharesOpeningMatches(s, hex(v.shares.commitment))).toBe(true);
   });
 });
+
+describe("moving a pool to the hub", () => {
+  const ready = { hubReady: true, circuitsReady: true, hasPerps: false };
+  const oracle = { onHub: false, exitMode: false, flowSeeded: true, ordersInEpoch: 0, swapsPending: 0, settleSince: 0n, closing: false, priceSource: 1, totalShares: 500n, protocolShares: 500n };
+  it("needs an idle pool with no user's shares, the hub, and its circuits", () => {
+    expect(h.hubMoveBlock(oracle, ready)).toBeNull();
+    for (const [at, want] of [[{ hubReady: false }, "isn't set up"], [{ circuitsReady: false }, "circuits"], [{ hasPerps: true }, "perps"]] as const) expect(h.hubMoveBlock(oracle, { ...ready, ...at })).toContain(want);
+    for (const [s, want] of [
+      [{ onHub: true }, "already"], [{ exitMode: true }, "exit mode"], [{ flowSeeded: false }, "first epoch"], [{ ordersInEpoch: 1 }, "between epochs"], [{ swapsPending: 1 }, "between epochs"],
+      [{ settleSince: 9n }, "between epochs"], [{ closing: true }, "between epochs"], [{ totalShares: 501n }, "hold 1 shares"],
+    ] as const) expect(h.hubMoveBlock({ ...oracle, ...s }, ready)).toContain(want);
+  });
+  it("doesn't count a curve pool's locked shares as a user's", () => {
+    const curve = { ...oracle, priceSource: 2, totalShares: 35_600n, protocolShares: 34_600n };
+    expect(h.usersShares(curve)).toBe(0n);
+    expect(h.hubMoveBlock(curve, ready)).toBeNull();
+    expect(h.usersShares({ ...curve, totalShares: 35_601n })).toBe(1n);
+    expect(h.usersShares({ ...curve, priceSource: 1 }), "an oracle pool locks none").toBe(1_000n);
+  });
+  it("asks for the circuits of the pool's own kind", () => {
+    expect(h.hubPoolCircuits({ priceSource: 1 })).toEqual(["settle_epoch_v2", "deposit_v5", "withdraw_v5", "swap_v5", "provide_v5"]);
+    expect(h.hubPoolCircuits({ priceSource: 2 })).toEqual(["settle_epoch_v2", "deposit_v5", "withdraw_v5", "swap_amm_v5", "provide_amm_v5"]);
+  });
+});
