@@ -60,6 +60,8 @@ const ASK = (PRICE * 10_020n) / 10_000n;
 const BID = (PRICE * 9_980n) / 10_000n;
 const EPOCH_SLOTS = 5;
 const STALL_SLOTS = 40;
+const SHORT_STALL_SLOTS = 10; // the pool from before the hub: under the program's minimum
+const MIN_STALL_SLOTS = 20; // the program's, on localnet
 const HUB_STALL_SLOTS = 60;
 const MAX_FLOW_BPS = 1_000n;
 const NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
@@ -305,8 +307,9 @@ type Side = "base" | "quote";
     const fee = Buffer.alloc(2);
     fee.writeUInt16LE(feeBps);
     const p = at(pda("amm_v1", mint.base, mint.quote, fee, Buffer.alloc(8)), true);
+    const stall = bn(legacy ? SHORT_STALL_SLOTS : STALL_SLOTS);
     await m
-      .initAmmPool({ feeBps, epochSlots: bn(EPOCH_SLOTS), stallSlots: bn(STALL_SLOTS), lpExitDelaySlots: bn(STALL_SLOTS), maxFlowBps: Number(MAX_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(50n * SOL), bn(3_000n * USDC))
+      .initAmmPool({ feeBps, epochSlots: bn(EPOCH_SLOTS), stallSlots: stall, lpExitDelaySlots: stall, maxFlowBps: Number(MAX_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(50n * SOL), bn(3_000n * USDC))
       .accountsPartial({ creator: lp.publicKey, baseMint: mint.base, quoteMint: mint.quote, prevPool: null, creatorBase: lpAta.base, creatorQuote: lpAta.quote, slot: pda("amm_slot", mint.base, mint.quote, fee), pool: p.pool, ammConfig: p.config })
       .signers([lp])
       .rpc({ commitment: "confirmed" });
@@ -514,7 +517,10 @@ type Side = "base" | "quote";
 
     const migrate = (by: Keypair) => m.migratePoolToHub().accountsPartial({ lpAuthority: by.publicKey, pool: old.pool, hubCustodyBase: custody("base"), hubCustodyQuote: custody("quote"), perpBook: pda("perp_book", old.pool) }).signers([by]).rpc({ commitment: "confirmed" });
     await expectFail(() => migrate(a.kp), "NotAuthorized");
+    const periods = async () => [(await getPool(old)).stallSlots, (await getPool(old)).lpExitDelaySlots].map(Number);
+    expect(await periods()).to.deep.equal([SHORT_STALL_SLOTS, SHORT_STALL_SLOTS]);
     await migrate(lp);
+    expect(await periods(), "raised to the minimum").to.deep.equal([MIN_STALL_SLOTS, MIN_STALL_SLOTS]);
     await expectFail(() => migrate(lp), "AlreadyOnHub");
     await expectFail(() => oldDeposit(newOffset(), false), "MovedToHub");
 
