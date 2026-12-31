@@ -93,9 +93,11 @@ function Detail({ pool }: { pool: CurvePool }) {
               <dd className="sm:col-span-3">
                 {fmtUnits(tvl)} {quote}
               </dd>
-              <dt className="text-xs text-faint">Private balances</dt>
+              {/* On the hub, custody is every pool's together. */}
+              <dt className="text-xs text-faint">{s.onHub ? "Hub balances" : "Private balances"}</dt>
               <dd className="sm:col-span-3">
                 {fmtUnits(human(pool.custody.base, bd))} {base} · {fmtUnits(human(pool.custody.quote, qd))} {quote}
+                {s.onHub && <span className="block text-xs text-faint">all users, all hub pools</span>}
               </dd>
               <dt className="text-xs text-faint">Range</dt>
               <dd className="sm:col-span-3">

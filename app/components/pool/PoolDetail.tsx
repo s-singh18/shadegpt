@@ -185,7 +185,8 @@ export function PoolDetail({ pair }: { pair: string }) {
               value={s ? usd(st!.lpUsd) : "—"}
               sub={`${fmtUnits(human(pool.reserves.base, "SOL"))} SOL · ${fmtUnits(human(pool.reserves.quote, "USDC"))} USDC${holds ? `, less ${usd(human(holds.owed, "USDC"))} owed to traders` : ""}`}
             />
-            <Stat label="Private balances" value={s ? usd(st!.custodyUsd) : "—"} sub="all users · 1:1" />
+            {/* On the hub, custody is every pool's together. */}
+            <Stat label={s?.onHub ? "Hub balances" : "Private balances"} value={s ? usd(st!.custodyUsd) : "—"} sub={s?.onHub ? "all users, all hub pools · 1:1" : "all users · 1:1"} />
             <Stat label="Share value" value={st!.shareValue ? st!.shareValue.toFixed(4) : "—"} sub="1.0000 at launch" />
             <Stat
               label="APR (7d)"
