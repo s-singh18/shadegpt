@@ -10,6 +10,7 @@ This was promoted from `spikes/arcium_ledger` ([docs/arcium-spike.md](../../docs
 - **Deployed to devnet 2026-12-24** as `FgRbHECjyNiJECtLBKicQVLKTfSRcLuBvgT3WVzsXhLo`, MXE on cluster offset 456, circuits pinned to the `shade-pool-circuits-v1` prerelease (§ Real clusters). The suite passes there: **12 passing, 2 pending, 0 failing**, about 4 minutes.
 - **Devnet runs v2 since 2026-12-25** (upgraded in place, circuits in the `shade-pool-circuits-v2` prerelease). The v2 suite passes there: **13 passing, 2 pending** (2026-12-26). The bullet above is the v1 record.
 - **Devnet also runs the curve pools since 2026-12-29** (upgraded in place to 1,102,504 bytes, 0.571 SOL more rent; circuits in the `shade-pool-circuits-v4` prerelease; comp defs `swap_amm_v4` and `provide_amm_v4` registered with `scripts/devnet-comp-defs.ts`, which skips any already registered). The oracle pool's layout is unchanged and it still loads. A SOL/USDC test pool at 0.3% is `6gKWfsNpkgE6XcszCL512J3qy1jYxDrU1p9tADLZwMXM`, created by `scripts/devnet-curve-pool.ts <baseLamports> <quoteUnits> [feeBps] [lockSecs]`, which wraps SOL, creates the pool and runs its first settle.
+- **Devnet has the hub and perps program since 2026-12-31** (upgraded in place from `6db2a29` to 2,070,984 bytes, SHA-256 `e6efcb78…44d5d`; 2.479 SOL in all: 2.465 for the upgrade, 0.002 for the hub and its SOL and USDC custody, 0.012 for ten comp defs). Circuits are in the `shade-pool-circuits-v5` prerelease, and `settle_epoch_v3` in `shade-pool-circuits-v3`. No pool has moved to the hub and no pool has perps yet.
 - **M4 ran on devnet, 2026-12-26 to 12-28:** the app pool `pool_v2` (wSOL / Circle devnet USDC) was created and seeded from `/pool`; private swaps, provides, settles, "Move to private" and unshield all went through from Phantom, with prices posted by the app's poster key; and the agent, as ledger delegate, made a live swap that its keeper settled. What's left is in [ROADMAP.md](../../ROADMAP.md) under Next up.
 - **v2 (2026-12-25): users provide liquidity** (§ Reserve shares). 41 Rust unit tests pass on both builds, and the localnet suite passes **13, with 2 pending** (the persist-only end-of-run cleanups) on a fresh localnet, about 4 minutes. `provide_v2`'s callback takes 26,231 CU and fits in one transaction. Now on devnet (above). Vault funds reach a ledger through `shieldFromVaultIxs`, composed client-side.
 
@@ -92,7 +93,7 @@ The `pyth-solana-receiver-sdk` is **not** used: it declares `anchor-lang` with d
 
 ## The hub: one balance for every pool (v5)
 
-Built and passing on localnet 2026-12-30; not on devnet yet. Before it, every pool kept its own custody and its own ledger per user, so money shielded for one pool couldn't trade in another. The hub holds everyone's shielded tokens once per mint. A pool keeps only its reserve. The code is `programs/shade_pool/src/hub.rs`; the client is `packages/shared/src/shadeHub.ts`, and `privateAccount.ts` gives the app and the agent one view of either kind.
+Built and passing on localnet 2026-12-30; on devnet since 2026-12-31, with no pool moved yet. Before it, every pool kept its own custody and its own ledger per user, so money shielded for one pool couldn't trade in another. The hub holds everyone's shielded tokens once per mint. A pool keeps only its reserve. The code is `programs/shade_pool/src/hub.rs`; the client is `packages/shared/src/shadeHub.ts`, and `privateAccount.ts` gives the app and the agent one view of either kind.
 
 | Account | Seeds | Holds |
 |---|---|---|
@@ -393,11 +394,11 @@ solana program deploy target/devnet/shade_pool.so \
 
 Then `arcium deploy --skip-deploy` with cluster offset 456 (see the spike README for the flags) to initialise the MXE. Keygen on the devnet cluster can take minutes; the test waits up to 5.
 
-### Perps on devnet: cost and order (measured again 2026-12-30, nothing deployed)
+### Perps on devnet: cost and order (upgraded 2026-12-31, perps not turned on)
 
 Hub and perps go up in one upgrade. This covers both.
 
-Rents are read from devnet. The deployed program is 1,117,560 bytes; the one with the hub and perps is 2,070,784.
+Measured 2026-12-30, before the upgrade: the program went from 1,117,560 bytes to 2,070,784 (2,070,984 as deployed).
 
 | What | SOL | Paid by |
 |---|---|---|
