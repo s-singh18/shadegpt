@@ -56,6 +56,7 @@ describe("params", () => {
     expect(checkAmmParams({ ...P, maxFlowBps: 2_501n })).toMatch(/flow cap/);
     expect(checkAmmParams({ ...P, maxFlowBps: 0n })).toMatch(/flow cap/);
     expect(checkAmmParams({ ...P, lpExitDelaySlots: P.stallSlots - 1n })).toMatch(/exit delay/);
+    expect(checkAmmParams({ ...P, stallSlots: 215_999n })).toMatch(/stall period must be at least/);
   });
 });
 

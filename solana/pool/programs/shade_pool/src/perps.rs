@@ -46,9 +46,10 @@ pub const PARAMS_DELAY_SECS: i64 = 86_400;
 #[cfg(feature = "localnet")]
 pub const PARAMS_DELAY_SECS: i64 = 3;
 
-/// The least `stall_slots` and `lp_exit_delay_slots` a pool may have once it moves to the hub or runs perps:
-/// about a day. Exit mode is one-way and freezes open positions, so a short outage of the cluster must not be
-/// enough for it, and owners need time to claim what is theirs before the LPs may take what is left.
+/// The least `stall_slots` and `lp_exit_delay_slots` of a pool: about a day. New pools with less are refused,
+/// and an older pool is raised to it when it moves to the hub. Exit mode is one-way and freezes open
+/// positions, so a short outage of the cluster must not be enough for it, and owners need time to claim what
+/// is theirs before the LPs may take what is left.
 #[cfg(not(feature = "localnet"))]
 pub const MIN_STALL_SLOTS: u64 = 216_000;
 #[cfg(feature = "localnet")]

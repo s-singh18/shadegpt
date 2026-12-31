@@ -16,4 +16,4 @@ export async function prepareHub(program: any, payer: Keypair, mints: PublicKey[
 }
 
 export const makePoolLegacy = (program: any, lpAuthority: Keypair, pool: PublicKey, baseMint: PublicKey, quoteMint: PublicKey) =>
-  program.methods.makePoolLegacy().accountsPartial({ lpAuthority: lpAuthority.publicKey, pool, baseMint, quoteMint }).signers([lpAuthority]).rpc({ commitment: "confirmed" });
+  program.methods.makePoolLegacy(null).accountsPartial({ lpAuthority: lpAuthority.publicKey, pool, baseMint, quoteMint }).signers([lpAuthority]).rpc({ commitment: "confirmed" });
