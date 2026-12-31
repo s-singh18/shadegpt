@@ -5,15 +5,17 @@
 // details and the pool page's "Epoch" tab.
 import { perpComputeLimitIx, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import { settleEpochIx } from "@shade/shared/shadePool";
+import { useState } from "react";
 import { SHADE_POOL, readPool } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, Pill, useNow } from "../ui";
-import { approxSecs, slotsToSecs, usePrivateBalance, useShadeAction } from "./common";
+import { SETTLE_LATE, approxSecs, slotsToSecs, usePrivateBalance, useShadeAction } from "./common";
 
 export function EpochBody() {
   const { accountId } = useApp();
   const { pool } = usePrivateBalance();
   const { step, busy, error } = useShadeAction();
+  const [late, setLate] = useState(false);
   useNow(2000);
   if (!SHADE_POOL || !pool?.state) return null;
   const s = pool.state;
@@ -30,7 +32,8 @@ export function EpochBody() {
           ? { tone: "warn" as const, label: "closing" }
           : { tone: "good" as const, label: "open" };
 
-  const settle = (first: boolean) =>
+  const settle = (first: boolean) => {
+    setLate(false);
     void step(
       "settle",
       async (offset) => [...(pool.perps ? [perpComputeLimitIx()] : []), await (pool.perps ? settlePerpEpochIx : settleEpochIx)({ cfg, payer: accountId!, pool: pool.address, offset })],
@@ -40,7 +43,9 @@ export function EpochBody() {
         const p = (await readPool()).state;
         return !!p && p.flowSeeded && p.settleSince === 0n;
       },
+      { onLate: () => setLate(true) },
     );
+  };
 
   const title = `Epoch ${s.epoch.toString()}`;
   const pill = <Pill tone={status.tone}>{status.label}</Pill>;
@@ -70,6 +75,7 @@ export function EpochBody() {
           Start first epoch
         </Button>
       )}
+      {late && busy === "settle" && <p className="mt-3 text-xs text-warn">{SETTLE_LATE}</p>}
       <ErrorNote error={error} />
     </>
   );

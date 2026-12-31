@@ -1,6 +1,6 @@
 // The private swap's order of operations: with a wallet that can sign without sending, the price is
 // posted after the approval and before the send; otherwise it's posted before the wallet prompt.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const order: string[] = [];
 /** What confirming the next sends does: throw this, or land when empty. */
@@ -35,7 +35,7 @@ vi.mock("@/lib/client/solana", () => ({
 const store = new Map<string, string>();
 vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
 
-const { runStep, unclaimedCount } = await import("@/lib/client/shadePool");
+const { LATE_LIMIT_MS, runStep, unclaimedCount } = await import("@/lib/client/shadePool");
 
 const wallet = (signOnly: boolean) =>
   ({
@@ -117,5 +117,41 @@ describe("runStep when the RPC misbehaves", () => {
       return true;
     });
     expect(reads).toBe(2);
+  });
+});
+
+describe("runStep when the result is late", () => {
+  const w = wallet(true);
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("fails after two minutes by default", async () => {
+    const step = expect(runStep(w, async () => [], async () => false)).rejects.toThrow("after 2 minutes");
+    await vi.advanceTimersByTimeAsync(130_000);
+    await step;
+  });
+
+  it("with onLate, says so once and finishes when the result lands", async () => {
+    let landed = false;
+    const onLate = vi.fn();
+    const verify = vi.fn(async () => {});
+    const step = runStep(w, async () => [], async () => landed, { onLate, verify });
+    await vi.advanceTimersByTimeAsync(110_000);
+    expect(onLate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(190_000);
+    expect(onLate).toHaveBeenCalledTimes(1);
+    expect(verify).not.toHaveBeenCalled();
+    landed = true;
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(step).resolves.toBe("sig");
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("with onLate, still gives up in the end", async () => {
+    const onLate = vi.fn();
+    const step = expect(runStep(w, async () => [], async () => false, { onLate })).rejects.toThrow("still hasn't landed");
+    await vi.advanceTimersByTimeAsync(120_000 + LATE_LIMIT_MS + 20_000);
+    await step;
+    expect(onLate).toHaveBeenCalledTimes(1);
   });
 });

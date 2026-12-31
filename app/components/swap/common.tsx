@@ -120,6 +120,9 @@ export function useShadeAction(reloadKeys?: string[], /** The curve pool the ste
   return { send, step, busy, error, setError };
 }
 
+/** Shown under a settle that is taking long, while the page keeps checking for it. */
+export const SETTLE_LATE = "Arcium is taking longer than usual to settle this epoch. Nothing is lost: this page keeps checking and updates when it lands.";
+
 /** Seconds as "~42 s" or "~3 min". */
 export function approxSecs(s: number): string {
   if (s < 90) return `~${Math.max(0, Math.round(s))} s`;

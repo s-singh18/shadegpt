@@ -345,7 +345,15 @@ export interface StepOptions {
   beforeSend?: () => Promise<unknown>;
   /** Runs once the result has landed. Throws if the request was dropped rather than done. */
   verify?: () => Promise<void>;
+  /**
+   * Called once if the result hasn't landed by `timeoutMs`; the wait then goes on, up to `LATE_LIMIT_MS`
+   * more. Without it, the step fails at `timeoutMs`.
+   */
+  onLate?: () => void;
 }
+
+/** How long a step with `onLate` keeps looking after that. */
+export const LATE_LIMIT_MS = 15 * 60_000;
 
 /**
  * Run one MPC step: sign and send `build(offset)` (plus any pending rent claims), then wait for the
@@ -382,11 +390,18 @@ export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise
     claims.offsets.length = 0;
   }
   if (claims.offsets.length) setUnclaimed(payer, unclaimed(payer).filter((o) => !claims.offsets.includes(o)));
-  const deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  let deadline = Date.now() + (opts.timeoutMs ?? 120_000);
+  let late = false;
   // The step is on chain by now, so a read that fails only means "look again".
   while (!(await done().catch(() => false))) {
-    if (Date.now() > deadline) throw new Error("Sent, but the encrypted result hasn't landed after 2 minutes. It usually does; refresh in a minute.");
-    await new Promise((r) => setTimeout(r, 1500));
+    if (Date.now() > deadline) {
+      if (late) throw new Error("Sent, but the encrypted result still hasn't landed. Refresh later to check.");
+      if (!opts.onLate) throw new Error("Sent, but the encrypted result hasn't landed after 2 minutes. It usually does; refresh in a minute.");
+      late = true;
+      deadline = Date.now() + LATE_LIMIT_MS;
+      opts.onLate();
+    }
+    await new Promise((r) => setTimeout(r, late ? 5_000 : 1500));
   }
   await opts.verify?.();
   return signature;

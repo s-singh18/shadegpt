@@ -18,7 +18,7 @@ import { CurveBalanceCard, CurveLiquidityCard, CurveSwapCard } from "./CurveTrad
 import { useApp } from "../Providers";
 import { PageTitle, PreviewNote } from "../game";
 import { Button, Card, ErrorNote, Loading, Pill, fmtUnits, useNow } from "../ui";
-import { approxSecs, slotsToSecs, useShadeAction } from "../swap/common";
+import { SETTLE_LATE, approxSecs, slotsToSecs, useShadeAction } from "../swap/common";
 
 const input = "w-full rounded-sm border border-line-bright bg-panel-2 px-2 py-1.5 font-mono text-sm";
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
@@ -150,13 +150,19 @@ function Detail({ pool }: { pool: CurvePool }) {
 
 function EpochPanel({ pool }: { pool: CurvePool }) {
   const { accountId } = useApp();
-  const { step, busy, error } = useShadeAction();
+  // This pool's own data, not the oracle pool's (the default).
+  const { step, busy, error } = useShadeAction([
+    pollKeys.curvePool(pool.address),
+    ...(accountId ? [pollKeys.curveLedger(pool.address, accountId), pollKeys.curveWallet(pool.address, accountId), pollKeys.ledger(accountId)] : []),
+  ]);
+  const [late, setLate] = useState(false);
   useNow(2000);
   const s = pool.state;
   const cfg = SHADE_POOL!;
   const age = pool.slot > s.epochStartSlot ? pool.slot - s.epochStartSlot : 0n;
   const due = s.ordersInEpoch >= Math.max(s.minOrders, 1) && age >= s.epochSlots;
-  const settle = (first: boolean) =>
+  const settle = (first: boolean) => {
+    setLate(false);
     void step(
       "settle",
       async (offset) => [await settleEpochIx({ cfg, payer: accountId!, pool: pool.address, offset })],
@@ -166,7 +172,9 @@ function EpochPanel({ pool }: { pool: CurvePool }) {
         const p = (await readCurvePool(pool.address))?.state;
         return !!p && p.flowSeeded && p.settleSince === 0n;
       },
+      { onLate: () => setLate(true) },
     );
+  };
   return (
     <Card title={`Epoch ${s.epoch.toString()}`} flat className="rounded-md border border-line-bright/70 bg-panel/85 p-5">
       <dl className="grid grid-cols-2 gap-y-1 font-mono text-xs text-dim">
@@ -187,6 +195,7 @@ function EpochPanel({ pool }: { pool: CurvePool }) {
           {s.swapsPending > 0 && !s.closing ? "Close epoch" : "Settle now"}
         </Button>
       )}
+      {late && busy === "settle" && <p className="mt-3 text-xs text-warn">{SETTLE_LATE}</p>}
       <ErrorNote error={error} />
     </Card>
   );
