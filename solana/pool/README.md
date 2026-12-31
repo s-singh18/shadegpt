@@ -419,7 +419,7 @@ Measured 2026-12-30, before the upgrade: the program went from 1,117,560 bytes t
 **The app's pool (`7Fow…3fa6`) isn't ready for perps as it stands:**
 - It holds 0.648 SOL and 21.5 USDC, about $60. That fits one $30 SOL long and no $30 short. Add liquidity or lower the smallest position in the form.
 - Its `stall_slots` is 40: if the cluster answers nothing for about 16 s while a request waits, anyone can put the pool in exit mode, for good, and there is one oracle pool per pair of tokens. Moving the pool to the hub raises it to a day. **Until then the risk stands**, upgrade or not, so move it right after the upgrade.
-- Other accounts hold 0.5% of its shares, so trading opens a day after `init_perps`.
+- Its LP wallet (`2H89…aB4`) also holds 0.5% of its shares as a private position. The pool can't move to the hub until that liquidity is removed and the epoch has settled. Trading then opens as soon as `init_perps` runs, or a day later if any user holds shares again by then.
 
 ### Test on devnet
 
