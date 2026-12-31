@@ -12,7 +12,7 @@ import { PublicKey, Keypair, SystemProgram, Transaction, sendAndConfirmTransacti
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount, closeAccount, transfer } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
-import { execSync } from "child_process";
+import { mpcNodes } from "./cluster";
 import {
   awaitComputationFinalization,
   createPacker,
@@ -64,7 +64,6 @@ const SHORT_STALL_SLOTS = 10; // the pool from before the hub: under the program
 const MIN_STALL_SLOTS = 20; // the program's, on localnet
 const HUB_STALL_SLOTS = 60;
 const MAX_FLOW_BPS = 1_000n;
-const NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 const NONE = PublicKey.default;
 
 const u = (width: number) => ({ Integer: { signed: false, width } }) as const;
@@ -332,8 +331,8 @@ type Side = "base" | "quote";
     return p;
   }
 
-  after(() => {
-    docker("start");
+  after(async () => {
+    await mpcNodes.start();
     console.table(timings.map((t) => ({ ...t, seconds: t.seconds.toFixed(1) })));
   });
 
@@ -549,7 +548,7 @@ type Side = "base" | "quote";
     await check(a);
     const r0 = await reserves(oracle);
 
-    docker("stop");
+    await mpcNodes.stop();
     const [late, lateDeposit] = [newOffset(), newOffset()];
     await order(a, oracle, "swap", swapValues(oracle, true, 1n * USDC), late);
     await queueDeposit(b, "quote", 9n * USDC, lateDeposit);
@@ -557,7 +556,7 @@ type Side = "base" | "quote";
     await expectFail(() => exitPool(oracle, a.holder), "NotStalled");
     await waitSlots(STALL_SLOTS + 2);
     await exitPool(oracle, a.holder);
-    docker("start");
+    await mpcNodes.start();
 
     await expectFail(() => m.clearExitedRequest().accountsPartial({ pool: curve.pool, holder: a.holder }).rpc(), "NotExitMode");
     await m.clearExitedRequest().accountsPartial({ pool: oracle.pool, holder: a.holder }).rpc({ commitment: "confirmed" });
@@ -626,7 +625,7 @@ type Side = "base" | "quote";
     await check(a);
     await check(b);
 
-    docker("stop");
+    await mpcNodes.stop();
     await queueDeposit(b, "quote", 7n * USDC, newOffset());
     const exitHub = () => m.exitHub().accountsPartial({ caller: lp.publicKey, hub, holder: b.holder }).signers([lp]).rpc({ commitment: "confirmed" });
     const exit = (x: User, s: Side, o: any) =>
@@ -685,7 +684,6 @@ type Side = "base" | "quote";
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const docker = (verb: "start" | "stop") => execSync(`docker ${verb} ${NODES.join(" ")}`, { stdio: "ignore" });
 
 function le16(n: bigint): Buffer {
   const x = Buffer.alloc(16);

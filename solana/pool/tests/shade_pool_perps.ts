@@ -13,7 +13,8 @@ import { ComputeBudgetProgram, PublicKey, Keypair, SystemProgram, Transaction, s
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo, getAccount } from "@solana/spl-token";
 import { ShadePool } from "../target/types/shade_pool";
 import { randomBytes } from "crypto";
-import { execSync, spawn } from "child_process";
+import { spawn } from "child_process";
+import { mpcNodes } from "./cluster";
 import {
   awaitComputationFinalization, createPacker, getArciumEnv, getCompDefAccOffset, getArciumAccountBaseSeed, getArciumProgramId, getArciumProgram, RescueCipher, deserializeLE,
   getMXEPublicKey, getMXEAccAddress, getMempoolAccAddress, getCompDefAccAddress, getExecutingPoolAccAddress, getComputationAccAddress, getClusterAccAddress,
@@ -45,7 +46,6 @@ const STALL_SLOTS = 20;
 const COOLDOWN_SLOTS = 25;
 const HUB_STALL_SLOTS = 60;
 const CURVE_FLOW_BPS = 1_000n;
-const NODES = ["artifacts-arx-node-0-1", "artifacts-arx-node-1-1"];
 
 /** The devnet defaults, with borrow fast enough to see within a test, and caps to fit these sizes and to hit. */
 let params: P.PerpParams = {
@@ -457,7 +457,7 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
   after(async () => {
     await Promise.all(costs);
     try {
-      execSync(`docker start ${NODES.join(" ")}`, { stdio: "ignore" });
+      await mpcNodes.start();
     } catch {}
     console.log("\n=== perps timings ===");
     console.table(timings.map((t) => ({ step: t.step, seconds: t.seconds.toFixed(2), queueCu: t.queueCu, callbackCu: t.cu, callbackBytes: t.bytes })));
@@ -862,7 +862,7 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     await open("refused: A's slot is in use, never settled", A, SOL, true, E9, 100n * U, "has-position");
     await setPrices(120n, 110_000n, 4_200n);
 
-    execSync(`docker stop ${NODES.join(" ")}`, { stdio: "ignore" });
+    await mpcNodes.stop();
     // The only request that stalls is a liquidation: that alone is enough to open the exit.
     await send(liquidateIx(A, stranger)(newOffset()), stranger).catch(async (e) => {
       if (!String(e).includes("LiquidationCooldown")) throw e;
@@ -966,14 +966,14 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     expect([await amount(reserveQuote), await amount(reserveBase)]).to.deep.equal([0n, 1_000n]);
 
     // The cluster is back and answers the late collect, by success or failure: B is not paid again.
-    execSync(`docker start ${NODES.join(" ")}`, { stdio: "ignore" });
+    await mpcNodes.start();
     await awaitComputationFinalization(provider, late, pid, "confirmed", 180_000);
     expect(big((await fetchHolder(B)).pendingSince), "released").to.equal(0n);
     expect((await openBal(B, "quote"))!.amount, "not credited too").to.equal(B.bal.quote);
 
     // Then it goes for good, and the whole hub exits. C's payout was never collected, and B still holds a
     // position from the epoch that never settled.
-    execSync(`docker stop ${NODES.join(" ")}`, { stdio: "ignore" });
+    await mpcNodes.stop();
     await send(await depositIx(D, 7n * U)(newOffset()), D.kp);
     const exitHub = () => methods.exitHub().accountsPartial({ caller: stranger.publicKey, hub, holder: D.holder }).signers([stranger]).rpc({ commitment: "confirmed" });
     await expectFail(exitHub, "NotStalled");
