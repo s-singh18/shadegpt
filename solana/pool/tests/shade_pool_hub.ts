@@ -307,13 +307,13 @@ type Side = "base" | "quote";
     const fee = Buffer.alloc(2);
     fee.writeUInt16LE(feeBps);
     const p = at(pda("amm_v1", mint.base, mint.quote, fee, Buffer.alloc(8)), true);
-    const stall = bn(legacy ? SHORT_STALL_SLOTS : STALL_SLOTS);
+    const stall = bn(STALL_SLOTS);
     await m
       .initAmmPool({ feeBps, epochSlots: bn(EPOCH_SLOTS), stallSlots: stall, lpExitDelaySlots: stall, maxFlowBps: Number(MAX_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(50n * SOL), bn(3_000n * USDC))
       .accountsPartial({ creator: lp.publicKey, baseMint: mint.base, quoteMint: mint.quote, prevPool: null, creatorBase: lpAta.base, creatorQuote: lpAta.quote, slot: pda("amm_slot", mint.base, mint.quote, fee), pool: p.pool, ammConfig: p.config })
       .signers([lp])
       .rpc({ commitment: "confirmed" });
-    if (legacy) await m.makePoolLegacy().accountsPartial({ lpAuthority: lp.publicKey, pool: p.pool, baseMint: mint.base, quoteMint: mint.quote }).signers([lp]).rpc({ commitment: "confirmed" });
+    if (legacy) await m.makePoolLegacy(bn(SHORT_STALL_SLOTS)).accountsPartial({ lpAuthority: lp.publicKey, pool: p.pool, baseMint: mint.base, quoteMint: mint.quote }).signers([lp]).rpc({ commitment: "confirmed" });
     await settle(p);
     return p;
   }

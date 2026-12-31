@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MIN_STALL_SLOTS } from "../src/amm";
 import {
   appendTransactionMessageInstructions,
   blockhash,
@@ -472,7 +473,8 @@ describe("pool parameters", () => {
     const p = { ...DEVNET_APP_POOL_PARAMS, kConfBps: 10_000, maxConfBps: 50, kSkewBps: 1_000, maxSpreadBps: 569 };
     expect(checkPoolParams(p)).toMatch(/widest possible spread \(570/);
     expect(checkPoolParams({ ...p, maxSpreadBps: 570 })).toBeNull();
-    expect(checkPoolParams({ ...DEVNET_APP_POOL_PARAMS, lpExitDelaySlots: 39n })).toMatch(/exit delay/);
+    expect(checkPoolParams({ ...DEVNET_APP_POOL_PARAMS, lpExitDelaySlots: MIN_STALL_SLOTS - 1n })).toMatch(/exit delay/);
+    expect(checkPoolParams({ ...DEVNET_APP_POOL_PARAMS, stallSlots: MIN_STALL_SLOTS - 1n })).toMatch(/stall period must be at least/);
     expect(checkPoolParams({ ...DEVNET_APP_POOL_PARAMS, priceSource: 0 })).toMatch(/Pyth/);
     expect(checkPoolParams({ ...DEVNET_APP_POOL_PARAMS, expectedFeedId: "00".repeat(32) })).toMatch(/feed/);
   });

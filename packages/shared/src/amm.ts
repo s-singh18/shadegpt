@@ -57,12 +57,15 @@ export interface AmmParams {
   priceMax: bigint;
 }
 
+/** The program's: the shortest stall period and LP exit delay a new pool may have, about a day. */
+export const MIN_STALL_SLOTS = 216_000n;
+
 /** Devnet defaults: about a 1-minute epoch, 10% of the reserve per side per epoch, a 1-day lock. */
 export const DEVNET_AMM_PARAMS: AmmParams = {
   feeBps: 30n,
   epochSlots: 150n,
-  stallSlots: 216_000n, // ~1 day
-  lpExitDelaySlots: 216_000n,
+  stallSlots: MIN_STALL_SLOTS,
+  lpExitDelaySlots: MIN_STALL_SLOTS,
   maxFlowBps: 1_000n,
   creatorLockSecs: 86_400n,
   priceMin: 0n,
@@ -72,7 +75,8 @@ export const DEVNET_AMM_PARAMS: AmmParams = {
 /** The program's `AmmParams::check`, so a bad pool is refused before a wallet is asked to sign. */
 export function checkAmmParams(p: AmmParams): string | null {
   if (!AMM_FEE_TIERS_BPS.includes(p.feeBps as (typeof AMM_FEE_TIERS_BPS)[number])) return `the fee must be one of ${AMM_FEE_TIERS_BPS.join(", ")} bps`;
-  if (p.epochSlots <= 0n || p.stallSlots <= 0n) return "epoch and stall periods must be positive";
+  if (p.epochSlots <= 0n) return "the epoch must be positive";
+  if (p.stallSlots < MIN_STALL_SLOTS) return `the stall period must be at least ${MIN_STALL_SLOTS} slots, about a day`;
   if (p.lpExitDelaySlots < p.stallSlots) return "the exit delay must be at least the stall period";
   if (p.maxFlowBps <= 0n || p.maxFlowBps > MAX_FLOW_BPS_LIMIT) return `the flow cap must be between 1 and ${MAX_FLOW_BPS_LIMIT} bps`;
   if (p.creatorLockSecs < 0n) return "the lock can't be negative";

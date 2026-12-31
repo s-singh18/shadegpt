@@ -1,6 +1,7 @@
 // Turning perps on for the app's pool (init_perps): what the LP authority types, checked before the wallet
 // is asked. It can't be undone, and afterwards the pool settles only with the perps circuits, so everything
 // that could leave it stuck is refused here.
+import { MIN_STALL_SLOTS } from "@shade/shared/amm";
 import { DEVNET_PERP_PARAMS, type PerpParams, checkPerpParams } from "@shade/shared/perps";
 import { type PoolState, PERP_FEED_IDS } from "@shade/shared/shadePool";
 import { isAddress } from "@solana/kit";
@@ -19,8 +20,6 @@ export const DEFAULT_SETUP: SetupForm = { keeper: "", keeperX25519: "", minValue
 
 /** Slots anyone else must wait between checks of one position (about 10 s). */
 export const LIQ_COOLDOWN_SLOTS = 25n;
-/** The program's MIN_STALL_SLOTS, about a day: turning perps on raises shorter exit periods to it. */
-const MIN_STALL_SLOTS = 216_000n;
 /** The program's START_NOTICE_SECS. */
 export const START_NOTICE = "a day";
 

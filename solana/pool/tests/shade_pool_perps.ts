@@ -39,9 +39,7 @@ const [SOL, BTC, ETH] = [0, 1, 2];
 const FEE_BPS = 20n;
 const CONF_BPS = 5n;
 const EPOCH_SLOTS = 5;
-/** The pool is created with a shorter one, which init_perps raises to the program's minimum. */
-const SHORT_STALL_SLOTS = 10;
-const STALL_SLOTS = 20;
+const STALL_SLOTS = 20; // the program's minimum on localnet
 const COOLDOWN_SLOTS = 25;
 const HUB_STALL_SLOTS = 60;
 const CURVE_FLOW_BPS = 1_000n;
@@ -483,13 +481,15 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     [book] = PublicKey.findProgramAddressSync([Buffer.from("perp_book"), pool.toBuffer()], pid);
     [reserveBase, reserveQuote] = [pda("reserve", pool, baseMint), pda("reserve", pool, quoteMint)];
     await prepareHub(program, lp, [baseMint, quoteMint]);
-    await send(
+    const create = (stall: number) => send(
       methods.initPool({
-        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(SHORT_STALL_SLOTS), lpExitDelaySlots: bn(SHORT_STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
+        feeBps: Number(FEE_BPS), epochSlots: bn(EPOCH_SLOTS), minOrders: 0, stallSlots: bn(stall), lpExitDelaySlots: bn(STALL_SLOTS), maxPriceAgeSecs: bn(3_600), priceSource: 0,
         expectedFeedId: Array(32).fill(0), maxConfBps: 100, kConfBps: 0, kSkewBps: 0, targetBaseBps: 5_000, maxSpreadBps: 1_000,
       }).accounts({ payer: lp.publicKey, baseMint, quoteMint }),
       lp,
     );
+    await expectFail(() => create(STALL_SLOTS - 1), "BadParams");
+    await create(STALL_SLOTS);
     await send(methods.setPrice(bn(mids[0]!), Number(CONF_BPS)).accountsPartial({ priceAuthority: lp.publicKey, pool }), lp);
     await send(liquidityIx(true, true, 200n * E9), lp);
     await send(liquidityIx(true, false, 20_000n * U), lp);
@@ -504,10 +504,7 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     await expectFail(() => init({ maxUtilizationBps: 9_900 }), "BadParams");
     await expectFail(() => init({ minValue: bn(148n * U) }), "BadParams"); // the caps would fit 101 of the smallest
     await expectFail(() => init({}, stranger), "NotAuthorized");
-    const periods = async () => [(await fetchPool()).stallSlots, (await fetchPool()).lpExitDelaySlots].map(Number);
-    expect(await periods()).to.deep.equal([SHORT_STALL_SLOTS, SHORT_STALL_SLOTS]);
     await init();
-    expect(await periods(), "raised to the minimum").to.deep.equal([STALL_SLOTS, STALL_SLOTS]);
     await checkLimits();
     await expectFail(() => init(), "already in use");
     // From here the plain settle would skip the book, so it is refused.
@@ -518,11 +515,13 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     const fee = Buffer.from([30, 0]);
     const at = pda("amm_v1", baseMint, quoteMint, fee, Buffer.alloc(8));
     curve = { pool: at, config: pda("amm", at), reserveBase: pda("reserve", at, baseMint), reserveQuote: pda("reserve", at, quoteMint) };
-    await send(
-      methods.initAmmPool({ feeBps: 30, epochSlots: bn(EPOCH_SLOTS), stallSlots: bn(STALL_SLOTS), lpExitDelaySlots: bn(STALL_SLOTS), maxFlowBps: Number(CURVE_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(100n * E9), bn(10_000n * U))
+    const createCurve = (stall: number) => send(
+      methods.initAmmPool({ feeBps: 30, epochSlots: bn(EPOCH_SLOTS), stallSlots: bn(stall), lpExitDelaySlots: bn(STALL_SLOTS), maxFlowBps: Number(CURVE_FLOW_BPS), creatorLockSecs: bn(0), priceMin: bn(0), priceMax: bn(0) }, bn(0), bn(100n * E9), bn(10_000n * U))
         .accountsPartial({ creator: lp.publicKey, baseMint, quoteMint, prevPool: null, creatorBase: lpBase, creatorQuote: lpQuote, slot: pda("amm_slot", baseMint, quoteMint, fee), pool: curve.pool, ammConfig: curve.config }),
       lp,
     );
+    await expectFail(() => createCurve(STALL_SLOTS - 1), "BadParams");
+    await createCurve(STALL_SLOTS);
     await settleCurve();
 
     [A, B, C, D, E] = (await Promise.all([1, 2, 3, 4, 5].map(() => newUser(20_000n * U)))) as [User, User, User, User, User];
@@ -871,8 +870,8 @@ interface Curve { pool: PublicKey; config: PublicKey; reserveBase: PublicKey; re
     });
     const enter = () => methods.exitPool().accountsPartial({ caller: stranger.publicKey, hub, pool, holder: null, ledger: null, perpBook: book, perpLedger: perpAddr(A) }).signers([stranger]).rpc({ commitment: "confirmed" });
     await expectFail(enter, "NotStalled");
-    await waitSlots(SHORT_STALL_SLOTS + 1);
-    await expectFail(enter, "NotStalled"); // the period the pool was created with no longer counts
+    await waitSlots(STALL_SLOTS / 2);
+    await expectFail(enter, "NotStalled"); // half the period isn't enough
     await waitSlots(STALL_SLOTS + 2);
     const idx = await indexesAt(await enter());
     const b = await fetchBook();

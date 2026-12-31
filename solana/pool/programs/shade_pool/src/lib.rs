@@ -1678,13 +1678,18 @@ pub mod shade_pool {
     }
 
     /// Localnet only: a new pool as they were before the hub, to test the wind-down and the migration.
+    /// `exit_periods` replaces both, since pools then could have shorter ones than `init_pool` now takes.
     #[cfg(feature = "localnet")]
-    pub fn make_pool_legacy(ctx: Context<MakePoolLegacy>) -> Result<()> {
+    pub fn make_pool_legacy(ctx: Context<MakePoolLegacy>, exit_periods: Option<u64>) -> Result<()> {
         let a = ctx.accounts;
         require!(!a.pool.flow_seeded, PoolError::EpochOpen);
         a.pool.custody_base = a.custody_base.key();
         a.pool.custody_quote = a.custody_quote.key();
         a.pool.price_source &= !HUB_FLAG;
+        if let Some(slots) = exit_periods {
+            a.pool.stall_slots = slots;
+            a.pool.lp_exit_delay_slots = slots;
+        }
         Ok(())
     }
 
@@ -2104,7 +2109,8 @@ pub struct PoolParams {
     pub epoch_slots: u64,
     /// Settle also needs this many orders (0 means one is enough). Raise it for a bigger anonymity set.
     pub min_orders: u32,
-    /// How long a request may go unserved before anyone can enter exit mode (7 days on mainnet).
+    /// How long a request may go unserved before anyone can enter exit mode (7 days on mainnet). At least
+    /// `MIN_STALL_SLOTS`, about a day.
     pub stall_slots: u64,
     /// In exit mode, how long owners have before `lp_authority` may take the reserve back.
     pub lp_exit_delay_slots: u64,
@@ -2132,7 +2138,9 @@ pub struct PoolParams {
 impl PoolParams {
     fn check(&self) -> Result<()> {
         require!((self.fee_bps as u64) < BPS, PoolError::BadParams);
-        require!(self.epoch_slots > 0 && self.stall_slots > 0 && self.max_price_age_secs > 0, PoolError::BadParams);
+        require!(self.epoch_slots > 0 && self.max_price_age_secs > 0, PoolError::BadParams);
+        // Exit mode is one-way: a short outage must not be enough for it.
+        require!(self.stall_slots >= perps::MIN_STALL_SLOTS, PoolError::BadParams);
         require!(
             matches!(self.price_source, PRICE_SOURCE_STUB | PRICE_SOURCE_PYTH_PULL),
             PoolError::BadParams
@@ -2281,7 +2289,7 @@ pub struct AmmParams {
 impl AmmParams {
     fn check(&self) -> Result<()> {
         require!(AMM_FEE_TIERS_BPS.contains(&self.fee_bps), PoolError::BadParams);
-        require!(self.epoch_slots > 0 && self.stall_slots > 0, PoolError::BadParams);
+        require!(self.epoch_slots > 0 && self.stall_slots >= perps::MIN_STALL_SLOTS, PoolError::BadParams);
         // As for oracle pools: owners get at least a full stall period before the creator can leave.
         require!(self.lp_exit_delay_slots >= self.stall_slots, PoolError::BadParams);
         require!(self.max_flow_bps > 0 && self.max_flow_bps <= MAX_FLOW_BPS_LIMIT, PoolError::BadParams);
@@ -3890,8 +3898,8 @@ a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860
             fee_bps: 20,
             epoch_slots: 150,
             min_orders: 0,
-            stall_slots: 1_000,
-            lp_exit_delay_slots: 1_000,
+            stall_slots: perps::MIN_STALL_SLOTS,
+            lp_exit_delay_slots: perps::MIN_STALL_SLOTS,
             max_price_age_secs: 15,
             price_source: PRICE_SOURCE_PYTH_PULL,
             expected_feed_id: SOL_USD,
@@ -3926,6 +3934,15 @@ a72fa36201000000112e200000000000f8ffffffdbae2c6b00000000daae2c6b00000000d6c68860
         let mut p = params();
         p.lp_exit_delay_slots = p.stall_slots - 1;
         assert!(p.check().is_err());
+    }
+
+    #[test]
+    fn a_stall_period_under_the_minimum_is_refused() {
+        let short = perps::MIN_STALL_SLOTS - 1;
+        // The exit delay stays long enough, so only the stall period can be what is refused.
+        assert!(PoolParams { stall_slots: short, ..params() }.check().is_err());
+        assert!(AmmParams { stall_slots: short, ..amm_params() }.check().is_err());
+        assert!(AmmParams { stall_slots: short + 1, lp_exit_delay_slots: short + 1, ..amm_params() }.check().is_ok());
     }
 
     #[test]

@@ -4809,7 +4809,8 @@
     {
       "name": "make_pool_legacy",
       "docs": [
-        "Localnet only: a new pool as they were before the hub, to test the wind-down and the migration."
+        "Localnet only: a new pool as they were before the hub, to test the wind-down and the migration.",
+        "`exit_periods` replaces both, since pools then could have shorter ones than `init_pool` now takes."
       ],
       "discriminator": [
         40,
@@ -4911,7 +4912,14 @@
           "address": "11111111111111111111111111111111"
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "exit_periods",
+          "type": {
+            "option": "u64"
+          }
+        }
+      ]
     },
     {
       "name": "migrate_pool_to_hub",
@@ -12164,7 +12172,8 @@
           {
             "name": "stall_slots",
             "docs": [
-              "How long a request may go unserved before anyone can enter exit mode (7 days on mainnet)."
+              "How long a request may go unserved before anyone can enter exit mode (7 days on mainnet). At least",
+              "`MIN_STALL_SLOTS`, about a day."
             ],
             "type": "u64"
           },

@@ -36,7 +36,7 @@ import { getTransferSolInstruction } from "@solana-program/system";
 import { RescueCipher } from "./arcium/rescueCipher";
 import { deserializeLE, serializeLE } from "./arcium/cryptography";
 import { POOL_PRICE_SOURCE } from "./pythPull";
-import { AMM_CONFIG_SEED, AMM_POOL_SEED, type AmmParams } from "./amm";
+import { AMM_CONFIG_SEED, AMM_POOL_SEED, type AmmParams, MIN_STALL_SLOTS } from "./amm";
 import { SYSTEM_PROGRAM, WSOL_MINT, accountDiscriminator, ataAddress, ixDiscriminator, vaultAddress, withdrawIx as vaultWithdrawIx } from "./vault";
 
 export { RescueCipher };
@@ -257,13 +257,13 @@ export interface PoolParams {
   maxSpreadBps: number;
 }
 
-/** The parameters the app's devnet pool is created with (docs: solana/pool/README.md § Devnet app). */
+/** The parameters the app creates its devnet pool with (docs: solana/pool/README.md § Devnet app). */
 export const DEVNET_APP_POOL_PARAMS: PoolParams = {
   feeBps: 20,
   epochSlots: 150n, // ~1 minute at ~400 ms slots
   minOrders: 0,
-  stallSlots: 40n,
-  lpExitDelaySlots: 40n,
+  stallSlots: MIN_STALL_SLOTS,
+  lpExitDelaySlots: MIN_STALL_SLOTS,
   maxPriceAgeSecs: 15n, // README pre-devnet audit: 5–15 s, never 60
   priceSource: POOL_PRICE_SOURCE.pythPull,
   expectedFeedId: PYTH_SOL_USD_FEED_ID,
@@ -277,7 +277,8 @@ export const DEVNET_APP_POOL_PARAMS: PoolParams = {
 /** The program's `PoolParams::check`, so a bad pool is refused before a wallet is asked to sign. */
 export function checkPoolParams(p: PoolParams): string | null {
   if (p.feeBps >= 10_000) return "fee must be under 100%";
-  if (p.epochSlots <= 0n || p.stallSlots <= 0n || p.maxPriceAgeSecs <= 0n) return "epoch, stall and price age must be positive";
+  if (p.epochSlots <= 0n || p.maxPriceAgeSecs <= 0n) return "epoch and price age must be positive";
+  if (p.stallSlots < MIN_STALL_SLOTS) return `the stall period must be at least ${MIN_STALL_SLOTS} slots, about a day`;
   if (p.priceSource !== POOL_PRICE_SOURCE.pythPull) return "only Pyth pull pricing is allowed outside localnet";
   if (!/^[0-9a-f]{64}$/i.test(p.expectedFeedId) || /^0+$/.test(p.expectedFeedId)) return "a feed id is required";
   if (p.maxConfBps >= 10_000 || p.maxSpreadBps >= 10_000) return "confidence and spread ceilings must be under 100%";
