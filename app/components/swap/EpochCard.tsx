@@ -6,7 +6,7 @@
 import { perpComputeLimitIx, settlePerpEpochIx } from "@shade/shared/shadePerps";
 import { settleEpochIx } from "@shade/shared/shadePool";
 import { useState } from "react";
-import { SHADE_POOL, readPool } from "@/lib/client/shadePool";
+import { SHADE_POOL, readPool, settleTaken } from "@/lib/client/shadePool";
 import { useApp } from "../Providers";
 import { Button, ErrorNote, Pill, useNow } from "../ui";
 import { SETTLE_LATE, approxSecs, slotsToSecs, usePrivateBalance, useShadeAction } from "./common";
@@ -43,7 +43,7 @@ export function EpochBody() {
         const p = (await readPool()).state;
         return !!p && p.flowSeeded && p.settleSince === 0n;
       },
-      { onLate: () => setLate(true) },
+      { onLate: () => setLate(true), taken: settleTaken(s, async () => (await readPool()).state) },
     );
   };
 

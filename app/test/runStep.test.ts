@@ -35,7 +35,7 @@ vi.mock("@/lib/client/solana", () => ({
 const store = new Map<string, string>();
 vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
 
-const { LATE_LIMIT_MS, runStep, unclaimedCount } = await import("@/lib/client/shadePool");
+const { LATE_LIMIT_MS, runStep, settleTaken, unclaimedCount } = await import("@/lib/client/shadePool");
 
 const wallet = (signOnly: boolean) =>
   ({
@@ -118,6 +118,57 @@ describe("runStep when the RPC misbehaves", () => {
     });
     expect(reads).toBe(2);
   });
+});
+
+describe("runStep when someone else did the step first", () => {
+  const w = wallet(true);
+  const yes = async () => true;
+
+  it("waits for their result instead of failing, without a second signature", async () => {
+    await run0(); // leaves a deposit, so the next step carries a claim
+    order.length = 0;
+    outcomes.push(new Error("Transaction simulation failed"));
+    let reads = 0;
+    const sig = await runStep(w, async () => [], async () => ++reads > 1, { taken: yes });
+    expect(sig).toBe("");
+    expect(reads).toBe(2);
+    expect(order).toEqual(["sign+send"]);
+    expect(unclaimedCount(w.accountId)).toBe(1); // the claim it carried is still to do; ours is gone
+  });
+
+  it("notices when only the retry without claims was beaten", async () => {
+    await run0();
+    outcomes.push(new Error("claim not ready"), new Error("Transaction simulation failed"));
+    const taken = vi.fn(async () => taken.mock.calls.length > 2);
+    await expect(runStep(w, async () => [], yes, { taken })).resolves.toBe("");
+    expect(unclaimedCount(w.accountId)).toBe(1);
+  });
+
+  it("still fails when nobody did", async () => {
+    outcomes.push(new Error("Transaction simulation failed"));
+    await expect(runStep(w, async () => [], yes, { taken: async () => false })).rejects.toThrow("simulation failed");
+  });
+
+  it("doesn't ask after a refusal in the wallet or an unconfirmed send", async () => {
+    const taken = vi.fn(yes);
+    outcomes.push(new Error("User rejected the request"));
+    await expect(runStep(w, async () => [], yes, { taken })).rejects.toThrow("rejected");
+    outcomes.push(new UnconfirmedError("no answer"));
+    await expect(runStep(w, async () => [], yes, { taken })).rejects.toThrow("no answer");
+    expect(taken).not.toHaveBeenCalled();
+  });
+
+  it("tells a settle under way, or done, from an untouched pool", async () => {
+    const before = { epoch: 19n, flowSeeded: true, closing: false, settleSince: 0n };
+    const check = (now: object | null) => settleTaken(before, async () => now && ({ ...before, ...now } as never))();
+    expect(await check({})).toBe(false);
+    expect(await check(null)).toBe(false);
+    expect(await check({ settleSince: 5n })).toBe(true);
+    expect(await check({ epoch: 20n })).toBe(true);
+    expect(await check({ closing: true })).toBe(true);
+  });
+
+  const run0 = () => runStep(w, async () => [], yes);
 });
 
 describe("runStep when the result is late", () => {

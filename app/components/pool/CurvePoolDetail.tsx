@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { type CurvePool, curvePoolConfig, readCurvePool } from "@/lib/client/ammPools";
 import { pollKeys, useCurvePool } from "@/lib/client/hooks";
-import { SHADE_POOL } from "@/lib/client/shadePool";
+import { SHADE_POOL, settleTaken } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL, explorerUrl } from "@/lib/client/solana";
 import { MoveToHub } from "./MoveToHub";
 import { OldBalanceCard } from "./OldBalanceCard";
@@ -172,7 +172,7 @@ function EpochPanel({ pool }: { pool: CurvePool }) {
         const p = (await readCurvePool(pool.address))?.state;
         return !!p && p.flowSeeded && p.settleSince === 0n;
       },
-      { onLate: () => setLate(true) },
+      { onLate: () => setLate(true), taken: settleTaken(s, async () => (await readCurvePool(pool.address))?.state) },
     );
   };
   return (

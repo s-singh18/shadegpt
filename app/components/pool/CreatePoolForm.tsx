@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { type PoolIndex, curvePoolHref, mintDecimals, nextPoolIndex, readHubFor, readCreateRent, readCurvePool, readWalletMints } from "@/lib/client/ammPools";
 import { type CreateRent, MARKET_GAP_WARN_PCT, createRentLamports, createShortfall, openingPriceGap, parseUnits } from "@/lib/client/curveTrade";
 import { useShadePool } from "@/lib/client/hooks";
-import { SHADE_POOL } from "@/lib/client/shadePool";
+import { SHADE_POOL, settleTaken } from "@/lib/client/shadePool";
 import { SOLANA_CLUSTER, SPL } from "@/lib/client/solana";
 import { useApp } from "../Providers";
 import { PreviewNote } from "../game";
@@ -169,6 +169,7 @@ export function CreatePoolForm() {
         const p = await readCurvePool(pool);
         return !!p && p.state.flowSeeded && p.state.settleSince === 0n;
       },
+      { taken: settleTaken({ epoch: 0n, flowSeeded: false, closing: false }, async () => (await readCurvePool(pool))?.state) },
     );
     if (started) router.push(curvePoolHref(pool));
   };

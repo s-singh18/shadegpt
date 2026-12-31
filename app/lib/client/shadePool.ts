@@ -37,6 +37,7 @@ import { type PoolRef, type PrivateAccount, readOldLedger as oldLedgerOf, readPr
 import { PERP_SLOTS, type PerpBookState, type PerpLedgerState, decodePerpBook, decodePerpLedger, perpHolds, perpLedgerAddress, unpricedMarkets } from "@shade/shared/shadePerps";
 import { type OraclePrice, POOL_PRICE_SOURCE, PYTH_RECEIVER_ID, decodePriceUpdateV2, fromB64 } from "@shade/shared";
 import { type Address, type Instruction, address } from "@solana/kit";
+import { isCancellation } from "./action";
 import { deleteLedgerSecrets, loadLedgerSecret, saveLedgerSecret } from "./keystore";
 import { SHADE_POOL } from "../shadePoolConfig";
 import type { PriceSet } from "./pyth";
@@ -350,14 +351,26 @@ export interface StepOptions {
    * more. Without it, the step fails at `timeoutMs`.
    */
   onLate?: () => void;
+  /**
+   * Asked when the transaction failed: has someone else already done this step (`settleTaken`)? Then the
+   * failure doesn't matter, and the step waits for `done` as if it were ours, without a second signature.
+   */
+  taken?: () => Promise<boolean>;
 }
+
+/** Has another wallet settled, or started settling, since `before`? Anyone may, and the keeper usually does. */
+export const settleTaken = (before: Pick<PoolState, "epoch" | "flowSeeded" | "closing">, read: () => Promise<PoolState | null | undefined>) => async () => {
+  const now = await read();
+  return !!now && (now.settleSince !== 0n || now.epoch !== before.epoch || now.flowSeeded !== before.flowSeeded || (now.closing && !before.closing));
+};
 
 /** How long a step with `onLate` keeps looking after that. */
 export const LATE_LIMIT_MS = 15 * 60_000;
 
 /**
  * Run one MPC step: sign and send `build(offset)` (plus any pending rent claims), then wait for the
- * encrypted result to land (`done` turns true). Resolves with the signature.
+ * encrypted result to land (`done` turns true). Resolves with the signature, or "" when someone else's
+ * transaction did the step (`taken`).
  */
 export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise<Instruction[]>, done: () => Promise<boolean>, opts: StepOptions = {}): Promise<string> {
   const payer = wallet.accountId;
@@ -375,6 +388,14 @@ export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise
     }
     return sendInstructions(wallet, ixs, onSent);
   };
+  // Only for a transaction that failed: not one the user refused, nor one that may still land.
+  const taken = async (e: unknown) => {
+    if (!opts.taken || e instanceof UnconfirmedError || isCancellation((e as Error)?.message ?? "")) return false;
+    if (await opts.taken().catch(() => false)) return true;
+    // The RPC may be a moment behind the transaction that beat ours.
+    await new Promise((r) => setTimeout(r, 1500));
+    return opts.taken().catch(() => false);
+  };
   let signature: string;
   try {
     signature = await send([...claims.ixs, ...(await build(offset))]);
@@ -385,8 +406,18 @@ export async function runStep(wallet: Wallet, build: (offset: bigint) => Promise
     setUnclaimed(payer, unclaimed(payer).filter((o) => o !== offset));
     // A claim for a computation that hasn't finalized yet fails the whole transaction: retry the
     // step alone, and leave the claims for next time.
-    if (!claims.ixs.length) throw e;
-    signature = await send(await build(offset));
+    if (await taken(e)) signature = "";
+    else if (!claims.ixs.length) throw e;
+    else {
+      try {
+        signature = await send(await build(offset));
+      } catch (e2) {
+        if (e2 instanceof UnconfirmedError) throw e2;
+        setUnclaimed(payer, unclaimed(payer).filter((o) => o !== offset));
+        if (!(await taken(e2))) throw e2;
+        signature = "";
+      }
+    }
     claims.offsets.length = 0;
   }
   if (claims.offsets.length) setUnclaimed(payer, unclaimed(payer).filter((o) => !claims.offsets.includes(o)));
