@@ -24,6 +24,11 @@ export function PoolsTable() {
         {SOLANA_CLUSTER} only: devnet SOL and USDC have no value. Adding to the pool is open on devnet; on mainnet it waits for legal review. The pool program has had an
         internal review, not an external audit.
       </PreviewNote>
+      {pool?.state?.onHub && (
+        <p className="mb-4 text-sm text-dim" data-testid="hub-total">
+          <HubPill /> <span className="ml-1 font-mono text-text">{usd(poolStats(pool).custodyUsd)}</span> of SOL and USDC in private balances, from all users together. One balance works in every pool marked Hub.
+        </p>
+      )}
       {poolError && <p className="mb-4 text-sm text-bad">Couldn&apos;t read the pool: {poolError}</p>}
       <Card title="Pools" flat className="overflow-x-auto rounded-md border border-line-bright/70 bg-panel/85 p-4 sm:p-5">
         {/* Narrow screens keep pool, price, liquidity and your position; the rest needs a wide content area. */}
@@ -33,7 +38,6 @@ export function PoolsTable() {
               <th className="py-2 font-normal">Pool</th>
               <th className="py-2 pl-3 text-right font-normal">Price</th>
               <th className="py-2 pl-3 text-right font-normal">Liquidity</th>
-              <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Private balances</th>
               <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Share value</th>
               <th className="hidden py-2 pl-3 text-right font-normal sm:table-cell">APR (7d)</th>
               <th className="hidden lg:table-cell py-2 pl-3 text-right font-normal">Volume</th>
@@ -51,18 +55,24 @@ export function PoolsTable() {
                   <td className="py-3">
                     <Link href={`/pool/${p.pair}`} className="flex flex-col items-start gap-1 whitespace-nowrap font-semibold hover:text-accent sm:flex-row sm:items-center sm:gap-2">
                       {p.base} / {p.quote}
-                      {s ? <Pill tone="dim">{s.feeBps / 100}%</Pill> : pool ? <Pill tone="warn">not created</Pill> : null}
+                      {s ? (
+                        <span className="flex flex-wrap gap-1.5">
+                          <Pill tone="dim">{s.feeBps / 100}%</Pill>
+                          {s.onHub && <HubPill />}
+                        </span>
+                      ) : pool ? (
+                        <Pill tone="warn">not created</Pill>
+                      ) : null}
                     </Link>
                   </td>
                   {!pool ? (
-                    <td colSpan={7} className="py-3">
+                    <td colSpan={6} className="py-3">
                       <Loading label="Reading the pool…" />
                     </td>
                   ) : (
                     <>
                       <td className="py-3 pl-3 text-right">{st && st.price > 0 ? `$${fmtUnits(st.price)}` : "—"}</td>
                       <td className="py-3 pl-3 text-right">{s ? usd(st!.lpUsd) : "—"}</td>
-                      <td className="hidden py-3 pl-3 text-right text-dim lg:table-cell">{s ? usd(st!.custodyUsd) : "—"}</td>
                       <td className="hidden py-3 pl-3 text-right lg:table-cell">{st?.shareValue ? st.shareValue.toFixed(4) : "—"}</td>
                       <td className="hidden py-3 pl-3 text-right sm:table-cell">{fmtPct(st?.apr7d ?? null)}</td>
                       <td className="hidden py-3 pl-3 text-right text-cyan lg:table-cell">hidden</td>
@@ -90,7 +100,7 @@ export function PoolsTable() {
         </table>
         <p className="mt-3 text-xs text-faint">
           Swaps fill at the Pyth price plus the fee, never along a curve. <span className="text-dim">Liquidity</span> is what every swap trades against; it earns the fee and
-          moves with SOL&apos;s price. Where the pool backs perps, it is net of what traders are owed. <span className="text-dim">Private balances</span> are users&apos; shielded SOL and USDC, held 1:1 and never lent out. Volume stays hidden: only
+          moves with SOL&apos;s price. Where the pool backs perps, it is net of what traders are owed. <span className="text-dim">Private balances</span> are users&apos; shielded SOL and USDC, held 1:1 and never lent out{pool?.state?.onHub ? ", in the hub rather than in any one pool" : ""}. Volume stays hidden: only
           each epoch&apos;s net moves on chain.
         </p>
       </Card>
@@ -98,6 +108,9 @@ export function PoolsTable() {
     </>
   );
 }
+
+/** Marks a pool that trades from the hub's shared private balances. */
+const HubPill = () => <Pill tone="accent">Hub</Pill>;
 
 /** Pools anyone created by depositing both sides, priced by their reserves (x·y=k), found on chain. */
 function CurvePoolsCard() {
@@ -141,7 +154,11 @@ function CurvePoolsCard() {
                 <tr key={p.address} className="border-t border-line hover:bg-panel-2/60">
                   <td className="py-3">
                     <Link href={curvePoolHref(p.address)} className="flex flex-col items-start gap-1 whitespace-nowrap font-semibold hover:text-accent sm:flex-row sm:items-center sm:gap-2">
-                      {b} / {q} <Pill tone="dim">{s.feeBps / 100}%</Pill>
+                      {b} / {q}
+                      <span className="flex flex-wrap gap-1.5">
+                        <Pill tone="dim">{s.feeBps / 100}%</Pill>
+                        {s.onHub && <HubPill />}
+                      </span>
                     </Link>
                   </td>
                   <td className="py-3 pl-3 text-right">{fmtUnits(price)}</td>

@@ -9,8 +9,8 @@ export default function PoolsPage() {
   return (
     <>
       <PageTitle kicker="▶ Trade" title="Pools">
-        Private pools. Shield into a pool&apos;s custody to swap privately, or move some into its reserve to earn the fee. Your position in both is encrypted; only each epoch&apos;s net is
-        public.
+        Private pools. Shield SOL or USDC once and swap it privately in any pool marked Hub, or move some into a pool&apos;s reserve to earn the fee. Your balance and your position are
+        encrypted; only each epoch&apos;s net is public.
       </PageTitle>
       <Suspense>
         <PoolsTable />
