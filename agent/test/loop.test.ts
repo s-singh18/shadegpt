@@ -371,6 +371,34 @@ describe("tick", () => {
     expect(openSym(keys.stateKey, ws.stateEnvelope!, aad.state(id), StrategyState).trades).toEqual([]);
   });
 
+  /** Buys $100 of SOL, then sets SOL's price so the holding is worth $99.857: the prompt shows $99.86. */
+  async function holdSolWorth99857(): Promise<number> {
+    addStrategy({ autonomy: "autopilot" });
+    await tick(deps());
+    const units = (await market.balances(ACCOUNT)).SOL;
+    market.setPrice("SOL", 99.857 / units);
+    clock += GAP;
+    return units;
+  }
+
+  it("sells the whole holding when the model sells its shown value, rounded a fraction of a cent up", async () => {
+    await holdSolWorth99857();
+    await tick(deps(fixed({ fromAsset: "SOL", toAsset: "USDC", amountUsd: 99.86 })));
+    const [r] = receipts(app.last);
+    expect(r!.status).toBe("simulated");
+    expect(r!.decision!.amountUsd).toBe(99.86); // the receipt keeps what the model said
+    expect((await market.balances(ACCOUNT)).SOL).toBeCloseTo(0, 12);
+  });
+
+  it("still refuses a sell above the holding's shown value: no clamping", async () => {
+    const units = await holdSolWorth99857();
+    await tick(deps(fixed({ fromAsset: "SOL", toAsset: "USDC", amountUsd: 99.87 })));
+    const [r] = receipts(app.last);
+    expect(r!.status).toBe("blocked");
+    expect(r!.guardrail!.violations.map((v) => v.rule)).toContain("insufficient_balance");
+    expect((await market.balances(ACCOUNT)).SOL).toBe(units);
+  });
+
   it("opens state sealed before trade history existed", async () => {
     const id = addStrategy({ autonomy: "autopilot" });
     const legacy = { v: 1, day: null, dayStartValueUsd: null, pausedReason: null, lastEvalAt: null, positions: {} };

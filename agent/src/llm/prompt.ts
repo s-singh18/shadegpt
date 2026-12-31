@@ -51,6 +51,12 @@ Rules:
 
 const round = (n: number, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
+/**
+ * A holding's `value_usd` as the prompt shows it: rounded to the cent, so up to half a cent above
+ * what the holding is worth. The loop uses it to recognise a sell of the whole holding.
+ */
+export const shownHoldingUsd = (units: number, price: number): number => round(units * price);
+
 function longTerm(m: MemoryDigest, now: number) {
   const ago = (t: number | null) => (t === null ? null : Math.max(0, Math.round((now - t) / 1000)));
   // Slow-changing fields first and the per-call counters and ages last, so consecutive prompts
@@ -81,7 +87,7 @@ export function buildMessages(p: PromptInput): { role: "system" | "user"; conten
     assets.filter((a) => a !== "USDC" && p.balances[a] > 0).map((a) => {
       const pos = p.state.positions[a];
       const mark = p.balances[a] * p.prices[a];
-      return [a, { units: p.balances[a], value_usd: round(mark), cost_basis_usd: pos ? round(pos.costUsd) : null, pnl_pct: pos && pos.costUsd > 0 ? round(((mark - pos.costUsd) / pos.costUsd) * 100) : null }];
+      return [a, { units: p.balances[a], value_usd: shownHoldingUsd(p.balances[a], p.prices[a]), cost_basis_usd: pos ? round(pos.costUsd) : null, pnl_pct: pos && pos.costUsd > 0 ? round(((mark - pos.costUsd) / pos.costUsd) * 100) : null }];
     }),
   );
   // Ordered stable → volatile: the provider caches the longest matching prompt prefix, so what

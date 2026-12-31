@@ -70,6 +70,7 @@ import type { EnclaveKeys } from "./enclave/keys";
 import { type LpDeps, evaluateLp } from "./lp/evaluate";
 import { type PerpDeps, evaluatePerp } from "./perp/evaluate";
 import type { DecisionModel } from "./llm/model";
+import { shownHoldingUsd } from "./llm/prompt";
 import {
   NOTE_HISTORY_LIMIT,
   OUTCOME_HISTORY_LIMIT,
@@ -757,6 +758,7 @@ export async function tick(d: Deps): Promise<TickSummary> {
       return;
     }
 
+    if (source === "llm") decision = wholeHoldingSell(decision, balances, px);
     const quote = decision.fromAsset && decision.toAsset && decision.amountUsd ? await quoteFor(o, decision.fromAsset, decision.toAsset, decision.amountUsd, px) : null;
     const guardrail = validateDecision(decision, {
       levers,
@@ -1072,6 +1074,24 @@ function withdrawalLog(w: TickSummary["withdrawals"]): string {
 function activationLog(a: TickSummary["activation"]): string {
   const parts = Object.entries(a).filter(([k, n]) => k !== "active" && n);
   return parts.length ? `, activation: ${parts.map(([k, n]) => `${k}=${n}`).join(" ")}` : "";
+}
+
+/**
+ * A sell of the whole holding, at its exact value. To sell everything, the model copies the holding's
+ * `value_usd` from the prompt, which is rounded to the cent: half the time a fraction of a cent above
+ * what the holding is worth, and the guardrails then refuse it as more than the balance. A sell of
+ * exactly the shown value, when that is above the exact value, is restated at the exact value.
+ * Not a clamp: it removes only the prompt's own rounding (under half a cent), and any other amount
+ * reaches the guardrails as the model wrote it, so an oversell is still rejected.
+ */
+export function wholeHoldingSell(decision: AgentDecision, balances: Amounts, px: Amounts): AgentDecision {
+  const from = decision.fromAsset;
+  if (decision.action !== "SWAP" || !from || from === "USDC" || decision.amountUsd === null) return decision;
+  const units = balances[from];
+  const price = px[from];
+  if (!(units > 0) || !(price > 0)) return decision;
+  const exact = units * price;
+  return decision.amountUsd === shownHoldingUsd(units, price) && decision.amountUsd > exact ? { ...decision, amountUsd: exact } : decision;
 }
 
 function proposalDecision(p: TradeProposal): AgentDecision {
