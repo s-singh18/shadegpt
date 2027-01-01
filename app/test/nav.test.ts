@@ -36,8 +36,8 @@ describe("nav", () => {
     expect(byHref("/agents").preview).toBeUndefined();
   });
 
-  it("Swap and Pools are live on devnet, not previews", () => {
-    for (const href of ["/swap", "/pool"]) {
+  it("Swap, Perps and Pools are live on devnet, not previews", () => {
+    for (const href of ["/swap", "/perps", "/pool"]) {
       expect(byHref(href).preview, href).toBeUndefined();
       expect(byHref(href).devnet, href).toBe(true);
     }

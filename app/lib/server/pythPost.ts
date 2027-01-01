@@ -150,7 +150,8 @@ const g = globalThis as unknown as { __shadePricePost?: PricePostService | null 
 
 /** The service for this deployment, or null when posting is off (the route answers 503). */
 export function getPricePost(): PricePostService | null {
-  if (g.__shadePricePost !== undefined) return g.__shadePricePost;
+  // `instanceof` fails for one built before this module was reloaded: in dev it would go on running the old code.
+  if (g.__shadePricePost === null || g.__shadePricePost instanceof PricePostService) return g.__shadePricePost;
   const { pyth } = getConfig();
   const live = (set: PriceSet) => new SdkPythPoster({ rpcUrl: pyth.rpcUrl, hermesUrl: pyth.hermesUrl, apiKey: pyth.apiKey, feedId: [...PRICE_SETS[set]] });
   if (pyth.mode === "live" && pyth.posterSecret) {
