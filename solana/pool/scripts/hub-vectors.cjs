@@ -1,4 +1,4 @@
-// Prints packages/shared/test/fixtures/hub-vectors.json: hub accounts as Anchor encodes them, and packed
+// Prints packages/shared/test/fixtures/hub-vectors.json: hub accounts and notes as Anchor encodes them, and packed
 // openings as @arcium-hq/client packs them, for test/shadeHub.test.ts. Run it after `anchor build`:
 //   node scripts/hub-vectors.cjs > ../../packages/shared/test/fixtures/hub-vectors.json
 const { BorshAccountsCoder, BN } = require("@anchor-lang/core");
@@ -50,6 +50,8 @@ const accounts = {
     mint: key(6), owner: key(7), unsettled_pool: key(8), unsettled_epoch: bn(9), pending_deposit: bn(10), pending_withdraw: bn(11), pending_withdraw_to: key(12), claimable: bn(13), funded: true, exited: false, bump: 253,
   },
   LpPosition: { shares_nonce: bn(1), shares: [bytes(1)], opening_nonce: bn(2), opening: [bytes(2)], agent_nonce: bn(3), agent_view: [bytes(3)], commitment: bytes(4), pool: key(5), owner: key(6), funded: true, exited: true, bump: 252 },
+  Note: { nonce: bn(1), sealed: [bytes(1), bytes(2), bytes(3)], commitment: bytes(4), memo: [bytes(5), bytes(6)], mint: key(7), from: key(8), id: bn(9), slot: bn(10), landed: true, bump: 251 },
+  Spent: { used: true, bump: 250 },
 };
 (async () => {
   const encoded = Object.fromEntries(await Promise.all(Object.entries(accounts).map(async ([name, v]) => [name, hex(await coder.encode(name, v))])));

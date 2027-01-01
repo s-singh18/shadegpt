@@ -8,6 +8,7 @@ import { loadCurvePool, readCurveLedger, readCurvePools, readHubMove, readWallet
 import { useApp } from "@/components/Providers";
 import { type ApprovalStatus, api } from "./api";
 import { type ArchivedReceipt, archivedReceipts, syncMemory } from "./memory";
+import { readNotes } from "./notes";
 import { EMPTY, pollState, reloadPoll, subscribePoll } from "./poll";
 import { VAULT_PROGRAM_ID, readVault, readWalletHoldings } from "./solana";
 
@@ -43,6 +44,7 @@ export const pollKeys = {
   shadePool: () => "shade-pool",
   ledger: (accountId: string) => `shade-pool-ledger:${accountId}`,
   oldLedger: (pool: string, accountId: string) => `old-ledger:${pool}:${accountId}`,
+  notes: (accountId: string) => `notes:${accountId}`,
   perpSlots: (accountId: string) => `perp-slots:${accountId}`,
   aiCredits: (accountId: string) => `ai-credits:${accountId}`,
   curvePools: () => "curve-pools",
@@ -78,6 +80,15 @@ export function useLedgerKey(): Uint8Array | null {
   const { accountId } = useApp();
   const get = useCallback(() => ledgerKeyFor(accountId), [accountId]);
   return useSyncExternalStore(subscribeLedgerKey, get, () => null);
+}
+
+/** Private transfers waiting for the signed-in account, and everybody's notes. Read once the balance is unlocked. */
+export function useNotes() {
+  const { accountId } = useApp();
+  const key = useLedgerKey();
+  const load = useCallback(() => readNotes(accountId!), [accountId]);
+  const on = !!accountId && !!SHADE_POOL && !!key;
+  return usePolling(on ? pollKeys.notes(accountId!) : null, on ? load : null, 20_000);
 }
 
 /** What the connected wallet holds on chain (SOL and each SPL asset). Read from the RPC directly. */

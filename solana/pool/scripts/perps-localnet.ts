@@ -24,7 +24,7 @@ const LEGACY = process.env.LEGACY === "1";
 const SETUP = process.env.SETUP === "1" || LEGACY;
 const SYMBOLS = ["SOL", "BTC", "ETH"];
 const CIRCUITS = {
-  deposit_v5: "initHubDepositCompDef", withdraw_v5: "initHubWithdrawCompDef", swap_v5: "initHubSwapCompDef", provide_v5: "initHubProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef",
+  send_v6: "initSendCompDef", claim_v6: "initClaimNoteCompDef", deposit_v5: "initHubDepositCompDef", withdraw_v5: "initHubWithdrawCompDef", swap_v5: "initHubSwapCompDef", provide_v5: "initHubProvideCompDef", settle_epoch_v2: "initSettleEpochCompDef",
   perp_v5: "initPerpCompDef", liquidate_v5: "initLiquidateCompDef", collect_v5: "initCollectCompDef", settle_epoch_v3: "initSettlePerpEpochCompDef",
 };
 const U = 1_000_000;

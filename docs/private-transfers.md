@@ -1,6 +1,6 @@
 # Private transfers between users: options
 
-_Written 2026-12-29. **Status: research only.** Nothing is decided or built. Building any of it reverses the 2026-12-23 rule that shielded balances aren't transferable, and that is Sohil's call, after counsel._
+_Written 2026-12-29. **Status: B is built on the hub, for test networks only** (decided by Sohil, 2026-12-31; localnet so far). This reverses the 2026-12-23 rule that shielded balances aren't transferable, on localnet and devnet. **Mainnet waits for counsel:** the program refuses to send unless it is built with the `transfers` feature. How it works: [solana/pool README](../solana/pool/README.md#private-transfers-v6)._
 
 Audience: Sohil, and any session that picks this up.
 
@@ -34,6 +34,13 @@ Every option must keep the escape hatch. A recipient's balance has to be openabl
 - **Privacy Pools** (association sets): users prove their funds are not from a published bad set, without revealing which deposit is theirs. This is a model for a compliant B.
 - **Viewing keys:** a per-user key that lets a chosen party (an auditor, the user's accountant) read that user's history.
 
-## Recommendation
+## What was built (2026-12-31)
+
+B, with three choices the table leaves open:
+- **No shared inbox.** Every note is its own account and is never changed. A claim names eight notes and shows a one-time tag, so sends and claims don't wait for each other.
+- **No refund path.** Only the recipient can claim a note, and in exit mode they open it themselves. So a sender can only pay a wallet that already has a private account.
+- **No association sets or viewing keys yet.** Both are still open questions for counsel.
+
+## Recommendation (2026-12-29, before the decision)
 
 Don't build until counsel has looked at B with association sets and viewing keys. If it goes ahead, build B on the hub (C's shared custody, built 2026-12-30 for multi-pool trading). Keep transfers out of the agent's tools until a guardrail exists for them.

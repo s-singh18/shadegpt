@@ -92,7 +92,9 @@ export const SHADE_POOL_AMM_CIRCUITS = ["swap_amm_v4", "provide_amm_v4"] as cons
 export const SHADE_POOL_PERP_CIRCUITS = ["perp_v5", "liquidate_v5", "collect_v5", "settle_epoch_v3"] as const;
 /** The hub's circuits (shadeHub.ts): one balance per mint for every pool. */
 export const SHADE_POOL_HUB_CIRCUITS = ["deposit_v5", "withdraw_v5", "swap_v5", "swap_amm_v5", "provide_v5", "provide_amm_v5"] as const;
-export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number] | (typeof SHADE_POOL_HUB_CIRCUITS)[number];
+/** Private transfers (shadeNotes.ts). */
+export const SHADE_POOL_NOTE_CIRCUITS = ["send_v6", "claim_v6"] as const;
+export type ShadePoolCircuit = (typeof SHADE_POOL_CIRCUITS)[number] | (typeof SHADE_POOL_AMM_CIRCUITS)[number] | (typeof SHADE_POOL_PERP_CIRCUITS)[number] | (typeof SHADE_POOL_HUB_CIRCUITS)[number] | (typeof SHADE_POOL_NOTE_CIRCUITS)[number];
 
 /** Share values are quote base units per share × SHARE_SCALE (`Pool::share_value_e9`). */
 export const SHARE_SCALE = 1_000_000_000n;

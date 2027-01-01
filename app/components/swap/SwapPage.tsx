@@ -13,6 +13,7 @@ import { Card, Mono, cx, fmtUnits, useNow } from "../ui";
 import { EpochBody } from "./EpochCard";
 import { type ShieldAsk, ShieldPanel } from "./ShieldForm";
 import { SwapCard } from "./SwapCard";
+import { TransferCard } from "./TransferCard";
 import { type Side, human, usePrivateBalance } from "./common";
 
 function Tile({ symbol, sub, price, change }: { symbol: string; sub: React.ReactNode; price: string; change?: React.ReactNode }) {
@@ -161,6 +162,7 @@ export function SwapPage() {
                 </>
               )}
             </p>
+            <TransferCard locked={moving || swapping} />
             <PriceTiles />
             <Card title="Pool and epoch details" collapsible defaultOpen={false}>
               <div className="space-y-5">

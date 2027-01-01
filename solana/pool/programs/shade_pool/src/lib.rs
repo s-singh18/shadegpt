@@ -59,6 +59,9 @@ const COMP_DEF_OFFSET_HUB_SWAP: u32 = comp_def_offset("swap_v5");
 const COMP_DEF_OFFSET_HUB_SWAP_AMM: u32 = comp_def_offset("swap_amm_v5");
 const COMP_DEF_OFFSET_HUB_PROVIDE: u32 = comp_def_offset("provide_v5");
 const COMP_DEF_OFFSET_HUB_PROVIDE_AMM: u32 = comp_def_offset("provide_amm_v5");
+// v6: private transfers (notes.rs).
+const COMP_DEF_OFFSET_SEND: u32 = comp_def_offset("send_v6");
+const COMP_DEF_OFFSET_CLAIM_NOTE: u32 = comp_def_offset("claim_v6");
 
 /// Byte offset of an Enc<Mxe> blob (nonce ‖ ciphertexts) inside an account: right after Anchor's
 /// 8-byte discriminator. Read at execution time with packed_account, so a computation always sees
@@ -116,9 +119,14 @@ const CIRCUIT_BASE_URL_V3: &str = "https://github.com/s-singh18/shadegpt/release
 #[cfg(not(feature = "localnet"))]
 const CIRCUIT_BASE_URL_V5: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v5";
 
+/// The v6 (private transfer) circuits, under their own tag. Not released yet.
+#[cfg(not(feature = "localnet"))]
+const CIRCUIT_BASE_URL_V6: &str = "https://github.com/s-singh18/shadegpt/releases/download/shade-pool-circuits-v6";
+
 #[cfg(not(feature = "localnet"))]
 fn circuit_source(name: &str, hash: [u8; 32]) -> Option<CircuitSource> {
     let base = match name.rsplit('_').next() {
+        Some("v6") => CIRCUIT_BASE_URL_V6,
         Some("v5") => CIRCUIT_BASE_URL_V5,
         Some("v4") => CIRCUIT_BASE_URL_V4,
         Some("v3") => CIRCUIT_BASE_URL_V3,
@@ -188,6 +196,12 @@ pub mod shade_pool {
 
     pub fn init_hub_deposit_comp_def(ctx: Context<InitHubDepositCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, circuit!("deposit_v5"))
+    }
+    pub fn init_send_comp_def(ctx: Context<InitSendCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("send_v6"))
+    }
+    pub fn init_claim_note_comp_def(ctx: Context<InitClaimNoteCompDef>) -> Result<()> {
+        init_computation_def(ctx.accounts, circuit!("claim_v6"))
     }
     pub fn init_hub_withdraw_comp_def(ctx: Context<InitHubWithdrawCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, circuit!("withdraw_v5"))
@@ -1593,6 +1607,51 @@ pub mod shade_pool {
     /// Pay out a withdrawal whose destination couldn't take it.
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
         hub::pay_claim(ctx.accounts)
+    }
+
+    // ---- private transfers (notes.rs) ----------------------------------------------------------
+
+    /// Send privately: an encrypted (amount, to, secret, from) debits the owner's settled balance and leaves a
+    /// note. The recipient is named only inside it. `memo` is how they find it.
+    pub fn hub_send(ctx: Context<HubSend>, computation_offset: u64, id: u64, order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 5], memo: [[u8; 32]; 2]) -> Result<()> {
+        let args = notes::start_send(ctx.accounts, id, ctx.bumps.note, order_pubkey, order_nonce, &order_cts, memo)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance.key()), writable(a.note.key())];
+        let callback = SendV6Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "send_v6")]
+    pub fn send_v6_callback(ctx: Context<SendV6Callback>, output: SignedComputationOutputs<SendV6Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        notes::finish_send(ctx.accounts, raw.as_deref())
+    }
+
+    /// Claim one of the eight notes passed as remaining accounts: an encrypted (index, from) says which.
+    pub fn hub_claim_note<'info>(ctx: Context<'info, HubClaimNote<'info>>, computation_offset: u64, tag: [u8; 32], order_pubkey: [u8; 32], order_nonce: u128, order_cts: [[u8; 32]; 2]) -> Result<()> {
+        let args = notes::start_claim(ctx.accounts, ctx.remaining_accounts, ctx.bumps.spent, tag, order_pubkey, order_nonce, &order_cts)?;
+        let a = ctx.accounts;
+        a.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        let written = [writable(a.hub.key()), writable(a.holder.key()), writable(a.balance.key()), writable(a.spent.key())];
+        let callback = ClaimV6Callback::callback_ix(computation_offset, &a.mxe_account, &written)?;
+        queue_computation(a, computation_offset, args, vec![callback], 1, 0, 0)
+    }
+
+    #[arcium_callback(encrypted_ix = "claim_v6")]
+    pub fn claim_v6_callback(ctx: Context<ClaimV6Callback>, output: SignedComputationOutputs<ClaimV6Output>) -> Result<()> {
+        let raw = hub::answer(output, &ctx.accounts.cluster_account, &ctx.accounts.computation_account)?;
+        notes::finish_claim(ctx.accounts, raw.as_deref())
+    }
+
+    /// The rent of a note whose computation failed goes back to its sender.
+    pub fn close_unlanded_note(ctx: Context<CloseUnlandedNote>) -> Result<()> {
+        notes::close_unlanded(ctx.accounts)
+    }
+
+    /// Hub exit mode: a note's recipient opens it and is paid.
+    pub fn exit_note(ctx: Context<ExitNote>, tag: [u8; 32], amount: u64, secret: u128) -> Result<()> {
+        notes::exit(ctx.accounts, ctx.bumps.spent, tag, amount, secret)
     }
 
     /// `swap` on hub balances: an encrypted (buy_base, amount) at an oracle pool's price.
@@ -3135,9 +3194,13 @@ impl<'info> ExitWithdraw<'info> {
 // written at the call site.
 macro_rules! queue_accounts {
     ($name:ident, $ix:literal, $offset:ident, $payer:ident, { $($extra:tt)* }) => {
+        queue_accounts!($name, $ix, $offset, $payer, [], { $($extra)* });
+    };
+    // `$arg`: the instruction's arguments after the offset that the accounts' seeds use.
+    ($name:ident, $ix:literal, $offset:ident, $payer:ident, [$($arg:ident: $ty:ty),*], { $($extra:tt)* }) => {
         #[queue_computation_accounts($ix, $payer)]
         #[derive(Accounts)]
-        #[instruction(computation_offset: u64)]
+        #[instruction(computation_offset: u64 $(, $arg: $ty)*)]
         pub struct $name<'info> {
             #[account(mut)]
             pub $payer: Signer<'info>,
@@ -3357,6 +3420,8 @@ pub mod perps;
 pub use perps::*;
 pub mod hub;
 pub use hub::*;
+pub mod notes;
+pub use notes::*;
 
 // ---- events / errors -----------------------------------------------------------------------------
 
@@ -3582,6 +3647,12 @@ pub enum PoolError {
     PayoutPending,
     #[msg("This position account holds no payout")]
     NoPayout,
+    #[msg("Private transfers are turned off in this build")]
+    TransfersDisabled,
+    #[msg("This note was already claimed")]
+    NoteSpent,
+    #[msg("This note has landed, so it stays")]
+    NoteLanded,
 }
 
 // ---- tests ---------------------------------------------------------------------------------------

@@ -20,6 +20,9 @@ custom-heap = []
 custom-panic = []
 # Circuits uploaded on chain instead of fetched from a release (free on localnet). Never for a real cluster.
 localnet = []
+# Lets users send privately (notes.rs). For test networks only until counsel has reviewed it: never in a mainnet
+# build. Claiming a note works without it.
+transfers = []
 
 [dependencies]
 anchor-lang = { version = "1.2.2", default-features = false, features = ["init-if-needed", "solana-v4"] }

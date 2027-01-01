@@ -34,6 +34,8 @@ const METHODS: Record<string, string> = {
   liquidate_v5: "initLiquidateCompDef",
   collect_v5: "initCollectCompDef",
   settle_epoch_v3: "initSettlePerpEpochCompDef",
+  send_v6: "initSendCompDef",
+  claim_v6: "initClaimNoteCompDef",
 };
 
 async function main() {

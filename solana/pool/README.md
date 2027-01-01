@@ -27,6 +27,7 @@ It's a separate Anchor and Arcium workspace (Anchor 1.2.2, Arcium 0.20.0-rc.4), 
 | *When* a ledger was touched (one write per order) | Each liquidity move's size and direction (custody ↔ reserve) |
 | Each epoch's net flow, and the pool's custody and reserve balances | Which users' orders made up an epoch's net |
 | Each epoch's net share change, `total_shares`, the protocol's own shares, and the share value | Each user's share of the reserve |
+| That a wallet sent or claimed a private transfer, and when | Its amount, and who it was between (§ Private transfers) |
 
 **A lone order is visible.** Epochs settle on a 1-minute timer with no minimum order count (the user's decision, 2026-12-23). If an epoch holds a single order, its net flow *is* that order. `min_orders` is a pool parameter (0 by default), so it can be raised later.
 
@@ -129,6 +130,50 @@ Weights: deposit 890 M ACU, withdraw 933 M, swap 1,725 M, provide 6,361 M, provi
 Both are one-way, and opening a balance makes it public. If other owners' inflow hasn't been opened yet, a pool's reserve can be short for the moment; `accept_shortfall` takes what is there instead of waiting.
 
 **Limits.** Perps can only be turned on for a pool on the hub, so an older pool moves first. `HUB_STALL_SLOTS` is a constant because `init_hub` is open to anyone. The upgrade should happen while pools are idle, with `init_hub` sent right after.
+
+## Private transfers (v6)
+
+Built and passing on localnet 2026-12-31. **Not on devnet yet.** One hub balance pays another without the chain showing the amount or the recipient. The program is `programs/shade_pool/src/notes.rs`, the client `packages/shared/src/shadeNotes.ts`, and the app's form is on `/swap`.
+
+1. **Send** (`hub_send`, circuit `send_v6`). Debits the sender's balance and writes a sealed **note**: amount, recipient, secret. A memo beside it, encrypted to the recipient's key, is how they find it.
+2. **Find.** The recipient's browser reads every note and tries each memo with its own key. One counts only if it matches the commitment the cluster wrote, so a sender can't announce more than they sent.
+3. **Claim** (`hub_claim_note`, circuit `claim_v6`). Names eight notes and, sealed, which one is theirs. The circuit credits it and says only whether the claim was good.
+
+| Account | Seeds | Holds |
+|---|---|---|
+| `Note` | `["note", mint, id]` | The sealed note, its commitment, the memo, who sent it and when. Never changed or closed once it lands |
+| `Spent` | `["spent", mint, owner, tag]` | One per claim. `tag` is SHA3(id ‖ secret) of the claimed note, so each counts once |
+
+| Public | Hidden |
+|---|---|
+| Who sent something, in which mint, when | The amount, the recipient, and whether the balance covered it |
+| Who claimed, when, and the eight notes named | Which of them, so from whom and how much |
+
+**What it doesn't hide**
+- **The group is only as good as its size.** With fewer than eight notes of a mint the group repeats, and alone it hides nothing. The app shows the real size before a claim. Notes sent by the claimant don't count, because an observer rules them out.
+- Shielding, sending and unshielding the same amount close together can link two people.
+- The sender can tell when their note was claimed: they know its secret.
+- **Clients have to be careful too.** Reading one recipient's `Holder`, or one note, tells the RPC which it is, so the app reads them all. A claim that is tried again must name the same group: two groups would share only the real note.
+
+**Rules**
+- A send touches none of the recipient's accounts. Whoever could write there could hold up their one request in flight.
+- Sending needs a settled balance, like a withdrawal, so the hub holds every note's tokens. Claiming doesn't, like a deposit.
+- Only owners send and claim. An agent can do neither.
+- A send the balance doesn't cover still leaves a note, worth zero. Only the sender learns it was refused.
+- There is no refund and no expiry: only the recipient can ever claim a note. If its computation failed it never landed, and the sender takes the rent back (`close_unlanded_note`).
+- **Hub custody** now also holds landed notes that nobody has claimed.
+- **Exit mode:** once the hub is in it, `exit_note` pays the recipient from the opening. That shows which note it was.
+- **Sealed requests name the wallet that signs.** See the next section for why.
+
+**Off unless built in.** `hub_send` answers `TransfersDisabled` without the Cargo feature `transfers`. Devnet and localnet builds pass it; a mainnet build must not until counsel has reviewed this ([docs/private-transfers.md](../../docs/private-transfers.md)). Claims and `exit_note` always work, so the switch can't trap anyone's money.
+
+Weights: send 1,446 M ACU, claim 1,953 M. On localnet each takes 3 to 4 s. A claim's transaction is up to 1,163 of 1,232 bytes, so it goes without rent claims. Queuing one takes up to 185,000 CU, close to the default limit, so the client raises it.
+
+### Known issue: a copied v5 order runs under another wallet
+
+Found 2026-12-31, confirmed on localnet with `swap_v5`. **Not fixed.** `init_holder` accepts any x25519 key, and a v5 order is tied only to that key. So anyone can register a trader's public key as their own, send the trader's sealed order again from their own balance, and see what it did: their opening is sealed to the trader's key, but public withdrawals show how much is left. A copied order of 13 USDC took exactly 13 from the copier. Nobody's funds are at risk, but the order's size and direction are.
+
+From the code, the other sealed orders (curve swaps, liquidity, perps, and the older per-pool ledgers) are tied to the key in the same way; only `swap_v5` was tested. The fix is what v6 does: seal the signer's wallet inside the order and check it in the circuit. That means new circuits for every order. Do it before mainnet.
 
 ## Perps (v5)
 
@@ -320,7 +365,7 @@ cd solana/pool
 npm install
 mkdir -p target/deploy && cp keys/shade_pool-keypair.json target/deploy/
 arcium build --skip-program --skip-keys-sync       # circuits → build/*.arcis and build/*.hash
-anchor build --ignore-keys -- --features localnet  # program (SBPF v3), IDL and types
+anchor build --ignore-keys -- --features localnet,transfers  # program (SBPF v3), IDL and types
 
 (sleep 100000 | arcium localnet --skip-build) &    # stdin held open (see the spike README)
 # once `docker ps` shows the arx-node containers:
@@ -376,10 +421,10 @@ Build order matters: `circuit_hash!` reads `build/<name>.hash` at compile time, 
 
 ```sh
 arcium build --skip-program --skip-keys-sync       # circuits
-anchor build --ignore-keys 2>&1 | tee build.log    # devnet program: check e_flags (ELF offset 48) is 0x3
+anchor build --ignore-keys -- --features transfers 2>&1 | tee build.log  # devnet program: check e_flags (ELF offset 48) is 0x3. Never this feature for mainnet
 scripts/check-stack.sh build.log                   # refuse a build whose functions overflow the stack
 mkdir -p target/devnet && cp target/deploy/shade_pool.so target/idl/shade_pool.json target/devnet/
-anchor build --ignore-keys -- --features localnet  # back to the localnet build for the local suite
+anchor build --ignore-keys -- --features localnet,transfers  # back to the localnet build for the local suite
 ```
 
 `target/idl/shade_pool.json` is what the test loads, and it carries the program id. Before a devnet run, put the devnet IDL back: `cp target/devnet/shade_pool.json target/idl/`. Rebuild the localnet variant afterwards.
@@ -473,11 +518,12 @@ Each MPC step's computation-account rent is claimed back: the browser keeps uncl
 
 | Path | Purpose |
 |---|---|
-| `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw`, and the hub's `_v5` set |
+| `encrypted-ixs/src/lib.rs` | Arcis circuits: `deposit`, `swap`, `settle_epoch`, `withdraw`, the hub's `_v5` set, and private transfers (`_v6`) |
 | `programs/shade_pool/src/lib.rs` | Anchor program: pool and liquidity, ledger and delegate, queues, callbacks, escape hatch |
 | `programs/shade_pool/src/hub.rs` | The hub: balances shared by every pool, its rules, callbacks and exit modes |
+| `programs/shade_pool/src/notes.rs` | Private transfers: notes, claims, their exit mode |
 | `programs/shade_pool/src/perps.rs` | Perps: accounts, limits, share value, liquidation, exit |
-| `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts`, `tests/shade_pool_hub.ts` | The localnet suites: oracle pool, curve pools, perps, the hub. The first three put their pools back on per-pool ledgers (`tests/legacyPool.ts`, localnet builds only). Each stops the cluster's nodes, so run them one at a time |
+| `tests/shade_pool.ts`, `tests/shade_pool_amm.ts`, `tests/shade_pool_perps.ts`, `tests/shade_pool_hub.ts`, `tests/shade_pool_notes.ts` | The localnet suites: oracle pool, curve pools, perps, the hub, private transfers. The last two end with the hub in exit mode, so each needs a fresh localnet. The first three put their pools back on per-pool ledgers (`tests/legacyPool.ts`, localnet builds only). Each stops the cluster's nodes, so run them one at a time |
 | `tests/fixtures/perp-vectors.txt` | Golden values from `perps.ts` that `cargo test` holds the program to |
 | `scripts/hub-vectors.cjs` | Makes the hub client's test vectors (`packages/shared/test/fixtures/hub-vectors.json`) |
 | `scripts/perps-sim.ts`, `perps-sim.json` | The liquidation and LP simulation, and its last results |

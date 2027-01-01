@@ -1831,4 +1831,142 @@ mod circuits {
             [cq, cb, cs].reveal(),
         )
     }
+
+    // ---- private transfers (v6) -----------------------------------------------------------------
+    //
+    // A send debits the sender and leaves a sealed note; the recipient claims it from a group of notes, so
+    // the chain shows neither the amount nor who was paid (README.md § Private transfers). Notes never
+    // change once written: a claim shows a tag that only the note's secret gives, and each tag is used once.
+    //
+    // Both requests name the wallet that signs (`from`), sealed. Without it, anyone could register someone
+    // else's x25519 key, send their ciphertexts again as their own, and read the answer off what is public:
+    // `claim_v6`'s `ok`, or a withdrawal's after a send.
+    // ---------------------------------------------------------------------------------------------
+
+    /// How many notes a claim hides among.
+    const GROUP: usize = 8;
+
+    #[derive(Copy, Clone)]
+    pub struct Note {
+        pub amount: u64,
+        /// The recipient's wallet, as two little-endian halves.
+        pub to_lo: u128,
+        pub to_hi: u128,
+        pub secret: u128,
+    }
+
+    pub struct SendOrder {
+        pub amount: u64,
+        pub to_lo: u128,
+        pub to_hi: u128,
+        pub secret: u128,
+        /// The first 16 bytes of the sender's wallet.
+        pub from: u128,
+    }
+
+    pub struct ClaimOrder {
+        /// Which of the group is the claimant's.
+        pub index: u8,
+        /// The first 16 bytes of the claimant's wallet.
+        pub from: u128,
+    }
+
+    /// SHA3-256(amount ‖ to ‖ secret ‖ id), 64 bytes: what the recipient opens in exit mode.
+    fn commit_note(n: &Note, id: u64) -> [u8; 32] {
+        let mut msg = [0u8; 64];
+        let a = n.amount.to_le_bytes();
+        let d = id.to_le_bytes();
+        let lo = n.to_lo.to_le_bytes();
+        let hi = n.to_hi.to_le_bytes();
+        let s = n.secret.to_le_bytes();
+        for i in 0..8 {
+            msg[i] = a[i];
+            msg[56 + i] = d[i];
+        }
+        for i in 0..16 {
+            msg[8 + i] = lo[i];
+            msg[24 + i] = hi[i];
+            msg[40 + i] = s[i];
+        }
+        SHA3_256::new().digest(&msg)
+    }
+
+    /// Debit the sender and write the note. One the balance doesn't cover still leaves a note, worth zero:
+    /// refusing it in public would say something about the balance. The program only allows a send from a
+    /// settled balance, so the hub holds every note's tokens.
+    #[instruction]
+    pub fn send_v6(
+        stored: Enc<Mxe, Pack<Bal>>,
+        order: Enc<Shared, SendOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        st: BalState,
+        id: u64,
+        from: u128,
+    ) -> (Enc<Mxe, Pack<Bal>>, Enc<Shared, Pack<BalOpening>>, Enc<Shared, Pack<BalView>>, Enc<Mxe, Pack<Note>>, [[u8; 32]; 2]) {
+        let mut b = load_bal(stored.to_arcis().unpack(), st);
+        let o = order.to_arcis();
+        let ok = o.from == from && o.amount <= b.amount;
+        let sent = if ok { o.amount } else { 0 };
+        b.amount = b.amount - sent;
+        let note = Note { amount: sent, to_lo: o.to_lo, to_hi: o.to_hi, secret: o.secret };
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let cb = commit_bal(&b, salt);
+        let cn = commit_note(&note, id);
+        (
+            Mxe::get().from_arcis(Pack::new(b)),
+            Shared::new(owner_key).from_arcis(bal_opening(&b, salt, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&b, ok)),
+            Mxe::get().from_arcis(Pack::new(note)),
+            [cb, cn].reveal(),
+        )
+    }
+
+    /// Credit one note of the group, without showing which. `tag` is SHA3-256(id ‖ secret) of that note; the
+    /// program lets each be used once. The id is in it so that two notes with the same secret both count.
+    #[instruction]
+    pub fn claim_v6(
+        stored: Enc<Mxe, Pack<Bal>>,
+        order: Enc<Shared, ClaimOrder>,
+        owner_key: ArcisX25519Pubkey,
+        agent_key: ArcisX25519Pubkey,
+        st: BalState,
+        to_lo: u128,
+        to_hi: u128,
+        tag: [u8; 32],
+        ids: [u64; GROUP],
+        notes: [Enc<Mxe, Pack<Note>>; GROUP],
+    ) -> (Enc<Mxe, Pack<Bal>>, Enc<Shared, Pack<BalOpening>>, Enc<Shared, Pack<BalView>>, [u8; 32], bool) {
+        let mut b = load_bal(stored.to_arcis().unpack(), st);
+        let o = order.to_arcis();
+        let mut note = Note { amount: 0, to_lo: 0, to_hi: 0, secret: 0 };
+        let mut id = 0u64;
+        let mut found = false;
+        for i in 0..GROUP {
+            let n = notes[i].to_arcis().unpack();
+            if o.index == i as u8 {
+                note = n;
+                id = ids[i];
+                found = true;
+            }
+        }
+        let expected = commit_shares(id, note.secret);
+        let mut ok = found && o.from == to_lo && note.to_lo == to_lo && note.to_hi == to_hi;
+        for i in 0..32 {
+            ok = ok && expected[i] == tag[i];
+        }
+        if ok {
+            // Can't overflow: every note is backed by tokens in the hub.
+            b.amount = b.amount + note.amount;
+        }
+        let salt = ArcisRNG::gen_uniform::<u128>();
+        let c = commit_bal(&b, salt);
+        (
+            Mxe::get().from_arcis(Pack::new(b)),
+            Shared::new(owner_key).from_arcis(bal_opening(&b, salt, ok)),
+            Shared::new(agent_key).from_arcis(bal_view(&b, ok)),
+            c.reveal(),
+            ok.reveal(),
+        )
+    }
 }
