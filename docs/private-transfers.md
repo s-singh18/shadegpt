@@ -1,6 +1,6 @@
 # Private transfers between users: options
 
-_Written 2026-12-29. **Status: B is built on the hub, for test networks only** (decided by Sohil, 2026-12-31; localnet so far). This reverses the 2026-12-23 rule that shielded balances aren't transferable, on localnet and devnet. **Mainnet waits for counsel:** the program refuses to send unless it is built with the `transfers` feature. How it works: [solana/pool README](../solana/pool/README.md#private-transfers-v6)._
+_Written 2026-12-29. **Status: B is built on the hub, for test networks only** (decided by Sohil, 2026-12-31; on devnet since 2027-01-01). This reverses the 2026-12-23 rule that shielded balances aren't transferable, on localnet and devnet. **Mainnet waits for counsel:** the program refuses to send unless it is built with the `transfers` feature. How it works: [solana/pool README](../solana/pool/README.md#private-transfers-v6)._
 
 Audience: Sohil, and any session that picks this up.
 

@@ -133,7 +133,7 @@ Both are one-way, and opening a balance makes it public. If other owners' inflow
 
 ## Private transfers (v6)
 
-Built and passing on localnet 2026-12-31. **Not on devnet yet.** One hub balance pays another without the chain showing the amount or the recipient. The program is `programs/shade_pool/src/notes.rs`, the client `packages/shared/src/shadeNotes.ts`, and the app's form is on `/swap`.
+Built and passing on localnet 2026-12-31. **On devnet since 2027-01-01:** upgraded in place from `0e94a96` to 2,248,768 bytes, circuits in the `shade-pool-circuits-v6` prerelease, both comp defs registered (0.471 SOL in all). No transfer has been made on devnet yet. One hub balance pays another without the chain showing the amount or the recipient. The program is `programs/shade_pool/src/notes.rs`, the client `packages/shared/src/shadeNotes.ts`, and the app's form is on `/swap`.
 
 1. **Send** (`hub_send`, circuit `send_v6`). Debits the sender's balance and writes a sealed **note**: amount, recipient, secret. A memo beside it, encrypted to the recipient's key, is how they find it.
 2. **Find.** The recipient's browser reads every note and tries each memo with its own key. One counts only if it matches the commitment the cluster wrote, so a sender can't announce more than they sent.
